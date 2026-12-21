@@ -1,6 +1,7 @@
 import Dispatch
 import Foundation
 import ImageIO
+internal import MarkdownUICore
 
 /// Shares decoded resources across paragraphs without sharing occurrence labels.
 actor InlineImageLoader {
@@ -18,31 +19,13 @@ actor InlineImageLoader {
         let scale: CGFloat
     }
 
-    /// HTTP validators that let a stale decoded image be revalidated instead of downloaded again.
-    struct Validators: Hashable, Sendable {
-        var entityTag: String?
-        var lastModified: String?
-
-        /// Returns `nil` when the response has no validators or must not be stored.
-        init?(response: HTTPURLResponse, merging previous: Validators? = nil) {
-            guard !InlineImageLoader.cacheDirectives(of: response).contains(where: { $0.hasPrefix("no-store") }) else {
-                return nil
-            }
-            entityTag = response.value(forHTTPHeaderField: "ETag") ?? previous?.entityTag
-            lastModified = response.value(forHTTPHeaderField: "Last-Modified") ?? previous?.lastModified
-            guard entityTag != nil || lastModified != nil else {
-                return nil
-            }
-        }
-    }
-
     struct Resource: Sendable {
         let image: CGImage
         var scale: CGFloat = 1
         /// Reuse without contacting the server until this date.
         let expiration: Date?
         /// Reuse after a successful conditional request once the resource is stale.
-        var validators: Validators?
+        var validators: ImageHTTP.Validators?
 
         var decoded: Decoded {
             Decoded(image: image, scale: scale)
@@ -52,9 +35,9 @@ actor InlineImageLoader {
     enum LoadResult: Sendable {
         case loaded(Resource)
         /// A response body that still needs to be decoded.
-        case downloaded(Data, expiration: Date?, validators: Validators?)
+        case downloaded(Data, expiration: Date?, validators: ImageHTTP.Validators?)
         /// The server confirmed that the revalidated image is still current.
-        case notModified(expiration: Date?, validators: Validators?)
+        case notModified(expiration: Date?, validators: ImageHTTP.Validators?)
         /// Revalidation failed with a network error or a server error, so the stale image is reused
         /// and stays stale, to be revalidated again by the next request.
         case revalidationFailed
@@ -63,9 +46,6 @@ actor InlineImageLoader {
     /// Returns an `HTTPURLResponse` for HTTP URLs and a plain `URLResponse` for `file:` and `data:` URLs.
     typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
     typealias Decode = @Sendable (Data, Key) async throws -> Decoded
-
-    /// Responses larger than this are rejected before they are buffered in full.
-    static let maximumResponseByteCount = 50 * 1024 * 1024
 
     /// Images with more pixels than this (128 MB at 4 bytes per pixel) are decoded at a
     /// reduced size that keeps their natural layout size, whatever the requested resolution.
@@ -76,7 +56,7 @@ actor InlineImageLoader {
     private struct Job {
         let key: Key
         /// The stale image a conditional request may confirm.
-        let revalidating: (image: Decoded, validators: Validators)?
+        let revalidating: (image: Decoded, validators: ImageHTTP.Validators)?
         var waiters: [UUID: CheckedContinuation<Decoded, any Error>]
     }
 
@@ -85,7 +65,7 @@ actor InlineImageLoader {
         let cost: Int
         /// `nil` once stale; stale entries are kept only when they have validators.
         var expiration: Date?
-        var validators: Validators?
+        var validators: ImageHTTP.Validators?
         /// Neighbors in recency order, so lookups and evictions don't scan the cache.
         var older: Key?
         var newer: Key?
@@ -102,7 +82,7 @@ actor InlineImageLoader {
     private var scheduledExpiration: Date?
     private var expirationGeneration: UInt64 = 0
     private var memoryPressureObserver: MemoryPressureObserver?
-    private let load: @Sendable (Key, Validators?) async throws -> LoadResult
+    private let load: @Sendable (Key, ImageHTTP.Validators?) async throws -> LoadResult
     private let decode: Decode
     private var jobs: [UUID: Job] = [:]
     private var jobForKey: [Key: UUID] = [:]
@@ -132,7 +112,7 @@ actor InlineImageLoader {
         sleepUntil: @escaping @Sendable (Date) async throws -> Void = { deadline in
             try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
         },
-        fetch: @escaping Fetch = InlineImageLoader.fetch,
+        fetch: @escaping Fetch = { try await ImageHTTP.fetch($0, session: InlineImageLoader.session) },
         decode: @escaping Decode = { data, key in try InlineImageLoader.decode(data, resolution: key.resolution) }
     ) {
         self.init(
@@ -179,7 +159,7 @@ actor InlineImageLoader {
         maximumCacheCount: Int,
         now: @escaping @Sendable () -> Date,
         sleepUntil: @escaping @Sendable (Date) async throws -> Void,
-        loadResult: @escaping @Sendable (Key, Validators?) async throws -> LoadResult,
+        loadResult: @escaping @Sendable (Key, ImageHTTP.Validators?) async throws -> LoadResult,
         decode: @escaping Decode
     ) {
         precondition(maximumConcurrentLoads > 0 && maximumConcurrentDecodes > 0)
@@ -200,7 +180,7 @@ actor InlineImageLoader {
 
     func image(for key: Key) async throws -> Decoded {
         try Task.checkCancellation()
-        var revalidating: (image: Decoded, validators: Validators)?
+        var revalidating: (image: Decoded, validators: ImageHTTP.Validators)?
         if let cached = cache[key] {
             if let expiration = cached.expiration, expiration > now() {
                 markRecentlyUsed(key)
@@ -390,7 +370,7 @@ actor InlineImageLoader {
     }
 
     /// Caches fresh images until they expire and images with validators until they are evicted.
-    private func insert(_ decoded: Decoded, expiration: Date?, validators: Validators?, for key: Key) {
+    private func insert(_ decoded: Decoded, expiration: Date?, validators: ImageHTTP.Validators?, for key: Key) {
         // A replacement or an uncacheable response supersedes any stale entry.
         removeCachedImage(for: key)
         let expiration = expiration.flatMap { $0 > now() ? $0 : nil }
@@ -516,19 +496,9 @@ actor InlineImageLoader {
 
     /// Downloads and decodes a resource, or revalidates a stale one when validators are given.
     static func load(
-        _ key: Key, validators: Validators?, fetch: Fetch, now: () -> Date
+        _ key: Key, validators: ImageHTTP.Validators?, fetch: Fetch, now: () -> Date
     ) async throws -> LoadResult {
-        var request = URLRequest(url: key.url)
-        if let validators {
-            // Ask the server itself so URLCache can't turn its 304 into a stored 200 body.
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            if let entityTag = validators.entityTag {
-                request.setValue(entityTag, forHTTPHeaderField: "If-None-Match")
-            }
-            if let lastModified = validators.lastModified {
-                request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since")
-            }
-        }
+        let request = ImageHTTP.request(for: key.url, validators: validators)
         let data: Data
         let response: URLResponse
         do {
@@ -543,8 +513,8 @@ actor InlineImageLoader {
         }
         if response.statusCode == 304, validators != nil {
             return .notModified(
-                expiration: cacheExpiration(for: response, now: now()),
-                validators: Validators(response: response, merging: validators)
+                expiration: ImageHTTP.cacheExpiration(for: response, now: now()),
+                validators: ImageHTTP.Validators(response: response, merging: validators)
             )
         }
         if validators != nil, 500 ..< 600 ~= response.statusCode {
@@ -555,88 +525,13 @@ actor InlineImageLoader {
         }
         return .downloaded(
             data,
-            expiration: cacheExpiration(for: response, now: now()),
-            validators: Validators(response: response)
+            expiration: ImageHTTP.cacheExpiration(for: response, now: now()),
+            validators: ImageHTTP.Validators(response: response)
         )
     }
 
-    /// A session created on first use, so its HTTP cache stays separate from `URLSession.shared`.
-    static let session: URLSession = {
-        let configuration = URLSessionConfiguration.default
-        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("MarkdownUI.InlineImageLoader", isDirectory: true)
-        configuration.urlCache = URLCache(
-            memoryCapacity: 20 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024, directory: directory
-        )
-        configuration.timeoutIntervalForRequest = 15
-        configuration.httpMaximumConnectionsPerHost = 4
-        return URLSession(configuration: configuration)
-    }()
-
-    private static func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        // Streaming the body lets oversized responses fail before they are fully buffered.
-        let (bytes, response) = try await session.bytes(for: request)
-        try Task.checkCancellation()
-        return (try await body(of: bytes, expectedContentLength: response.expectedContentLength), response)
-    }
-
-    /// Collects a response body, rejecting it once its declared or received size exceeds the limit.
-    static func body<Bytes: AsyncSequence>(
-        of bytes: Bytes, expectedContentLength: Int64, limit: Int = maximumResponseByteCount
-    ) async throws -> Data where Bytes.Element == UInt8 {
-        func tooLarge() -> URLError {
-            URLError(.dataLengthExceedsMaximum, userInfo: [
-                NSLocalizedDescriptionKey: "The image response is larger than the \(limit)-byte limit."
-            ])
-        }
-        guard expectedContentLength <= limit else {
-            throw tooLarge()
-        }
-        var body: [UInt8] = []
-        body.reserveCapacity(max(0, Int(expectedContentLength)))
-        for try await byte in bytes {
-            guard body.count < limit else {
-                throw tooLarge()
-            }
-            body.append(byte)
-        }
-        try Task.checkCancellation()
-        return Data(body)
-    }
-
-    /// Configured once and never mutated afterwards. `DateFormatter` is documented as thread safe
-    /// for formatting and parsing on the supported OS versions, so concurrent downloads may share it.
-    private static let httpDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
-        return formatter
-    }()
-
-    static func cacheDirectives(of response: HTTPURLResponse) -> [String] {
-        (response.value(forHTTPHeaderField: "Cache-Control") ?? "")
-            .lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-    }
-
-    /// Honor explicit freshness only; stale images with validators are revalidated instead.
-    static func cacheExpiration(for response: HTTPURLResponse, now: Date = Date()) -> Date? {
-        let directives = cacheDirectives(of: response)
-        guard !directives.contains(where: { $0.hasPrefix("no-store") || $0.hasPrefix("no-cache") }),
-              let maxAge = directives.first(where: { $0.hasPrefix("max-age=") }),
-              let seconds = TimeInterval(maxAge.dropFirst("max-age=".count)
-                  .trimmingCharacters(in: CharacterSet(charactersIn: "\""))), seconds > 0 else {
-            return nil
-        }
-        var age = max(0, TimeInterval(response.value(forHTTPHeaderField: "Age") ?? "0") ?? 0)
-        if let dateHeader = response.value(forHTTPHeaderField: "Date"),
-           let date = httpDateFormatter.date(from: dateHeader) {
-            age = max(age, now.timeIntervalSince(date))
-        }
-        // A short upper bound also limits freshness when a server advertises a long lifetime.
-        let lifetime = min(60, max(0, seconds - age))
-        return lifetime > 0 ? now.addingTimeInterval(lifetime) : nil
-    }
+    /// A session created on first use.
+    static let session = ImageHTTP.makeSession(cacheDirectoryName: "MarkdownUI.InlineImageLoader")
 
     static func decode(
         _ data: Data,

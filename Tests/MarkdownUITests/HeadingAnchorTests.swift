@@ -1,4 +1,5 @@
 @testable import MarkdownUI
+import MarkdownUICore
 import SwiftUI
 import XCTest
 

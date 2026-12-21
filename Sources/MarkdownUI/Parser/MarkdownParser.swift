@@ -1,58 +1,7 @@
 internal import cmark_gfm
 internal import cmark_gfm_extensions
 import Foundation
-
-/// Corrects cmark's task opener, which scans the whole line instead of the
-/// current item content and therefore misses markers inside blockquotes.
-private enum TaskListSyntaxExtension {
-    static func make() -> UnsafeMutablePointer<cmark_syntax_extension>? {
-        guard let canonical = cmark_find_syntax_extension("tasklist"),
-              let syntaxExtension = cmark_syntax_extension_new("markdown-tasklist") else {
-            return nil
-        }
-        // The registry owns the canonical extension. This local extension only
-        // borrows it; recognized nodes use its existing continuation/render hooks.
-        cmark_syntax_extension_set_private(syntaxExtension, canonical, nil)
-        cmark_syntax_extension_set_open_block_func(syntaxExtension) { syntaxExtension, indented, parser, parent, input, length in
-            guard indented == 0, let syntaxExtension, let parser, let parent, let input,
-                  cmark_node_get_type(parent) == CMARK_NODE_ITEM,
-                  cmark_node_first_child(parent) == nil else {
-                return nil
-            }
-            let start = Int(cmark_parser_get_first_nonspace(parser))
-            let offset = Int(cmark_parser_get_offset(parser))
-            guard start >= offset, start >= 0, start <= Int(length) - 4,
-                  input[start] == 0x5B, input[start + 2] == 0x5D,
-                  TaskListSyntaxExtension.isWhitespace(input[start + 3]) else {
-                return nil
-            }
-            let marker = input[start + 1]
-            guard marker == 0x20 || marker == 0x78 || marker == 0x58,
-                  let canonical = cmark_syntax_extension_get_private(syntaxExtension)?
-                  .assumingMemoryBound(to: cmark_syntax_extension.self) else {
-                return nil
-            }
-            cmark_node_set_syntax_extension(parent, canonical)
-            cmark_gfm_extensions_set_tasklist_item_checked(parent, marker != 0x20)
-            cmark_parser_advance_offset(
-                parser, UnsafeRawPointer(input).assumingMemoryBound(to: CChar.self),
-                Int32(start - offset + 3), 0
-            )
-            return nil
-        }
-        return syntaxExtension
-    }
-
-    private static func isWhitespace(_ byte: UInt8) -> Bool {
-        switch byte {
-            case 0x09 ... 0x0D,
-                 0x20:
-                true
-            default:
-                false
-        }
-    }
-}
+internal import MarkdownUICore
 
 /// A point where parsing a document can stop early.
 enum ParseCheckpoint: Equatable {
@@ -71,7 +20,7 @@ extension [BlockNode] {
 
     /// Parses a document like ``init(markdown:)``, rethrowing whatever `checkpoint` throws to stop early.
     init(markdown: String, checkpoint: (ParseCheckpoint) throws -> Void) rethrows {
-        let blocks = try UnsafeNode.parseMarkdown(markdown) { document in
+        let blocks = try MarkdownCMark.withDocument(markdown) { document in
             try checkpoint(.parsed)
             var blocks: [BlockNode] = []
             for (index, child) in document.children.enumerated() {
@@ -87,7 +36,7 @@ extension [BlockNode] {
 
     /// Parses a document like ``init(markdown:)`` and also reports the source lines of each block.
     static func parseTopLevelBlocks(markdown: String) -> (blocks: [BlockNode], spans: [TopLevelBlockSpan]) {
-        let parsed = UnsafeNode.parseMarkdown(markdown) { document in
+        let parsed = MarkdownCMark.withDocument(markdown) { document in
             var blocks: [BlockNode] = []
             var lines: [(start: Int, end: Int, closesAtBlankLine: Bool)] = []
             var droppedPredecessor = false
@@ -377,12 +326,12 @@ private extension UnsafeNode {
         }
         // Extension types are resolved once; unresolved ones are never equal to a
         // parsed node's type, so they fall back to the extension's type string.
-        let extensionTypes = ExtensionNodeTypes.shared
+        let extensionTypes = CMarkExtensionNodeTypes.shared
         switch type {
-            case extensionTypes.CMARK_NODE_TABLE: return .table
-            case extensionTypes.CMARK_NODE_TABLE_ROW: return .tableRow
-            case extensionTypes.CMARK_NODE_TABLE_CELL: return .tableCell
-            case extensionTypes.CMARK_NODE_STRIKETHROUGH: return .strikethrough
+            case extensionTypes.table: return .table
+            case extensionTypes.tableRow: return .tableRow
+            case extensionTypes.tableCell: return .tableCell
+            case extensionTypes.strikethrough: return .strikethrough
             default:
                 let typeString = String(cString: cmark_node_get_type_string(self))
                 guard let nodeType = NodeType(rawValue: typeString) else {
@@ -455,45 +404,6 @@ private extension UnsafeNode {
             let character = Character(scalar)
             return .init(rawValue: character) ?? .none
         }
-    }
-
-    static func parseMarkdown<ResultType>(
-        _ markdown: String,
-        body: (UnsafeNode) throws -> ResultType
-    ) rethrows -> ResultType? {
-        cmark_gfm_core_extensions_ensure_registered()
-
-        // Create a Markdown parser and attach the GitHub syntax extensions
-
-        let taskListExtension = TaskListSyntaxExtension.make()
-        defer {
-            if let taskListExtension {
-                cmark_syntax_extension_free(cmark_get_default_mem_allocator(), taskListExtension)
-            }
-        }
-        let parser = cmark_parser_new(CMARK_OPT_DEFAULT)
-        defer { cmark_parser_free(parser) }
-
-        let extensionNames: Set = ["autolink", "strikethrough", "tagfilter", "tasklist", "table"]
-
-        for extensionName in extensionNames {
-            guard let syntaxExtension = extensionName == "tasklist"
-                ? taskListExtension : cmark_find_syntax_extension(extensionName) else {
-                continue
-            }
-            cmark_parser_attach_syntax_extension(parser, syntaxExtension)
-        }
-
-        // Parse the Markdown document
-
-        cmark_parser_feed(parser, markdown, markdown.utf8.count)
-
-        guard let document = cmark_parser_finish(parser) else {
-            return nil
-        }
-
-        defer { cmark_node_free(document) }
-        return try body(document)
     }
 
     static func makeDocument<ResultType>(
@@ -586,7 +496,7 @@ private extension UnsafeNode {
         rows: [RawTableRow]
     ) -> UnsafeNode? {
         guard let table = cmark_find_syntax_extension("table"),
-              let node = cmark_node_new_with_ext(ExtensionNodeTypes.shared.CMARK_NODE_TABLE, table) else {
+              let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.table, table) else {
             return nil
         }
         cmark_gfm_extensions_set_table_columns(node, UInt16(columnAlignments.count))
@@ -622,7 +532,7 @@ private extension UnsafeNode {
 
     static func make(_ tableRow: RawTableRow) -> UnsafeNode? {
         guard let table = cmark_find_syntax_extension("table"),
-              let node = cmark_node_new_with_ext(ExtensionNodeTypes.shared.CMARK_NODE_TABLE_ROW, table) else {
+              let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.tableRow, table) else {
             return nil
         }
         tableRow.cells.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
@@ -631,7 +541,7 @@ private extension UnsafeNode {
 
     static func make(_ tableCell: RawTableCell) -> UnsafeNode? {
         guard let table = cmark_find_syntax_extension("table"),
-              let node = cmark_node_new_with_ext(ExtensionNodeTypes.shared.CMARK_NODE_TABLE_CELL, table) else {
+              let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.tableCell, table) else {
             return nil
         }
         tableCell.content.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
@@ -677,7 +587,7 @@ private extension UnsafeNode {
             case let .strikethrough(children):
                 guard let strikethrough = cmark_find_syntax_extension("strikethrough"),
                       let node = cmark_node_new_with_ext(
-                          ExtensionNodeTypes.shared.CMARK_NODE_STRIKETHROUGH, strikethrough
+                          CMarkExtensionNodeTypes.shared.strikethrough, strikethrough
                       ) else {
                     return nil
                 }
@@ -799,36 +709,5 @@ private struct UnsafeNodeSequence: Sequence {
 
     func makeIterator() -> Iterator {
         .init(self.node)
-    }
-}
-
-/// Extension node types are not exported in `cmark_gfm_extensions`,
-/// so we need to look for them in the symbol table
-private struct ExtensionNodeTypes {
-    let CMARK_NODE_TABLE: cmark_node_type
-    let CMARK_NODE_TABLE_ROW: cmark_node_type
-    let CMARK_NODE_TABLE_CELL: cmark_node_type
-    let CMARK_NODE_STRIKETHROUGH: cmark_node_type
-
-    static let shared = ExtensionNodeTypes()
-
-    private init() {
-        func findNodeType(_ name: String, in handle: UnsafeMutableRawPointer!) -> cmark_node_type? {
-            guard let symbol = dlsym(handle, name) else {
-                return nil
-            }
-            return symbol.assumingMemoryBound(to: cmark_node_type.self).pointee
-        }
-
-        let handle = dlopen(nil, RTLD_LAZY)
-
-        self.CMARK_NODE_TABLE = findNodeType("CMARK_NODE_TABLE", in: handle) ?? CMARK_NODE_NONE
-        self.CMARK_NODE_TABLE_ROW = findNodeType("CMARK_NODE_TABLE_ROW", in: handle) ?? CMARK_NODE_NONE
-        self.CMARK_NODE_TABLE_CELL =
-            findNodeType("CMARK_NODE_TABLE_CELL", in: handle) ?? CMARK_NODE_NONE
-        self.CMARK_NODE_STRIKETHROUGH =
-            findNodeType("CMARK_NODE_STRIKETHROUGH", in: handle) ?? CMARK_NODE_NONE
-
-        dlclose(handle)
     }
 }

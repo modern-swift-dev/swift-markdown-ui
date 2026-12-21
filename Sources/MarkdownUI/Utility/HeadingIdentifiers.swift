@@ -1,4 +1,5 @@
 import Foundation
+internal import MarkdownUICore
 
 /// A document's blocks with each heading carrying its unique GitHub-compatible identifier.
 struct HeadingIdentifiers {

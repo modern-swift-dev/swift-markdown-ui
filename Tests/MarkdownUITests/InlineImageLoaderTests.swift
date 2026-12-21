@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 @testable import MarkdownUI
+import MarkdownUICore
 import os
 import XCTest
 
@@ -255,7 +256,7 @@ import XCTest
             let response = try XCTUnwrap(HTTPURLResponse(
                 url: key("http").url, statusCode: 200, httpVersion: nil, headerFields: fields
             ))
-            return InlineImageLoader.cacheExpiration(for: response, now: now)
+            return ImageHTTP.cacheExpiration(for: response, now: now)
         }
         XCTAssertNil(try expiration([:]))
         XCTAssertNil(try expiration(["Cache-Control": "max-age=120, no-store"]))
@@ -276,12 +277,12 @@ import XCTest
                 "Cache-Control": "max-age=120", "Date": formatter.string(from: now.addingTimeInterval(-90))
             ]
         ))
-        XCTAssertEqual(InlineImageLoader.cacheExpiration(for: response, now: now), now.addingTimeInterval(30))
+        XCTAssertEqual(ImageHTTP.cacheExpiration(for: response, now: now), now.addingTimeInterval(30))
         let noCache = try XCTUnwrap(HTTPURLResponse(
             url: key("http").url, statusCode: 200, httpVersion: nil,
             headerFields: ["Cache-Control": "max-age=120, no-cache=\"Set-Cookie\""]
         ))
-        XCTAssertNil(InlineImageLoader.cacheExpiration(for: noCache, now: now))
+        XCTAssertNil(ImageHTTP.cacheExpiration(for: noCache, now: now))
     }
 
     func testConcurrentResponsesShareDateParsing() throws {
@@ -293,7 +294,7 @@ import XCTest
         ))
         let mismatches = OSAllocatedUnfairLock(initialState: 0)
         DispatchQueue.concurrentPerform(iterations: 64) { _ in
-            if InlineImageLoader.cacheExpiration(for: response, now: now) != now.addingTimeInterval(30) {
+            if ImageHTTP.cacheExpiration(for: response, now: now) != now.addingTimeInterval(30) {
                 mismatches.withLock { $0 += 1 }
             }
         }
@@ -379,14 +380,14 @@ import XCTest
                 continuation.finish()
             }
         }
-        let body = try await InlineImageLoader.body(of: bytes(10), expectedContentLength: 10, limit: 10)
+        let body = try await ImageHTTP.body(of: bytes(10), expectedContentLength: 10, limit: 10)
         XCTAssertEqual(body, Data((0 ..< 10).map { UInt8($0) }))
-        let unknownLength = try await InlineImageLoader.body(of: bytes(10), expectedContentLength: -1, limit: 10)
+        let unknownLength = try await ImageHTTP.body(of: bytes(10), expectedContentLength: -1, limit: 10)
         XCTAssertEqual(unknownLength.count, 10)
 
         for (count, expectedLength) in [(1, Int64(11)), (11, Int64(-1)), (11, Int64(5))] {
             do {
-                _ = try await InlineImageLoader.body(of: bytes(count), expectedContentLength: expectedLength, limit: 10)
+                _ = try await ImageHTTP.body(of: bytes(count), expectedContentLength: expectedLength, limit: 10)
                 XCTFail("Expected an oversized response to be rejected")
             } catch let error as URLError {
                 XCTAssertEqual(error.code, .dataLengthExceedsMaximum)
@@ -613,7 +614,7 @@ import XCTest
         } catch {}
 
         let oversized = directory.appendingPathComponent("oversized.png")
-        try Data(count: InlineImageLoader.maximumResponseByteCount + 1).write(to: oversized)
+        try Data(count: ImageHTTP.maximumResponseByteCount + 1).write(to: oversized)
         do {
             _ = try await loader.image(for: .init(url: oversized, resolution: .original))
             XCTFail("Expected an oversized file to be rejected")

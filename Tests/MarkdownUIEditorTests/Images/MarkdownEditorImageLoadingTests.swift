@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import MarkdownUICore
 @testable import MarkdownUIEditor
 import UniformTypeIdentifiers
 import XCTest
@@ -209,11 +210,11 @@ import XCTest
         let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
             "Cache-Control": "max-age=120", "Date": oldDate
         ]))
-        XCTAssertEqual(MarkdownEditorImageLoader.cacheExpiration(for: response, now: now), now.addingTimeInterval(30))
+        XCTAssertEqual(ImageHTTP.cacheExpiration(for: response, now: now), now.addingTimeInterval(30))
         let noCache = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
             "Cache-Control": "max-age=120, no-cache=\"Set-Cookie\""
         ]))
-        XCTAssertNil(MarkdownEditorImageLoader.cacheExpiration(for: noCache, now: now))
+        XCTAssertNil(ImageHTTP.cacheExpiration(for: noCache, now: now))
     }
 
     func testProviderRejectsHTTPErrorImagesAndPreservesSuccessfulAndNonHTTPResponses() async throws {
@@ -473,7 +474,7 @@ import XCTest
     func testRejectsOversizedResponsesAndPixelDimensions() async throws {
         let declared = AsyncStream<UInt8> { $0.finish() }
         do {
-            _ = try await MarkdownEditorImageLoader.body(of: declared, expectedContentLength: 11, limit: 10)
+            _ = try await ImageHTTP.body(of: declared, expectedContentLength: 11, limit: 10)
             XCTFail("A declared length over the limit must be rejected")
         } catch let error as URLError {
             XCTAssertEqual(error.code, .dataLengthExceedsMaximum)
@@ -485,7 +486,7 @@ import XCTest
             continuation.finish()
         }
         do {
-            _ = try await MarkdownEditorImageLoader.body(of: streamed, expectedContentLength: -1, limit: 10)
+            _ = try await ImageHTTP.body(of: streamed, expectedContentLength: -1, limit: 10)
             XCTFail("A body over the limit must be rejected without a declared length")
         } catch let error as URLError {
             XCTAssertEqual(error.code, .dataLengthExceedsMaximum)
@@ -495,7 +496,7 @@ import XCTest
             continuation.yield(2)
             continuation.finish()
         }
-        let data = try await MarkdownEditorImageLoader.body(of: exact, expectedContentLength: 2, limit: 2)
+        let data = try await ImageHTTP.body(of: exact, expectedContentLength: 2, limit: 2)
         XCTAssertEqual(data, Data([1, 2]))
 
         let image = try encodedImage(.png, width: 20, height: 10)
@@ -644,7 +645,7 @@ private final class ImageStatusURLProtocol: URLProtocol, @unchecked Sendable {
         configuration.protocolClasses = [ImageStatusURLProtocol.self]
         let session = URLSession(configuration: configuration)
         return MarkdownURLSessionImageProvider(loader: MarkdownEditorImageLoader(fetch: { request in
-            try await MarkdownEditorImageLoader.fetch(request, session: session)
+            try await ImageHTTP.fetch(request, session: session)
         }))
     }
 
@@ -664,7 +665,7 @@ private final class ImageStatusURLProtocol: URLProtocol, @unchecked Sendable {
         }
         let response: URLResponse = if url.lastPathComponent == "too-large",
                                        let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
-                                           "Content-Length": String(MarkdownEditorImageLoader.maximumResponseByteCount + 1)
+                                           "Content-Length": String(ImageHTTP.maximumResponseByteCount + 1)
                                        ]) {
             http
         } else if let status = Int(url.lastPathComponent),

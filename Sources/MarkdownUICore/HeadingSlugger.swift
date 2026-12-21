@@ -5,12 +5,13 @@ import Foundation
 /// The rules follow github-slugger: lowercase the text, remove punctuation, symbols,
 /// controls and separators other than a space, then turn each space into a hyphen.
 /// Repeated identifiers get `-1`, `-2`, … suffixes in document order.
-/// `MarkdownUIEditor` implements the same rules; a shared test corpus keeps them in sync.
-struct HeadingSlugger {
+package struct HeadingSlugger {
     private var occurrences: [String: Int] = [:]
 
+    package init() {}
+
     /// Returns the unique identifier for the next heading with the given plain text.
-    mutating func identifier(for text: String) -> String {
+    package mutating func identifier(for text: String) -> String {
         let slug = Self.slug(text)
         var identifier = slug
         while self.occurrences[identifier] != nil {
@@ -23,7 +24,7 @@ struct HeadingSlugger {
     }
 
     /// Returns the identifier for the text without a duplicate suffix.
-    static func slug(_ text: String) -> String {
+    package static func slug(_ text: String) -> String {
         var result = String.UnicodeScalarView()
         for scalar in text.lowercased().unicodeScalars {
             if scalar == " " {

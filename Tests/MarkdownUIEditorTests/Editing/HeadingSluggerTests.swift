@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownUICore
 @testable import MarkdownUIEditor
 import XCTest
 

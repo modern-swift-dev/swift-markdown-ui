@@ -1,4 +1,5 @@
 import Foundation
+internal import MarkdownUICore
 
 #if canImport(UIKit)
     import UIKit

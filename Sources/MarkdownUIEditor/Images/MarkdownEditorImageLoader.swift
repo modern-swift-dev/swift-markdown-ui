@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+internal import MarkdownUICore
 
 #if canImport(UIKit)
     import UIKit
@@ -11,37 +12,19 @@ import ImageIO
     /// Provider-scoped resource sharing that decodes off the main actor at display resolution
     /// while preserving the point size of native platform image decoding.
     @MainActor final class MarkdownEditorImageLoader {
-        /// HTTP validators that let a stale decoded image be revalidated instead of downloaded again.
-        struct Validators: Hashable, Sendable {
-            var entityTag: String?
-            var lastModified: String?
-
-            /// Returns `nil` when the response has no validators or must not be stored.
-            init?(response: HTTPURLResponse, merging previous: Validators? = nil) {
-                guard !MarkdownEditorImageLoader.cacheDirectives(of: response).contains(where: { $0.hasPrefix("no-store") }) else {
-                    return nil
-                }
-                entityTag = response.value(forHTTPHeaderField: "ETag") ?? previous?.entityTag
-                lastModified = response.value(forHTTPHeaderField: "Last-Modified") ?? previous?.lastModified
-                guard entityTag != nil || lastModified != nil else {
-                    return nil
-                }
-            }
-        }
-
         struct Resource {
             let image: MarkdownEditorPlatformImage
             let cost: Int
             /// Reuse without contacting the server until this date.
             let expiration: Date?
             /// Reuse after a successful conditional request once the resource is stale.
-            var validators: Validators?
+            var validators: ImageHTTP.Validators?
         }
 
         enum LoadResult {
             case loaded(Resource)
             /// The server confirmed that the revalidated image is still current.
-            case notModified(expiration: Date?, validators: Validators?)
+            case notModified(expiration: Date?, validators: ImageHTTP.Validators?)
         }
 
         typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
@@ -69,7 +52,7 @@ import ImageIO
         /// and entries with validators stay cached for conditional requests until NSCache evicts them.
         private var expiringURLs: Set<URL> = []
         private var expirationTask: Task<Void, Never>?
-        private let load: @MainActor (URL, Validators?) async throws -> LoadResult
+        private let load: @MainActor (URL, ImageHTTP.Validators?) async throws -> LoadResult
         private var jobs: [UUID: Job] = [:]
         private var jobForURL: [URL: UUID] = [:]
         private var pending: [UUID] = []
@@ -79,9 +62,6 @@ import ImageIO
 
         /// The loader behind every `MarkdownURLSessionImageProvider()`, so editors share one cache.
         static let shared = MarkdownEditorImageLoader()
-
-        /// Responses larger than this are rejected before they are buffered in full.
-        nonisolated static let maximumResponseByteCount = 50 * 1024 * 1024
 
         /// Images with more pixels than this (512 MB at 4 bytes per pixel) are rejected before decoding.
         nonisolated static let maximumPixelCount = 128 * 1024 * 1024
@@ -96,7 +76,7 @@ import ImageIO
             sleepUntil: @escaping @MainActor (Date) async throws -> Void = { deadline in
                 try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
             },
-            fetch: @escaping Fetch = MarkdownEditorImageLoader.fetch
+            fetch: @escaping Fetch = { try await ImageHTTP.fetch($0, session: MarkdownEditorImageLoader.session) }
         ) {
             self.init(maximumCacheCost: maximumCacheCost, now: now, sleepUntil: sleepUntil, loadResult: { url, validators in
                 try await MarkdownEditorImageLoader.load(
@@ -123,7 +103,7 @@ import ImageIO
             maximumCacheCost: Int,
             now: @escaping @MainActor () -> Date,
             sleepUntil: @escaping @MainActor (Date) async throws -> Void,
-            loadResult load: @escaping @MainActor (URL, Validators?) async throws -> LoadResult
+            loadResult load: @escaping @MainActor (URL, ImageHTTP.Validators?) async throws -> LoadResult
         ) {
             precondition(maximumCacheCost >= 0)
             self.maximumCacheCost = maximumCacheCost
@@ -331,26 +311,16 @@ import ImageIO
 
         /// Downloads and decodes a resource, or revalidates a stale one when validators are given.
         nonisolated static func load(
-            _ url: URL, validators: Validators?, maximumPixelSize: Int, fetch: Fetch
+            _ url: URL, validators: ImageHTTP.Validators?, maximumPixelSize: Int, fetch: Fetch
         ) async throws -> LoadResult {
-            var request = URLRequest(url: url)
-            if let validators {
-                // Ask the server itself so URLCache can't turn its 304 into a stored 200 body.
-                request.cachePolicy = .reloadIgnoringLocalCacheData
-                if let entityTag = validators.entityTag {
-                    request.setValue(entityTag, forHTTPHeaderField: "If-None-Match")
-                }
-                if let lastModified = validators.lastModified {
-                    request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since")
-                }
-            }
+            let request = ImageHTTP.request(for: url, validators: validators)
             let (data, response) = try await fetch(request)
             try Task.checkCancellation()
             let httpResponse = response as? HTTPURLResponse
             if let httpResponse, httpResponse.statusCode == 304, validators != nil {
                 return .notModified(
-                    expiration: cacheExpiration(for: httpResponse),
-                    validators: Validators(response: httpResponse, merging: validators)
+                    expiration: ImageHTTP.cacheExpiration(for: httpResponse),
+                    validators: ImageHTTP.Validators(response: httpResponse, merging: validators)
                 )
             }
             if let httpResponse, !(200 ..< 300 ~= httpResponse.statusCode) {
@@ -361,62 +331,13 @@ import ImageIO
             return .loaded(Resource(
                 image: image,
                 cost: cost,
-                expiration: httpResponse.flatMap { cacheExpiration(for: $0) },
-                validators: httpResponse.flatMap { Validators(response: $0) }
+                expiration: httpResponse.flatMap { ImageHTTP.cacheExpiration(for: $0) },
+                validators: httpResponse.flatMap { ImageHTTP.Validators(response: $0) }
             ))
         }
 
-        /// A session created on first use, so its HTTP cache stays separate from `URLSession.shared`.
-        nonisolated static let session: URLSession = {
-            let configuration = URLSessionConfiguration.default
-            let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-                .appendingPathComponent("MarkdownUIEditor.MarkdownEditorImageLoader", isDirectory: true)
-            configuration.urlCache = URLCache(
-                memoryCapacity: 20 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024, directory: directory
-            )
-            configuration.timeoutIntervalForRequest = 15
-            configuration.httpMaximumConnectionsPerHost = 4
-            return URLSession(configuration: configuration)
-        }()
-
-        nonisolated static func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
-            try await fetch(request, session: session)
-        }
-
-        /// Fetches a response body; HTTP error and 304 bodies are never read, since they aren't decoded.
-        nonisolated static func fetch(_ request: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
-            // Streaming the body lets oversized responses fail before they are fully buffered.
-            let (bytes, response) = try await session.bytes(for: request)
-            try Task.checkCancellation()
-            if let response = response as? HTTPURLResponse, !(200 ..< 300 ~= response.statusCode) {
-                return (Data(), response)
-            }
-            return (try await body(of: bytes, expectedContentLength: response.expectedContentLength), response)
-        }
-
-        /// Collects a response body, rejecting it once its declared or received size exceeds the limit.
-        nonisolated static func body<Bytes: AsyncSequence>(
-            of bytes: Bytes, expectedContentLength: Int64, limit: Int = maximumResponseByteCount
-        ) async throws -> Data where Bytes.Element == UInt8 {
-            func tooLarge() -> URLError {
-                URLError(.dataLengthExceedsMaximum, userInfo: [
-                    NSLocalizedDescriptionKey: "The image response is larger than the \(limit)-byte limit."
-                ])
-            }
-            guard expectedContentLength <= limit else {
-                throw tooLarge()
-            }
-            var body: [UInt8] = []
-            body.reserveCapacity(max(0, Int(expectedContentLength)))
-            for try await byte in bytes {
-                guard body.count < limit else {
-                    throw tooLarge()
-                }
-                body.append(byte)
-            }
-            try Task.checkCancellation()
-            return Data(body)
-        }
+        /// A session created on first use.
+        nonisolated static let session = ImageHTTP.makeSession(cacheDirectoryName: "MarkdownUIEditor.MarkdownEditorImageLoader")
 
         /// Decodes a fully rendered bitmap no larger than `maximumPixelSize`, so drawing on the main
         /// actor doesn't decode. The image reports the point size `UIImage(data:)` or `NSImage(data:)`
@@ -498,39 +419,6 @@ import ImageIO
                 }
             #endif
             return image
-        }
-
-        /// Configured once and never mutated afterwards. `DateFormatter` is documented as thread safe
-        /// for formatting and parsing on the supported OS versions, so concurrent downloads may share it.
-        private nonisolated static let httpDateFormatter: DateFormatter = {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
-            return formatter
-        }()
-
-        nonisolated static func cacheDirectives(of response: HTTPURLResponse) -> [String] {
-            (response.value(forHTTPHeaderField: "Cache-Control") ?? "")
-                .lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        }
-
-        /// Honor explicit freshness for at most a minute; stale images with validators are revalidated instead.
-        nonisolated static func cacheExpiration(for response: HTTPURLResponse, now: Date = Date()) -> Date? {
-            let directives = cacheDirectives(of: response)
-            guard !directives.contains(where: { $0.hasPrefix("no-store") || $0.hasPrefix("no-cache") }),
-                  let maxAge = directives.first(where: { $0.hasPrefix("max-age=") }),
-                  let seconds = TimeInterval(maxAge.dropFirst("max-age=".count)
-                      .trimmingCharacters(in: CharacterSet(charactersIn: "\""))), seconds > 0 else {
-                return nil
-            }
-            var age = max(0, TimeInterval(response.value(forHTTPHeaderField: "Age") ?? "0") ?? 0)
-            if let dateHeader = response.value(forHTTPHeaderField: "Date"),
-               let date = httpDateFormatter.date(from: dateHeader) {
-                age = max(age, now.timeIntervalSince(date))
-            }
-            let lifetime = min(60, max(0, seconds - age))
-            return lifetime > 0 ? now.addingTimeInterval(lifetime) : nil
         }
     }
 #endif

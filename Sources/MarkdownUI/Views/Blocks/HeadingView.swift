@@ -1,3 +1,4 @@
+internal import MarkdownUICore
 import SwiftUI
 
 struct HeadingView: View {

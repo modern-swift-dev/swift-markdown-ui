@@ -28,9 +28,18 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-cmark", from: "0.8.0")
     ],
     targets: [
+        // Code both libraries share. It isn't a product, so it adds nothing to their public interfaces.
+        .target(
+            name: "MarkdownUICore",
+            dependencies: [
+                .product(name: "cmark-gfm", package: "swift-cmark"),
+                .product(name: "cmark-gfm-extensions", package: "swift-cmark")
+            ]
+        ),
         .target(
             name: "MarkdownUI",
             dependencies: [
+                "MarkdownUICore",
                 .product(name: "cmark-gfm", package: "swift-cmark"),
                 .product(name: "cmark-gfm-extensions", package: "swift-cmark")
             ]
@@ -38,6 +47,7 @@ let package = Package(
         .target(
             name: "MarkdownUIEditor",
             dependencies: [
+                "MarkdownUICore",
                 .product(name: "cmark-gfm", package: "swift-cmark"),
                 .product(name: "cmark-gfm-extensions", package: "swift-cmark")
             ]
@@ -46,6 +56,7 @@ let package = Package(
             name: "MarkdownUITests",
             dependencies: [
                 "MarkdownUI",
+                "MarkdownUICore",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing")
             ],
             exclude: ["__Snapshots__"],
@@ -55,6 +66,7 @@ let package = Package(
             name: "MarkdownUIEditorTests",
             dependencies: [
                 "MarkdownUIEditor",
+                "MarkdownUICore",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing")
             ],
             exclude: ["Snapshots/__Snapshots__"]
