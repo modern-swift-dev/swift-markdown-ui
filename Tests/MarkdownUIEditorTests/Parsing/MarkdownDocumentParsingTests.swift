@@ -1,7 +1,19 @@
+import cmark_gfm
+import MarkdownUICore
 @testable import MarkdownUIEditor
 import XCTest
 
 final class MarkdownDocumentParsingTests: XCTestCase {
+    func testExtensionNodeTypesMatchTheTypesCMarkRegistered() {
+        let types = CMarkExtensionNodeTypes.shared
+        let resolved = [types.table, types.tableRow, types.tableCell, types.strikethrough]
+        XCTAssertEqual(Set(resolved.map(\.rawValue)).count, 4)
+        XCTAssertFalse(resolved.contains(CMARK_NODE_NONE))
+
+        let source = "|a|\n| --- |\n|b|\n\nsome ~~struck~~ text\n"
+        XCTAssertEqual(MarkdownDocument(markdown: source).markdown, source)
+    }
+
     func testTaskMarkersUseItemOffsetAndOnlyTheirOwnCompletionMarker() {
         let samples: [(String, [MarkdownTaskState?])] = [
             ("1. [ ] todo contains [x] text", [.unchecked]),

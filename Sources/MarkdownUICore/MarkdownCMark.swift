@@ -89,28 +89,35 @@ private enum TaskListSyntaxExtension {
     }
 }
 
-package struct CMarkExtensionNodeTypes: @unchecked Sendable {
+/// The node types cmark's extensions register at run time.
+///
+/// `cmark_gfm_extensions` doesn't declare them in its public headers. Looking them up by symbol
+/// name fails in archived apps, whose symbols are stripped, so they are read from parsed nodes.
+package struct CMarkExtensionNodeTypes: Sendable {
     package let table: cmark_node_type
     package let tableRow: cmark_node_type
     package let tableCell: cmark_node_type
     package let strikethrough: cmark_node_type
 
-    package static let shared = CMarkExtensionNodeTypes()
-
-    private init() {
-        let handle = dlopen(nil, RTLD_LAZY)
-        defer { dlclose(handle) }
-
-        table = Self.find("CMARK_NODE_TABLE", handle: handle)
-        tableRow = Self.find("CMARK_NODE_TABLE_ROW", handle: handle)
-        tableCell = Self.find("CMARK_NODE_TABLE_CELL", handle: handle)
-        strikethrough = Self.find("CMARK_NODE_STRIKETHROUGH", handle: handle)
-    }
-
-    private static func find(_ name: String, handle: UnsafeMutableRawPointer?) -> cmark_node_type {
-        guard let symbol = dlsym(handle, name) else {
-            return CMARK_NODE_NONE
+    package static let shared: Self = {
+        let types = MarkdownCMark.withDocument("| a |\n| - |\n\n~~b~~\n") { document -> Self? in
+            guard let table = cmark_node_first_child(document),
+                  let row = cmark_node_first_child(table),
+                  let cell = cmark_node_first_child(row),
+                  let paragraph = cmark_node_next(table),
+                  let strikethrough = cmark_node_first_child(paragraph) else {
+                return nil
+            }
+            return Self(
+                table: cmark_node_get_type(table),
+                tableRow: cmark_node_get_type(row),
+                tableCell: cmark_node_get_type(cell),
+                strikethrough: cmark_node_get_type(strikethrough)
+            )
         }
-        return symbol.assumingMemoryBound(to: cmark_node_type.self).pointee
-    }
+        guard let types = types.flatMap(\.self) else {
+            preconditionFailure("cmark did not parse a table and strikethrough with its own extensions.")
+        }
+        return types
+    }()
 }

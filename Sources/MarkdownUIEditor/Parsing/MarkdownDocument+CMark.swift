@@ -244,8 +244,7 @@ private extension CMarkNode {
             default:
                 break
         }
-        // Extension types are resolved once; unresolved ones are never equal to a
-        // parsed node's type, so they fall back to the extension's type string.
+        // Extensions register their types at run time, so they can't be `switch` constants above.
         let extensionTypes = CMarkExtensionNodeTypes.shared
         switch type {
             case extensionTypes.table: return .table

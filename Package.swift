@@ -67,6 +67,7 @@ let package = Package(
             dependencies: [
                 "MarkdownUIEditor",
                 "MarkdownUICore",
+                .product(name: "cmark-gfm", package: "swift-cmark"),
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing")
             ],
             exclude: ["Snapshots/__Snapshots__"]
