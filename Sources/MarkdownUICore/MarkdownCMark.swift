@@ -33,7 +33,73 @@ package enum MarkdownCMark {
             return nil
         }
         defer { cmark_node_free(document) }
+        limitNesting(in: document)
         return try body(document)
+    }
+
+    /// The deepest level at which a quote, list, emphasis, link or image is kept.
+    ///
+    /// Converting, comparing and rendering a document recurse once per level. cmark limits only
+    /// lists, so a few hundred `>` characters could overflow a background thread's 512 KB stack.
+    package static let maximumNestingDepth = 100
+
+    /// Replaces containers nested deeper than ``maximumNestingDepth`` with their contents.
+    private static func limitNesting(in document: UnsafeMutablePointer<cmark_node>) {
+        var depth = 1
+        var next = cmark_node_first_child(document)
+        while let node = next {
+            var ancestor = cmark_node_parent(node)
+            // Resolving the extension types parses a shallow sample, so only look them up once this deep.
+            if depth > maximumNestingDepth, isNestingContainer(node) {
+                next = replaceWithContents(node)
+            } else if let child = cmark_node_first_child(node) {
+                depth += 1
+                next = child
+            } else {
+                next = cmark_node_next(node)
+            }
+            while next == nil, let parent = ancestor, parent != document {
+                depth -= 1
+                next = cmark_node_next(parent)
+                ancestor = cmark_node_parent(parent)
+            }
+        }
+    }
+
+    /// Returns the node that takes the container's place: its first child, or the node after it.
+    private static func replaceWithContents(_ container: UnsafeMutablePointer<cmark_node>) -> UnsafeMutablePointer<cmark_node>? {
+        // Only lists can hold items, so a list is replaced with the contents of its items.
+        let isList = cmark_node_get_type(container) == CMARK_NODE_LIST
+        let following = cmark_node_next(container)
+        var first: UnsafeMutablePointer<cmark_node>?
+        while let child = cmark_node_first_child(container) {
+            if isList, cmark_node_first_child(child) == nil {
+                cmark_node_free(child)
+                continue
+            }
+            guard let content = isList ? cmark_node_first_child(child) : child,
+                  cmark_node_insert_before(container, content) != 0 else {
+                break
+            }
+            first = first ?? content
+        }
+        cmark_node_free(container)
+        return first ?? following
+    }
+
+    private static func isNestingContainer(_ node: UnsafeMutablePointer<cmark_node>) -> Bool {
+        switch cmark_node_get_type(node) {
+            case CMARK_NODE_BLOCK_QUOTE,
+                 CMARK_NODE_LIST,
+                 CMARK_NODE_EMPH,
+                 CMARK_NODE_STRONG,
+                 CMARK_NODE_LINK,
+                 CMARK_NODE_IMAGE,
+                 CMarkExtensionNodeTypes.shared.strikethrough:
+                true
+            default:
+                false
+        }
     }
 }
 

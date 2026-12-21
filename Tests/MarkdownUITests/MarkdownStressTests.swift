@@ -1,5 +1,7 @@
 import Foundation
 @testable import MarkdownUI
+import MarkdownUICore
+import SwiftUI
 import XCTest
 
 final class MarkdownStressTests: XCTestCase {
@@ -28,6 +30,28 @@ final class MarkdownStressTests: XCTestCase {
             XCTAssertEqual(content.renderPlainText(), expectedPlainText)
             XCTAssertEqual(content.renderHTML(), expectedHTML)
             XCTAssertEqual(MarkdownContent(content.renderMarkdown()), content)
+        }
+    }
+
+    /// Runs on a background thread, whose small stack deep recursion used to overflow.
+    func testExcessiveNestingParsesAndRendersOffTheMainThread() async {
+        for source in [
+            String(repeating: ">", count: 5000) + " text",
+            String(repeating: "*", count: 5000) + "text" + String(repeating: "*", count: 5000)
+        ] {
+            let content = await MarkdownContent(parsing: source)
+            let texts = await Task.detached { [content.renderMarkdown(), content.renderPlainText(), content.renderHTML()] }.value
+            for text in texts {
+                XCTAssertTrue(text.contains("text"))
+            }
+        }
+    }
+
+    @MainActor func testDeepestNestingRenders() {
+        let source = String(repeating: "> - ", count: MarkdownCMark.maximumNestingDepth) + "text"
+        for theme in [Theme.basic, .gitHub, .docC] {
+            let renderer = ImageRenderer(content: MarkdownView(source).markdownTheme(theme).frame(width: 400))
+            XCTAssertNotNil(renderer.cgImage)
         }
     }
 

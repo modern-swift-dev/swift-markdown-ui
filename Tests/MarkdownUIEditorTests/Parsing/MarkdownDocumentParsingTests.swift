@@ -4,6 +4,41 @@ import MarkdownUICore
 import XCTest
 
 final class MarkdownDocumentParsingTests: XCTestCase {
+    /// Runs on a background thread, whose small stack deep recursion used to overflow.
+    func testExcessiveNestingIsFlattenedWithoutLosingText() async {
+        let depth = 5000
+        let samples: [(name: String, source: String)] = [
+            ("quotes", String(repeating: ">", count: depth) + " text"),
+            ("quoted lists", String(repeating: "> - ", count: depth) + "text"),
+            ("emphasis", String(repeating: "*", count: depth) + "text" + String(repeating: "*", count: depth)),
+            ("images", String(repeating: "![", count: depth) + "text" + String(repeating: "](u)", count: depth))
+        ]
+        for (name, source) in samples {
+            let (saved, isStable) = await Task.detached {
+                let saved = MarkdownDocument(markdown: source).markdown
+                return (saved, MarkdownDocument(markdown: saved).markdown == saved)
+            }.value
+            XCTAssertTrue(saved.contains("text"), name)
+            XCTAssertTrue(isStable, name)
+        }
+    }
+
+    func testNestingWithinTheLimitIsKept() {
+        func depth(of blocks: [MarkdownBlock]) -> Int {
+            guard case let .blockquote(children)? = blocks.first else {
+                return 0
+            }
+            return 1 + depth(of: children)
+        }
+        let limit = MarkdownCMark.maximumNestingDepth
+        for (count, expected) in [(limit - 1, limit - 1), (limit, limit), (limit + 1, limit), (limit * 3, limit)] {
+            let source = String(repeating: ">", count: count) + " text\n\nafter"
+            let document = MarkdownDocument(markdown: source)
+            XCTAssertEqual(depth(of: document.blocks), expected)
+            XCTAssertEqual(document.blocks.last, .paragraph([.text("after")]))
+        }
+    }
+
     func testHeadingsWithLineBreaksAreSavedAsOneHeading() {
         for source in ["Foo\\\nbar\n===", "Foo  \nbar\n===", "Foo\nbar\n==="] {
             let saved = MarkdownDocument(markdown: source).markdown
