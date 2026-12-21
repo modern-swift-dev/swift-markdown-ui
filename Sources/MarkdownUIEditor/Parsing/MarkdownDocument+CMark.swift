@@ -334,7 +334,9 @@ private extension CMarkNode {
                     return nil
                 }
                 cmark_node_set_heading_level(node, Int32(level.rawValue))
-                append(MarkdownEditingEngine.normalized(content).compactMap(make), to: node)
+                // An ATX heading ends at the first line break.
+                let inlines = MarkdownEditingEngine.normalized(MarkdownEditingEngine.joiningLines(content))
+                append(inlines.compactMap(make), to: node)
                 return node
             case let .table(table):
                 return make(table)

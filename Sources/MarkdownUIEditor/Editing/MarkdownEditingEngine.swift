@@ -481,6 +481,21 @@ extension MarkdownEditingEngine {
         return mergeAdjacent(result)
     }
 
+    /// Replaces line breaks with spaces, because a heading is a single line.
+    static func joiningLines(_ inlines: [MarkdownInline]) -> [MarkdownInline] {
+        inlines.map { inline in
+            switch inline {
+                case .softBreak,
+                     .lineBreak: .text(" ")
+                case let .emphasis(children): .emphasis(joiningLines(children))
+                case let .strong(children): .strong(joiningLines(children))
+                case let .strikethrough(children): .strikethrough(joiningLines(children))
+                case let .link(destination, title, children): .link(destination: destination, title: title, children: joiningLines(children))
+                default: inline
+            }
+        }
+    }
+
 }
 
 private extension MarkdownEditingEngine {
@@ -805,21 +820,6 @@ private extension MarkdownEditingEngine {
                     return trimmed.isEmpty ? nil : [.text(trimmed)]
                 }.joined(separator: [.lineBreak]))
             default: nil
-        }
-    }
-
-    /// Replaces line breaks with spaces, because a heading is a single line.
-    static func joiningLines(_ inlines: [MarkdownInline]) -> [MarkdownInline] {
-        inlines.map { inline in
-            switch inline {
-                case .softBreak,
-                     .lineBreak: .text(" ")
-                case let .emphasis(children): .emphasis(joiningLines(children))
-                case let .strong(children): .strong(joiningLines(children))
-                case let .strikethrough(children): .strikethrough(joiningLines(children))
-                case let .link(destination, title, children): .link(destination: destination, title: title, children: joiningLines(children))
-                default: inline
-            }
         }
     }
 

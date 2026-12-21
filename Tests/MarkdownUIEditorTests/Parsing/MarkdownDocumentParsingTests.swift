@@ -4,6 +4,15 @@ import MarkdownUICore
 import XCTest
 
 final class MarkdownDocumentParsingTests: XCTestCase {
+    func testHeadingsWithLineBreaksAreSavedAsOneHeading() {
+        for source in ["Foo\\\nbar\n===", "Foo  \nbar\n===", "Foo\nbar\n==="] {
+            let saved = MarkdownDocument(markdown: source).markdown
+            XCTAssertEqual(saved, "# Foo bar\n", source)
+        }
+        let nested = MarkdownDocument(markdown: "a **b\\\nc** d\n---").markdown
+        XCTAssertEqual(nested, "## a **b c** d\n")
+    }
+
     func testExtensionNodeTypesMatchTheTypesCMarkRegistered() {
         let types = CMarkExtensionNodeTypes.shared
         let resolved = [types.table, types.tableRow, types.tableCell, types.strikethrough]

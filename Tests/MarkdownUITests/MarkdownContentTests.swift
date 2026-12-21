@@ -11,6 +11,12 @@ final class MarkdownContentTests: XCTestCase {
         XCTAssertEqual("", content.renderMarkdown())
     }
 
+    func testHeadingWithLineBreaksRendersAsOneMarkdownHeading() {
+        let content = MarkdownContent("a **b\\\nc** d  \ne\n===")
+        XCTAssertEqual(content.renderMarkdown(), "# a **b c** d e")
+        XCTAssertEqual(content.renderHTML(), "<h1>a <strong>b<br />\nc</strong> d<br />\ne</h1>\n", "HTML headings keep their breaks")
+    }
+
     func testBlockquote() {
         // given
         let markdown = """

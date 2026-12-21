@@ -80,7 +80,7 @@ extension [BlockNode] {
 
     func renderMarkdown() -> String {
         UnsafeNode.makeDocument(self) { document in
-            document.prepareOrderedTasksForTextRendering(.markdown)
+            document.prepareForTextRendering(.markdown)
             guard let buffer = cmark_render_commonmark(document, CMARK_OPT_DEFAULT, 0) else {
                 return ""
             }
@@ -91,7 +91,7 @@ extension [BlockNode] {
 
     func renderPlainText() -> String {
         UnsafeNode.makeDocument(self) { document in
-            document.prepareOrderedTasksForTextRendering(.plainText)
+            document.prepareForTextRendering(.plainText)
             guard let buffer = cmark_render_plaintext(document, CMARK_OPT_DEFAULT, 0) else {
                 return ""
             }
@@ -251,7 +251,7 @@ private enum TextRenderingFormat {
 }
 
 private extension UnsafeNode {
-    func prepareOrderedTasksForTextRendering(_ format: TextRenderingFormat) {
+    func prepareForTextRendering(_ format: TextRenderingFormat) {
         switch cmark_node_get_type(self) {
             case CMARK_NODE_DOCUMENT,
                  CMARK_NODE_BLOCK_QUOTE,
@@ -287,12 +287,30 @@ private extension UnsafeNode {
                         cmark_node_set_syntax_extension(self, nil)
                     }
                 }
+            case CMARK_NODE_HEADING:
+                if format == .markdown {
+                    self.replaceLineBreaksWithSoftBreaks()
+                }
+                return
             default:
-                // Paragraphs, headings and tables cannot contain nested list blocks.
+                // Paragraphs and tables cannot contain nested list blocks.
                 return
         }
         for child in self.children {
-            child.prepareOrderedTasksForTextRendering(format)
+            child.prepareForTextRendering(format)
+        }
+    }
+
+    /// cmark writes an ATX heading, which ends at the first line break, and writes soft breaks in it as spaces.
+    func replaceLineBreaksWithSoftBreaks() {
+        for child in Array(self.children) {
+            if cmark_node_get_type(child) == CMARK_NODE_LINEBREAK {
+                if let softBreak = cmark_node_new(CMARK_NODE_SOFTBREAK), cmark_node_replace(child, softBreak) != 0 {
+                    cmark_node_free(child)
+                }
+            } else {
+                child.replaceLineBreaksWithSoftBreaks()
+            }
         }
     }
 
