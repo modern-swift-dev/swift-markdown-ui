@@ -17,6 +17,15 @@ final class MarkdownContentTests: XCTestCase {
         XCTAssertEqual(content.renderHTML(), "<h1>a <strong>b<br />\nc</strong> d<br />\ne</h1>\n", "HTML headings keep their breaks")
     }
 
+    func testNumberedListStartBeyondWhatCMarkSupportsDoesNotCrash() {
+        for (start, marker) in [(Int.max, "2147483647."), (Int.min, "0. ")] {
+            let content = MarkdownContent {
+                NumberedList(start: start) { "one" }
+            }
+            XCTAssertEqual(content.renderPlainText(), "\(marker) one")
+        }
+    }
+
     func testBlockquote() {
         // given
         let markdown = """

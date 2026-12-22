@@ -459,7 +459,7 @@ private extension UnsafeNode {
                 }
                 cmark_node_set_list_type(node, CMARK_ORDERED_LIST)
                 cmark_node_set_list_tight(node, isTight ? 1 : 0)
-                cmark_node_set_list_start(node, Int32(start))
+                cmark_node_set_list_start(node, Int32(clamping: start))
                 items.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
                 return node
             case let .taskList(isTight, items):
