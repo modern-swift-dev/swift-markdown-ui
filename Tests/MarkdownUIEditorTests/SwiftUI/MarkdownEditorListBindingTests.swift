@@ -1,4 +1,4 @@
-#if canImport(SwiftUI) && (os(macOS) || os(iOS))
+#if canImport(SwiftUI) && (os(macOS) || os(iOS) || os(visionOS))
     @testable import MarkdownUIEditor
     import SwiftUI
     import XCTest

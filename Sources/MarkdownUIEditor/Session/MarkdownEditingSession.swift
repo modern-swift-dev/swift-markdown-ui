@@ -1,13 +1,13 @@
 import Foundation
 internal import MarkdownUICore
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     import UIKit
 #elseif canImport(AppKit)
     import AppKit
 #endif
 
-#if canImport(UIKit) || canImport(AppKit)
+#if os(iOS) || os(visionOS) || canImport(AppKit)
     private struct PendingNativeEdit {
         var path: EditorNodePath
         var unitRange: NSRange
@@ -75,7 +75,7 @@ internal import MarkdownUICore
             didSet { configurationDidChange() }
         }
 
-        #if os(iOS) || targetEnvironment(macCatalyst)
+        #if os(iOS) || os(visionOS)
             /// Text size of the native view, which scales themes that adjust for it.
             private(set) var contentSizeCategory = UIContentSizeCategory.large
         #endif
@@ -153,7 +153,7 @@ internal import MarkdownUICore
         ) {
             self.document = Self.editableDocument(document)
             self.configuredTheme = theme
-            #if os(iOS) || targetEnvironment(macCatalyst)
+            #if os(iOS) || os(visionOS)
                 self.theme = theme.scaled(to: contentSizeCategory)
             #else
                 self.theme = theme
@@ -453,7 +453,7 @@ internal import MarkdownUICore
             installFullProjection(selectedRanges: bridge?.markdownSelectedRanges ?? [])
         }
 
-        #if os(iOS) || targetEnvironment(macCatalyst)
+        #if os(iOS) || os(visionOS)
             /// Renders again at a new text size when the theme adjusts for it.
             func replaceContentSizeCategory(_ category: UIContentSizeCategory) {
                 guard category != contentSizeCategory else {
@@ -471,7 +471,7 @@ internal import MarkdownUICore
         /// Stores an owner's theme and the projection theme it produces.
         private func configure(_ replacement: MarkdownEditorTheme) {
             configuredTheme = replacement
-            #if os(iOS) || targetEnvironment(macCatalyst)
+            #if os(iOS) || os(visionOS)
                 theme = replacement.scaled(to: contentSizeCategory)
             #else
                 theme = replacement
@@ -1622,7 +1622,7 @@ internal import MarkdownUICore
                     }
                 case .strong,
                      .emphasis:
-                    #if canImport(UIKit)
+                    #if os(iOS) || os(visionOS)
                         guard let font = attributes[.font] as? UIFont else {
                             return
                         }
@@ -2562,7 +2562,7 @@ internal import MarkdownUICore
 #endif
 // Rebuilds attachment configuration after changing image resolution settings.
 
-#if canImport(UIKit) || canImport(AppKit)
+#if os(iOS) || os(visionOS) || canImport(AppKit)
     @MainActor extension MarkdownEditingSession {
         func canPerform(_ command: MarkdownEditorCommand) -> Bool {
             guard isEditable, let bridge, let range = bridge.markdownSelectedRanges.first else {

@@ -1,4 +1,4 @@
-#if canImport(SwiftUI) && (os(iOS) || os(macOS) || targetEnvironment(macCatalyst))
+#if canImport(SwiftUI) && (os(iOS) || os(visionOS) || os(macOS))
     import SwiftUI
 
     /// A SwiftUI wrapper around the platform-native Markdown editor.
@@ -248,7 +248,7 @@
         }
     }
 
-    #if os(iOS) || targetEnvironment(macCatalyst)
+    #if os(iOS) || os(visionOS)
         private struct PlatformMarkdownEditor: UIViewRepresentable {
             /// The binding synchronized with the UIKit editor.
             let document: Binding<MarkdownDocument>

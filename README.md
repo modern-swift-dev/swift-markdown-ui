@@ -39,6 +39,8 @@ You can use MarkdownUI on the following platforms:
 - watchOS 10.0+
 - visionOS 2.0+
 
+`MarkdownUIEditor` has no editor views on tvOS and watchOS.
+
 ## Getting started
 
 ### Creating a Markdown view
@@ -337,9 +339,7 @@ stages those fixes. Remaining lint violations block the commit.
 
 Run `make format-check` and `make lint` for the same read-only style checks as CI,
 or `make format` to apply fixes. Run `make build-all` to build MarkdownUI for all
-supported platforms. To build the editor, use `make build-ios SCHEME=MarkdownUIEditor`,
-`make build-macos SCHEME=MarkdownUIEditor`, or
-`make build-maccatalyst SCHEME=MarkdownUIEditor`.
+supported platforms, and `make build-all SCHEME=MarkdownUIEditor` to build the editor.
 
 `make test-ios` uses the iPhone 17 simulator with the latest iOS runtime installed. Set
 `IOS_SIMULATOR` to use another one. The snapshot references are recorded on iOS and macOS 27.0,

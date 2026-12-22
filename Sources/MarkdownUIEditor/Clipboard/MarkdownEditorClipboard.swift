@@ -6,7 +6,7 @@ public extension UTType {
     static let markdown = UTType(importedAs: "net.daringfireball.markdown")
 }
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     import UIKit
 #elseif canImport(AppKit)
     import AppKit
@@ -35,7 +35,7 @@ public struct MarkdownClipboardPayload: Hashable, Sendable {
     }
 }
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     @MainActor public enum MarkdownEditorClipboard {
         /// Writes Markdown and a plain-text fallback to a UIKit pasteboard.
         public static func write(

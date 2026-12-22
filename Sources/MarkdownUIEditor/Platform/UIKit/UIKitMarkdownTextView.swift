@@ -1,4 +1,4 @@
-#if os(iOS) || targetEnvironment(macCatalyst)
+#if os(iOS) || os(visionOS)
     import UIKit
 
     /// Receives changes made by a ``MarkdownTextView``.
@@ -571,13 +571,16 @@
         func configureNativeEditing() {
             adjustsFontForContentSizeCategory = true
 
-            let bold = UIBarButtonItem(title: "B", style: .plain, target: self, action: #selector(toggleStrong))
-            bold.accessibilityLabel = "Bold"
-            let italic = UIBarButtonItem(title: "I", style: .plain, target: self, action: #selector(toggleEmphasis))
-            italic.accessibilityLabel = "Italic"
-            inputAssistantItem.leadingBarButtonGroups = [
-                UIBarButtonItemGroup(barButtonItems: [bold, italic], representativeItem: nil)
-            ]
+            #if !os(visionOS)
+                // visionOS keyboards have no input assistant.
+                let bold = UIBarButtonItem(title: "B", style: .plain, target: self, action: #selector(toggleStrong))
+                bold.accessibilityLabel = "Bold"
+                let italic = UIBarButtonItem(title: "I", style: .plain, target: self, action: #selector(toggleEmphasis))
+                italic.accessibilityLabel = "Italic"
+                inputAssistantItem.leadingBarButtonGroups = [
+                    UIBarButtonItemGroup(barButtonItems: [bold, italic], representativeItem: nil)
+                ]
+            #endif
 
             if taskMarkerTapGesture == nil {
                 let recognizer = UITapGestureRecognizer(target: self, action: #selector(toggleTaskMarker(_:)))

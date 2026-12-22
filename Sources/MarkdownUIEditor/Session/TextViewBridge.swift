@@ -1,12 +1,12 @@
 import Foundation
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     import UIKit
 #elseif canImport(AppKit)
     import AppKit
 #endif
 
-#if canImport(UIKit) || canImport(AppKit)
+#if os(iOS) || os(visionOS) || canImport(AppKit)
     /// The small platform-specific interface consumed by `MarkdownEditingSession`.
     ///
     /// AppKit and UIKit adapters keep their native view code out of the session.

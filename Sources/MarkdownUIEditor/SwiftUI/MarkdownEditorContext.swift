@@ -1,4 +1,4 @@
-#if canImport(SwiftUI) && (os(iOS) || os(macOS) || targetEnvironment(macCatalyst))
+#if canImport(SwiftUI) && (os(iOS) || os(visionOS) || os(macOS))
     import SwiftUI
 
     /// The command target for the focused ``MarkdownEditor``.

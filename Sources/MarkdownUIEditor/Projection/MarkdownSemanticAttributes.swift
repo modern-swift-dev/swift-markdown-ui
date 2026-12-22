@@ -1,12 +1,12 @@
 import Foundation
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     import UIKit
 #elseif canImport(AppKit)
     import AppKit
 #endif
 
-#if canImport(UIKit) || canImport(AppKit)
+#if os(iOS) || os(visionOS) || canImport(AppKit)
     extension NSAttributedString.Key {
         static let markdownEditorStrong = NSAttributedString.Key("MarkdownUIEditor.Strong")
         static let markdownEditorEmphasis = NSAttributedString.Key("MarkdownUIEditor.Emphasis")

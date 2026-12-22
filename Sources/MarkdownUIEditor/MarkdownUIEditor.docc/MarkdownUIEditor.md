@@ -1,10 +1,10 @@
 # ``MarkdownUIEditor``
 
-Create and edit GitHub Flavored Markdown with native text controls on iOS, Mac Catalyst, and macOS.
+Create and edit GitHub Flavored Markdown with native text controls on iOS, Mac Catalyst, macOS, and visionOS.
 
 `MarkdownUIEditor` is a separate library product from `MarkdownUI`. It does not import the renderer and the renderer does not import the editor. Move content between them as Markdown source when an application uses both products.
 
-Native editing supports iOS 17.0+, macOS 15.0+, and Mac Catalyst 17.0+.
+Native editing supports iOS 17.0+, macOS 15.0+, Mac Catalyst 17.0+, and visionOS 2.0+. On tvOS and watchOS the library contains only the document model and the editing commands, without any views; see <doc:Platform-behavior>.
 
 ## Installation
 

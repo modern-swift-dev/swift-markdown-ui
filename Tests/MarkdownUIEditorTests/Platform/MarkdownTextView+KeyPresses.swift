@@ -1,4 +1,4 @@
-#if os(macOS) || os(iOS) || targetEnvironment(macCatalyst)
+#if os(macOS) || os(iOS) || os(visionOS)
     import Foundation
     @testable import MarkdownUIEditor
     import XCTest

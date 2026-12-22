@@ -1,4 +1,4 @@
-#if os(macOS) || os(iOS) || targetEnvironment(macCatalyst)
+#if os(macOS) || os(iOS)
     @testable import MarkdownUIEditor
     import XCTest
 
@@ -9,6 +9,8 @@
     #endif
 
     /// Colors drawn into layers follow light and dark appearance switches.
+    ///
+    /// visionOS has a single appearance: its system colors are the same in light and dark.
     @MainActor final class MarkdownEditorAppearanceTests: XCTestCase {
         #if canImport(UIKit)
             func testTaskCheckboxesFollowAppearanceChanges() throws {

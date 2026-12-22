@@ -1,4 +1,4 @@
-#if os(iOS) || targetEnvironment(macCatalyst)
+#if os(iOS) || os(visionOS)
     @testable import MarkdownUIEditor
     import UIKit
     import XCTest
@@ -80,13 +80,15 @@
             XCTAssertEqual(checkboxes().map(\.accessibilityValue), ["Checked", "Checked"])
         }
 
-        func testInputBarButtonsHaveDescriptiveAccessibilityLabels() {
-            let editor = makeTextView()
+        #if !os(visionOS)
+            func testInputBarButtonsHaveDescriptiveAccessibilityLabels() {
+                let editor = makeTextView()
 
-            let items = editor.inputAssistantItem.leadingBarButtonGroups.flatMap(\.barButtonItems)
+                let items = editor.inputAssistantItem.leadingBarButtonGroups.flatMap(\.barButtonItems)
 
-            XCTAssertEqual(items.map(\.accessibilityLabel), ["Bold", "Italic"])
-        }
+                XCTAssertEqual(items.map(\.accessibilityLabel), ["Bold", "Italic"])
+            }
+        #endif
 
         func testHeadingFragmentLinkScrollsToTheHeading() async throws {
             let editor = makeTextView()

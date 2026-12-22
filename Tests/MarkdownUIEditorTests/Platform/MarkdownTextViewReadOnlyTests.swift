@@ -294,7 +294,7 @@ import XCTest
         }
     }
 
-#elseif os(iOS) || targetEnvironment(macCatalyst)
+#elseif os(iOS) || os(visionOS)
     import UIKit
 
     @MainActor final class MarkdownTextViewReadOnlyTests: XCTestCase {
@@ -506,7 +506,7 @@ import XCTest
     }
 #endif
 
-#if os(macOS) || os(iOS) || targetEnvironment(macCatalyst)
+#if os(macOS) || os(iOS) || os(visionOS)
     @MainActor private final class Delegate: MarkdownTextViewDelegate {
         private(set) var documents: [MarkdownDocument] = []
 

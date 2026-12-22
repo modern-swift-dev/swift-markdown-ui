@@ -1,7 +1,7 @@
 import Foundation
 internal import MarkdownUICore
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     import UIKit
 
     /// The image type returned by image providers on UIKit platforms.
@@ -47,7 +47,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
     }
 }
 
-#if canImport(UIKit) || canImport(AppKit)
+#if os(iOS) || os(visionOS) || canImport(AppKit)
     @MainActor public protocol MarkdownEditorImageProvider: AnyObject, Sendable {
         /// Loads a platform image for a resolved image URL.
         func image(for url: URL) async throws -> MarkdownEditorPlatformImage
@@ -271,7 +271,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             CGRect(origin: .zero, size: Self.imageViewSize(fittingLineWidth: lineFrag.width))
         }
 
-        #if canImport(UIKit)
+        #if os(iOS) || os(visionOS)
             /// Returns a UIKit attachment view provider for this image.
             override public func viewProvider(
                 for parentView: UIView?,
@@ -303,7 +303,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
     }
 #endif
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     /// Creates the UIKit view for a `MarkdownImageAttachment` and starts image loading.
     public final class MarkdownImageAttachmentViewProvider: NSTextAttachmentViewProvider {
         /// Creates and starts loading the native UIKit image view.

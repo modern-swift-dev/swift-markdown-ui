@@ -41,15 +41,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scheme: [MarkdownUI]
+        scheme: [MarkdownUI, MarkdownUIEditor]
         platform: [ios, macos, tvos, visionos, watchos, maccatalyst]
-        include:
-          - scheme: MarkdownUIEditor
-            platform: ios
-          - scheme: MarkdownUIEditor
-            platform: macos
-          - scheme: MarkdownUIEditor
-            platform: maccatalyst
     steps:
       - uses: actions/checkout@v4
       - name: Verify Swift 6.4

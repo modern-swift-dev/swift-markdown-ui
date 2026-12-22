@@ -2,13 +2,13 @@ import Foundation
 import ImageIO
 internal import MarkdownUICore
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     import UIKit
 #elseif canImport(AppKit)
     import AppKit
 #endif
 
-#if canImport(UIKit) || canImport(AppKit)
+#if os(iOS) || os(visionOS) || canImport(AppKit)
     /// Provider-scoped resource sharing that decodes off the main actor at display resolution
     /// while preserving the point size of native platform image decoding.
     @MainActor final class MarkdownEditorImageLoader {
@@ -317,7 +317,7 @@ internal import MarkdownUICore
         /// The longest pixel side worth decoding: attachment views draw images aspect-fit into
         /// a fixed box, so no image is drawn larger than the box's longest side.
         static func maximumPixelSize() -> Int {
-            #if canImport(UIKit)
+            #if os(iOS) || os(visionOS)
                 let scale = UITraitCollection.current.displayScale
             #else
                 let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 0
@@ -383,7 +383,7 @@ internal import MarkdownUICore
             }
             // Native images keep the encoded data and decode one 4-byte-per-pixel frame when drawn.
             let (nativeCost, nativeOverflow) = data.count.addingReportingOverflow(pixels * 4)
-            #if !canImport(UIKit)
+            #if !(os(iOS) || os(visionOS))
                 // NSImageView animates multi-frame bitmaps such as GIFs, which a single thumbnail can't.
                 if CGImageSourceGetCount(source) > 1 {
                     return (try nativeImage(data), nativeOverflow ? Int.max : nativeCost)
@@ -401,7 +401,7 @@ internal import MarkdownUICore
             // Only this bitmap is retained; the encoded data and any other frames are released.
             let (bitmapCost, bitmapOverflow) = bitmap.bytesPerRow.multipliedReportingOverflow(by: bitmap.height)
             let cost = bitmapOverflow ? Int.max : bitmapCost
-            #if canImport(UIKit)
+            #if os(iOS) || os(visionOS)
                 // UIImage(data:) has a scale of 1, so a smaller bitmap gets a proportionally smaller scale.
                 let scale = CGFloat(max(bitmap.width, bitmap.height)) / CGFloat(max(width, height))
                 return (UIImage(cgImage: bitmap, scale: scale, orientation: .up), cost)
@@ -426,7 +426,7 @@ internal import MarkdownUICore
         }
 
         private nonisolated static func nativeImage(_ data: Data) throws -> MarkdownEditorPlatformImage {
-            #if canImport(UIKit)
+            #if os(iOS) || os(visionOS)
                 guard let image = UIImage(data: data) else {
                     throw MarkdownEditorImageProviderError.invalidImageData
                 }

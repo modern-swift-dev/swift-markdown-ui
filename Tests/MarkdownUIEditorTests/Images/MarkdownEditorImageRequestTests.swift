@@ -1,5 +1,5 @@
 // A Mac Catalyst test bundle has no host app, so UIKit can't create the windows these tests put an editor in.
-#if os(macOS) || (os(iOS) && !targetEnvironment(macCatalyst))
+#if os(macOS) || (os(iOS) && !targetEnvironment(macCatalyst)) || os(visionOS)
     import Foundation
     @testable import MarkdownUIEditor
     import XCTest

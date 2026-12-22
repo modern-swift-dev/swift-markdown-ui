@@ -1,6 +1,6 @@
 import Foundation
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     import UIKit
 #elseif canImport(AppKit)
     import AppKit
@@ -163,7 +163,7 @@ private func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     private var isPresenting = false
     /// The grid most recently loaded for this table and the layout showing it.
     private var loadedGrid: (view: AnyObject, textLayoutManager: ObjectIdentifier)?
-    #if canImport(UIKit) || canImport(AppKit)
+    #if os(iOS) || os(visionOS) || canImport(AppKit)
         /// The editor theme and image loading that cell text is projected with.
         fileprivate(set) var cellConfiguration = MarkdownTableCellConfiguration()
     #endif
@@ -622,7 +622,7 @@ private enum MarkdownTableCellSourceCodec {
     }
 }
 
-#if canImport(UIKit) || canImport(AppKit)
+#if os(iOS) || os(visionOS) || canImport(AppKit)
     /// The editor theme and image loading that cell text is projected with.
     ///
     /// Equal configurations hold the same theme and image provider objects, so a
@@ -696,7 +696,7 @@ private enum MarkdownTableCellSourceCodec {
             if let theme = cellConfiguration.theme {
                 return theme.bodyAttributes
             }
-            #if canImport(UIKit)
+            #if os(iOS) || os(visionOS)
                 return [.font: defaultTheme.bodyAttributes[.font] ?? UIFont.preferredFont(forTextStyle: .body)]
             #elseif canImport(AppKit)
                 return [.font: defaultTheme.bodyAttributes[.font] ?? NSFont.preferredFont(forTextStyle: .body)]
@@ -727,7 +727,7 @@ private enum MarkdownTableCellSourceCodec {
             }
             if isHeader {
                 result.enumerateAttribute(.font, in: NSRange(location: 0, length: result.length)) { value, range, _ in
-                    #if canImport(UIKit)
+                    #if os(iOS) || os(visionOS)
                         let font = value as? UIFont ?? .preferredFont(forTextStyle: .body)
                         if let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitBold)) {
                             result.addAttribute(.font, value: UIFont(descriptor: descriptor, size: font.pointSize), range: range)
@@ -1011,7 +1011,7 @@ private enum MarkdownTableCellSourceCodec {
     }
 #endif
 
-#if canImport(UIKit) || canImport(AppKit)
+#if os(iOS) || os(visionOS) || canImport(AppKit)
     /// An attachment that renders an editable native grid for a Markdown table.
     public final class MarkdownTableAttachment: NSTextAttachment, @unchecked Sendable {
         /// Controller shared with the platform-specific attachment view.
@@ -1047,7 +1047,7 @@ private enum MarkdownTableCellSourceCodec {
             allowsTextAttachmentView = true
         }
 
-        #if canImport(UIKit)
+        #if os(iOS) || os(visionOS)
             /// Returns the UIKit grid provider for this attachment.
             override public func viewProvider(
                 for parentView: UIView?,
@@ -1092,7 +1092,7 @@ private enum MarkdownTableCellSourceCodec {
     }
 #endif
 
-#if canImport(UIKit)
+#if os(iOS) || os(visionOS)
     /// Creates the UIKit view used to edit a `MarkdownTableAttachment`.
     public final class MarkdownTableAttachmentViewProvider: NSTextAttachmentViewProvider {
         var availableWidth: CGFloat?
@@ -1407,7 +1407,7 @@ private enum MarkdownTableCellSourceCodec {
             configureText(of: field, reusing: images)
             field.delegate = self
             field.updateBorderColor()
-            field.layer.borderWidth = 1 / UIScreen.main.scale
+            field.layer.borderWidth = 1 / max(field.traitCollection.displayScale, 1)
             field.backgroundColor = position.section == .header ? .secondarySystemBackground : .systemBackground
             field.isScrollEnabled = false
             field.textContainerInset = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
