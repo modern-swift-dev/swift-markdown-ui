@@ -35,6 +35,11 @@ public struct TaskListItem: Hashable {
         self.init(isCompleted: false, children: [.paragraph(content: [.text(text)])])
     }
 
+    /// Creates a task list item from any number of blocks.
+    /// - Parameters:
+    ///   - isCompleted: Whether the item's marker is checked. The default is `false`.
+    ///   - content: A Markdown content builder that returns the blocks of the item. Strings in it are
+    ///     parsed as Markdown.
     public init(isCompleted: Bool = false, @MarkdownContentBuilder content: () -> MarkdownContent) {
         self.init(isCompleted: isCompleted, children: content().blocks)
     }

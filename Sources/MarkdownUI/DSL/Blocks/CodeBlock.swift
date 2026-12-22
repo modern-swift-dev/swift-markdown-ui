@@ -33,11 +33,22 @@ public struct CodeBlock: MarkdownContentProtocol {
     private let language: String?
     private let content: String
 
+    /// Creates a code block from a string.
+    /// - Parameters:
+    ///   - language: The text that follows the opening fence, such as `"swift"`. The syntax highlighter
+    ///     and the code block style receive it unchanged.
+    ///   - content: The code, taken literally. A single trailing newline isn't displayed.
     public init(language: String? = nil, content: String) {
         self.language = language
         self.content = content
     }
 
+    /// Creates a code block from a closure that returns its code.
+    ///
+    /// The initializer calls the closure immediately.
+    /// - Parameters:
+    ///   - language: The text that follows the opening fence, such as `"swift"`.
+    ///   - content: A closure that returns the code, taken literally.
     public init(language: String? = nil, content: () -> String) {
         self.init(language: language, content: content())
     }

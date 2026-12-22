@@ -118,6 +118,10 @@ public struct MarkdownContent: Equatable, MarkdownContentProtocol {
         self.init(configurationBlocks: [configurationBlock])
     }
 
+    /// Returns whether two content values have the same structure of blocks and inlines.
+    ///
+    /// Content that renders the same can still compare unequal. For example, a paragraph built from the
+    /// strings `"a"` and `"b"` isn't equal to the parsed string `"ab"`.
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.blocks == rhs.blocks
     }

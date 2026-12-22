@@ -12,6 +12,7 @@ public struct BlockConfiguration: Sendable {
             self.body = AnyView(label)
         }
 
+        /// The wrapped block view.
         public let body: AnyView
     }
 

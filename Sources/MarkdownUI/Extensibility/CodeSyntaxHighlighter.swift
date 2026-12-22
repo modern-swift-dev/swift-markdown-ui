@@ -20,6 +20,7 @@ public struct PlainTextCodeSyntaxHighlighter: CodeSyntaxHighlighter {
     /// Creates a plain text code syntax highlighter.
     public init() {}
 
+    /// Returns `code` as unstyled, verbatim text and ignores `language`.
     public func highlightCode(_ code: String, language: String?) -> Text {
         Text(code)
     }

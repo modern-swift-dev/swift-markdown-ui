@@ -48,6 +48,15 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
 }
 
 #if os(iOS) || os(visionOS) || canImport(AppKit)
+    /// A type that loads the images a Markdown editor displays.
+    ///
+    /// Set a provider with the `markdownEditorImageProvider(_:)` modifier, or the `imageProvider` property
+    /// of a `MarkdownTextView`. There is none by default, and images then show their alternative text, as
+    /// they do while loading and after ``image(for:)`` throws. Editors request only URLs that the image
+    /// loading policy allows.
+    ///
+    /// Editors tell providers apart by identity, so keep one instance, for example in `@State`, instead
+    /// of creating one each time a view's body is evaluated.
     @MainActor public protocol MarkdownEditorImageProvider: AnyObject, Sendable {
         /// Loads a platform image for a resolved image URL.
         func image(for url: URL) async throws -> MarkdownEditorPlatformImage

@@ -13,6 +13,10 @@ public struct SoftBreak: InlineContentProtocol {
 }
 
 public extension SoftBreak {
+    /// How a Markdown view displays soft breaks, the single newlines inside a block of text.
+    ///
+    /// Set it with the `markdownSoftBreakMode(_:)` modifier. The default is ``space``. Paragraphs that
+    /// contain only images ignore it.
     enum Mode: Sendable {
         /// Treat a soft break as a space
         case space
