@@ -1,5 +1,4 @@
 # MarkdownUI
-[![CI](https://github.com/modern-swift-dev/swift-markdown-ui/actions/workflows/ci.yml/badge.svg)](https://github.com/modern-swift-dev/swift-markdown-ui/actions/workflows/ci.yml)
 [![Swift versions](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fmodern-swift-dev%2Fswift-markdown-ui%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/modern-swift-dev/swift-markdown-ui)
 [![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fmodern-swift-dev%2Fswift-markdown-ui%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/modern-swift-dev/swift-markdown-ui)
 
@@ -325,7 +324,7 @@ Finally, add `import MarkdownUI` to your source code.
 
 ## Development
 
-Use Xcode 27 with its bundled SDKs. After cloning, install the development
+Use Xcode 27.3 with its bundled SDKs. After cloning, install the development
 tools and Git hooks:
 
 ```sh
@@ -337,17 +336,13 @@ lefthook install
 The pre-commit hook formats staged Swift files, applies SwiftLint fixes, and
 stages those fixes. Remaining lint violations block the commit.
 
-Run `make format-check` and `make lint` for the same read-only style checks as CI,
+Run `make format-check` and `make lint` for read-only style checks,
 or `make format` to apply fixes. Run `make build-all` to build MarkdownUI for all
 supported platforms, and `make build-all SCHEME=MarkdownUIEditor` to build the editor.
 
-`make test-ios` uses the iPhone 17 simulator with the latest iOS runtime installed. Set
-`IOS_SIMULATOR` to use another one. The snapshot references are recorded on iOS and macOS 27.0,
-and later versions can render text a pixel off.
+`make test-ios` uses the iPhone 17 simulator with iOS 27.3. Set
+`IOS_SIMULATOR` to use another one. The snapshot references match iOS and macOS 27.3;
+other versions can render text a pixel off.
 
-CI runs on pushes to `main`, tags, pull requests and manual dispatch, using Xcode 27.0.
-It builds both libraries on their supported platforms, runs the test suite
-on macOS, iOS, and Mac Catalyst (skipping the editor tests that need a window,
-which a Catalyst test bundle can't create), builds the Editor example app for iOS and macOS,
-builds and tests the Demo app, and runs formatting and lint checks. CI does not
-build the documentation.
+There is no CI build: GitHub's macOS runners are too limited for this project. Before merging, run the
+builds and tests above locally with Xcode 27.3.
