@@ -19,8 +19,8 @@ internal import MarkdownUICore
 ///   .markdownImageLoadingPolicy(.allowing(schemes: ["https"], hosts: ["images.example.com"]))
 /// ```
 ///
-/// Set the policy before the content appears. Changing it doesn't reload images that are
-/// already requested or shown.
+/// When the policy changes, images whose URL it now allows load, and images whose URL it now blocks show their
+/// alternative text. Redirects that were already followed or blocked aren't checked again.
 public struct ImageLoadingPolicy: Sendable {
     let rule: ImageURLRule
 

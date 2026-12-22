@@ -17,6 +17,7 @@ struct InlineText: View {
     private let hasLinkedImages: Bool
 
     private struct ImageLoadID: Equatable {
+        /// The images that the policy allows.
         let images: Set<RawImageData>
         let baseURL: URL?
         let providerID: InlineImageProviderContext.ID
@@ -29,7 +30,8 @@ struct InlineText: View {
     }
 
     var body: some View {
-        TextStyleAttributesReader { attributes in
+        let loadID = self.currentImageLoadID
+        return TextStyleAttributesReader { attributes in
             self.inlines.renderText(
                 baseURL: self.baseURL,
                 textStyles: .init(
@@ -45,19 +47,10 @@ struct InlineText: View {
             )
         }
         .modifier(InlineImageLinksOverlay(isEnabled: self.hasLinkedImages))
-        .task(id: ImageLoadID(
-            images: self.imageData,
-            baseURL: self.imageBaseURL,
-            providerID: self.inlineImageProvider.id
-        )) {
+        .task(id: loadID) {
             guard !Task.isCancelled else {
                 return
             }
-            let loadID = ImageLoadID(
-                images: self.imageData,
-                baseURL: self.imageBaseURL,
-                providerID: self.inlineImageProvider.id
-            )
             if self.imageLoadID?.baseURL != loadID.baseURL
                 || self.imageLoadID?.providerID != loadID.providerID {
                 self.inlineImages = [:]
@@ -82,6 +75,16 @@ struct InlineText: View {
                 self.inlineImages.merge(images) { _, new in new }
             }
         }
+    }
+
+    private var currentImageLoadID: ImageLoadID {
+        ImageLoadID(
+            images: self.imageData.filter { image in
+                URL(string: image.source, relativeTo: self.imageBaseURL).map(self.imageLoadingPolicy.allows) ?? false
+            },
+            baseURL: self.imageBaseURL,
+            providerID: self.inlineImageProvider.id
+        )
     }
 
     private static func containsLinkedImage(_ inlines: [InlineNode], insideLink: Bool = false) -> Bool {

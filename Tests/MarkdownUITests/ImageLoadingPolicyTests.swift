@@ -120,6 +120,44 @@ final class ImageLoadingPolicyTests: XCTestCase {
             XCTAssertEqual(inlineRequests, ["https://images.example.com/inline.png"])
             XCTAssertEqual(Set(blockRecorder.urls.map { $0?.absoluteString }), ["https://images.example.com/block.png"])
         }
+
+        @MainActor func testChangingThePolicyUpdatesInlineImages() async throws {
+            let provider = RecordingPolicyInlineImageProvider()
+            func view(_ policy: ImageLoadingPolicy) -> some View {
+                MarkdownView("Text ![tracker](https://tracker.example.net/inline.gif).")
+                    .markdownInlineImageProvider(provider)
+                    .markdownImageLoadingPolicy(policy)
+                    .frame(width: 400)
+            }
+            let blocked = ImageLoadingPolicy.allowing(schemes: ["https"], hosts: ["images.example.com"])
+            let host = NSHostingView(rootView: view(blocked))
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 400, height: 400),
+                styleMask: [.borderless], backing: .buffered, defer: false
+            )
+            window.contentView = host
+            defer { window.contentView = nil }
+
+            func requestCount(after policy: ImageLoadingPolicy, reaches count: Int) async throws -> Int {
+                host.rootView = view(policy)
+                for _ in 0 ..< 200 where await provider.requests.count < count {
+                    host.layoutSubtreeIfNeeded()
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                // Give an unexpected request the time to start.
+                try await Task.sleep(for: .milliseconds(100))
+                host.layoutSubtreeIfNeeded()
+                return await provider.requests.count
+            }
+            let initial = try await requestCount(after: blocked, reaches: 0)
+            XCTAssertEqual(initial, 0)
+            let allowed = try await requestCount(after: .allowAll, reaches: 1)
+            XCTAssertEqual(allowed, 1, "An image that becomes allowed loads")
+            let blockedAgain = try await requestCount(after: blocked, reaches: 1)
+            XCTAssertEqual(blockedAgain, 1)
+            let allowedAgain = try await requestCount(after: .allowAll, reaches: 2)
+            XCTAssertEqual(allowedAgain, 2, "Blocking a shown image removes it, so allowing it loads it again")
+        }
     #endif
 }
 
