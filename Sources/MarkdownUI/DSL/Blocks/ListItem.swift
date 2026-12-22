@@ -34,6 +34,9 @@ public struct ListItem: Hashable {
         self.init(children: [.paragraph(content: [.text(text)])])
     }
 
+    /// Creates a list item from any number of blocks.
+    /// - Parameter content: A Markdown content builder that returns the blocks of the item. Strings in
+    ///   it are parsed as Markdown.
     public init(@MarkdownContentBuilder content: () -> MarkdownContent) {
         self.init(children: content().blocks)
     }

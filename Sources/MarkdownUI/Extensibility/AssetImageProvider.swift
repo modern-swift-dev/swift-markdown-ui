@@ -28,6 +28,10 @@ public struct AssetImageProvider: ImageProvider {
         self.bundle = bundle
     }
 
+    /// Returns a view that shows the asset image for a URL.
+    ///
+    /// The image keeps its own size unless it is wider than the available space, in which case it is
+    /// scaled down. The view is empty when `url` is `nil` or the bundle has no matching image.
     @MainActor public func makeImage(url: URL?) -> some View {
         if let url, let image = self.image(url: url) {
             ResizeToFit {

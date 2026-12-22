@@ -1018,10 +1018,15 @@ private enum MarkdownTableCellSourceCodec {
         /// Controller shared with the platform-specific attachment view.
         public let controller: MarkdownTableController
 
+        /// The table as it currently is, including edits made in the grid.
         @MainActor public var table: MarkdownTable {
             controller.table
         }
 
+        /// Called with the updated table after each change.
+        ///
+        /// An editor sets this on the attachments it creates to keep its document current. Set it only on an
+        /// attachment you create yourself.
         @MainActor public var onChange: ((MarkdownTable) -> Void)? {
             get { controller.onChange }
             set { controller.onChange = newValue }
@@ -1030,6 +1035,10 @@ private enum MarkdownTableCellSourceCodec {
         /// The editor path reported by table callbacks, updated when earlier blocks change.
         @MainActor var pathReference: EditorPathReference?
 
+        /// Creates an attachment that shows an editable grid for a table.
+        /// - Parameters:
+        ///   - table: The initial table.
+        ///   - onChange: Called with the updated table after each change.
         @MainActor public init(table: MarkdownTable, onChange: ((MarkdownTable) -> Void)? = nil) {
             self.controller = MarkdownTableController(table: table, onChange: onChange)
             super.init(data: nil, ofType: "com.modernswiftdev.markdown-ui-editor.table")
@@ -1098,6 +1107,7 @@ private enum MarkdownTableCellSourceCodec {
     public final class MarkdownTableAttachmentViewProvider: NSTextAttachmentViewProvider {
         var availableWidth: CGFloat?
 
+        /// Returns the grid's size for the available line width, or zero before the grid is loaded.
         override public func attachmentBounds(
             for attributes: [NSAttributedString.Key: Any],
             location: any NSTextLocation,
@@ -1718,6 +1728,7 @@ private enum MarkdownTableCellSourceCodec {
     public final class MarkdownTableAttachmentViewProvider: NSTextAttachmentViewProvider {
         var availableWidth: CGFloat?
 
+        /// Returns the grid's size for the available line width, or zero before the grid is loaded.
         override public func attachmentBounds(
             for attributes: [NSAttributedString.Key: Any],
             location: any NSTextLocation,

@@ -22,5 +22,6 @@ public struct ThematicBreak: MarkdownContentProtocol {
         .init(blocks: [.thematicBreak])
     }
 
+    /// Creates a thematic break.
     public init() {}
 }

@@ -4,6 +4,7 @@ import SwiftUI
 /// The default image provider, which shares network loads and decoded images with
 /// the default inline image provider.
 public struct DefaultImageProvider: ImageProvider {
+    /// The decoded image size setting, shared with ``DefaultInlineImageProvider``.
     public typealias Resolution = DefaultInlineImageProvider.Resolution
 
     private let resolution: Resolution
@@ -11,12 +12,19 @@ public struct DefaultImageProvider: ImageProvider {
     /// Creates a provider.
     ///
     /// By default, images decode with at most 2048 pixels along their longest side and keep their
-    /// original intrinsic size. Pass `.original` to decode every pixel.
+    /// original intrinsic size. Pass `.original` to decode at full size, up to 32 megapixels.
     public init(resolution: Resolution = .downsampled(maximumPixelDimension: 2048)) {
         resolution.validate()
         self.resolution = resolution
     }
 
+    /// Returns a view that loads the image at a URL and shows it, scaled down if it is wider than the
+    /// available space.
+    ///
+    /// The view is empty while the image loads. It shows a warning symbol when `url` is `nil` or the load
+    /// fails, including for a response over 50 MB. An image of more than 32 megapixels
+    /// (32 × 1,024 × 1,024 pixels) is scaled down to that size, whatever the resolution setting.
+    /// Redirects follow the view hierarchy's image loading policy.
     public func makeImage(url: URL?) -> some View {
         DefaultImageView(url: url, resolution: self.resolution)
     }

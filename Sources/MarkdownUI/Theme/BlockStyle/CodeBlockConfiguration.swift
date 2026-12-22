@@ -11,6 +11,7 @@ public struct CodeBlockConfiguration: Sendable {
             self.body = AnyView(label)
         }
 
+        /// The wrapped code block view.
         public let body: AnyView
     }
 

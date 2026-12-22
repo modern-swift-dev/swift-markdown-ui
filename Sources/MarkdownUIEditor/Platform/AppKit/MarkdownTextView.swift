@@ -112,6 +112,7 @@
         /// Exposes each drawn checkbox to assistive technologies.
         private lazy var taskCheckboxElements: [MarkdownTaskCheckboxAccessibilityElement] = []
 
+        /// Lays out the text and places a checkbox beside each visible task item.
         override public func layout() {
             super.layout()
             guard hasAttachedEditingSession, let window else {
@@ -154,6 +155,7 @@
             }
         }
 
+        /// Recolors the task checkboxes for the new appearance.
         override public func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
             let color = taskCheckboxColor
@@ -171,6 +173,8 @@
             return color
         }
 
+        /// Returns the standard accessibility children followed by one checkbox for each visible task item.
+        /// Pressing a checkbox toggles its task.
         override public func accessibilityChildren() -> [Any]? {
             (super.accessibilityChildren() ?? []) + taskCheckboxElements
         }
@@ -197,6 +201,9 @@
             return editingSession.canPerform(command)
         }
 
+        /// Attaches the editing session if needed and tries to make this view the first responder.
+        ///
+        /// The view must use TextKit 2, or the app stops with a precondition failure.
         override public func becomeFirstResponder() -> Bool {
             attachEditingSessionIfNeeded()
             let accepted = super.becomeFirstResponder()
@@ -204,22 +211,30 @@
             return accepted
         }
 
+        /// Adds or removes strong emphasis. Does nothing when ``canPerform(_:)`` returns `false`, such as in
+        /// a read-only editor.
         @IBAction public func toggleBoldface(_ sender: Any?) {
             perform(.toggleInline(.strong))
         }
 
+        /// Adds or removes emphasis. Does nothing when ``canPerform(_:)`` returns `false`.
         @IBAction public func toggleItalics(_ sender: Any?) {
             perform(.toggleInline(.emphasis))
         }
 
+        /// Adds or removes strikethrough. Does nothing when ``canPerform(_:)`` returns `false`.
         @IBAction public func toggleStrikethrough(_ sender: Any?) {
             perform(.toggleInline(.strikethrough))
         }
 
+        /// Turns the current block or list into a bulleted list, removing any task checkboxes. In a bulleted
+        /// list without checkboxes, it instead takes the current item out of the list.
         @IBAction public func toggleUnorderedList(_ sender: Any?) {
             perform(.convertList(.unordered))
         }
 
+        /// Turns the current block or list into a numbered list that starts at 1, removing any task
+        /// checkboxes. In a numbered list, it instead takes the current item out of the list.
         @IBAction public func toggleOrderedList(_ sender: Any?) {
             perform(.convertList(.ordered(start: 1)))
         }
@@ -243,6 +258,7 @@
             perform(.outdent)
         }
 
+        /// Inserts a hard line break for Shift-Return in a paragraph, and handles other keys as usual.
         override public func keyDown(with event: NSEvent) {
             // Shift-Return inserts a hard line break, saved as a trailing backslash.
             if event.charactersIgnoringModifiers == "\r",
@@ -254,6 +270,8 @@
             super.keyDown(with: event)
         }
 
+        /// Handles ⇧⌘X for strikethrough and, inside ``MarkdownEditor``, ⌘K for the link dialog. Other key
+        /// equivalents keep their standard behavior.
         override public func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard handlesEditorShortcuts else {
                 return super.performKeyEquivalent(with: event)
@@ -271,6 +289,8 @@
             }
         }
 
+        /// Enables formatting and list actions only when the editor can apply them. Also titles Undo and Redo
+        /// menu items after their change, and disables them while the view is read-only.
         override public func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
             switch item.action {
                 case #selector(toggleBoldface(_:)):
@@ -322,6 +342,8 @@
             return isEditable && undoManager[keyPath: isAvailable]
         }
 
+        /// Returns the standard contextual menu. When text is selected, it adds a Style submenu and, inside
+        /// ``MarkdownEditor``, an item that opens the link dialog.
         override public func menu(for event: NSEvent) -> NSMenu? {
             let selection = markdownSelectedRanges
             let menu = (super.menu(for: event)?.copy() as? NSMenu) ?? NSMenu()
@@ -368,6 +390,7 @@
             perform(command)
         }
 
+        /// Toggles a task when its checkbox is clicked in an editable view, and otherwise handles the click as usual.
         override public func mouseDown(with event: NSEvent) {
             let point = convert(event.locationInWindow, from: nil)
             if let offset = taskMarkerOffset(at: point),
@@ -402,6 +425,8 @@
             super.viewWillMove(toWindow: newWindow)
         }
 
+        /// Copies the selection to the general pasteboard as Markdown and plain text. Without a selection to
+        /// convert, it keeps the standard behavior.
         override public func copy(_ sender: Any?) {
             guard let payload = editingSession.clipboardPayload(),
                   let markdown = payload.markdown,
@@ -412,6 +437,8 @@
             MarkdownEditorClipboard.write(markdown: markdown, plainText: plainText)
         }
 
+        /// Pastes from the general pasteboard, preferring its Markdown over its plain text, except in a
+        /// code block, which takes the plain text. A read-only editor stays unchanged.
         override public func paste(_ sender: Any?) {
             // The plain-text fallback below must not convert a pasted marker either.
             editingSession.isPasting = true

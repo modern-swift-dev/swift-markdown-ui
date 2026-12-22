@@ -2,40 +2,51 @@ import Foundation
 
 /// A result builder you can use to compose text styles.
 @resultBuilder public enum TextStyleBuilder {
+    /// Returns a text style that changes nothing, for an empty closure.
     public static func buildBlock() -> some TextStyle {
         EmptyTextStyle()
     }
 
+    /// Returns a single text style unchanged.
     public static func buildBlock(_ component: some TextStyle) -> some TextStyle {
         component
     }
 
+    /// Wraps the text style of the first branch of an `if`-`else` or `switch` statement.
     public static func buildEither<S0: TextStyle, S1: TextStyle>(
         first component: S0
     ) -> _Conditional<S0, S1> {
         _Conditional<S0, S1>.first(component)
     }
 
+    /// Wraps the text style of the second branch of an `if`-`else` or `switch` statement.
     public static func buildEither<S0: TextStyle, S1: TextStyle>(
         second component: S1
     ) -> _Conditional<S0, S1> {
         _Conditional<S0, S1>.second(component)
     }
 
+    /// Erases the type of a text style created inside an `if #available` check.
     public static func buildLimitedAvailability(
         _ component: some TextStyle
     ) -> any TextStyle {
         component
     }
 
+    /// Supports an `if` without `else`, changing nothing when the condition is false.
     public static func buildOptional(_ component: (some TextStyle)?) -> some TextStyle {
         component
     }
 
+    /// Starts the combined text style with the closure's first one.
     public static func buildPartialBlock(first: some TextStyle) -> some TextStyle {
         first
     }
 
+    /// Combines two text styles, applying `accumulated` and then `next`.
+    ///
+    /// When both set the same attribute, `next` wins. A relative size such as `FontSize(.em(2))` instead
+    /// multiplies the scale set before it.
     public static func buildPartialBlock(
         accumulated: some TextStyle,
         next: some TextStyle

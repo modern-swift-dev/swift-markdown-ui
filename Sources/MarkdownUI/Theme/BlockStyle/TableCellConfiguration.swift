@@ -11,6 +11,7 @@ public struct TableCellConfiguration: Sendable {
             self.body = AnyView(label)
         }
 
+        /// The wrapped table cell view.
         public let body: AnyView
     }
 

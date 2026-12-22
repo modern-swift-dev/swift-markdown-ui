@@ -17,7 +17,7 @@ MarkdownUI supports headings, lists, task lists, blockquotes, code blocks, table
 
 ## Edit Markdown in your app
 
-Link the `MarkdownUIEditor` package product to your app target, then bind Markdown source or a typed `MarkdownDocument` to the editor. Native editing supports iOS 17+, macOS 15+, and Mac Catalyst 17+.
+Link the `MarkdownUIEditor` package product to your app target, then bind Markdown source or a typed `MarkdownDocument` to the editor. Native editing supports iOS 17+, macOS 15+, Mac Catalyst 17+, and visionOS 2+.
 
 ```swift
 import MarkdownUIEditor

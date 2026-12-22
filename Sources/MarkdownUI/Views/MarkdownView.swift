@@ -246,6 +246,7 @@ public struct MarkdownView: View {
         self.imageBaseURL = imageBaseURL ?? baseURL
     }
 
+    /// The view that displays the Markdown content with the current theme.
     public var body: some View {
         let headings = self.headingIdentifierCache.headings(in: self.blocks)
         let isInScrollView = self.isInScrollView

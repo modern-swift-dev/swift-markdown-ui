@@ -93,6 +93,10 @@ public struct CachedCodeSyntaxHighlighter<Base: CodeSyntaxHighlighter>: CodeSynt
         self.maximumSourceByteCount = max(0, maximumSourceByteCount)
     }
 
+    /// Returns the cached text for the code and language, calling the wrapped highlighter on a miss.
+    ///
+    /// Input larger than the size limit, or any input when the entry limit is zero, goes straight to the
+    /// wrapped highlighter and isn't cached.
     public func highlightCode(_ code: String, language: String?) -> Text {
         let languageByteCount = language?.utf8.count ?? 0
         guard self.maximumEntryCount > 0,

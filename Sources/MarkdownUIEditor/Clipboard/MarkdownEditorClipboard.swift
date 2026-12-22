@@ -12,6 +12,7 @@ public extension UTType {
     import AppKit
 #endif
 
+/// The text of a pasteboard, as Markdown source, plain text, or both.
 public struct MarkdownClipboardPayload: Hashable, Sendable {
     /// The Markdown source representation, when available.
     public var markdown: String?
@@ -36,6 +37,9 @@ public struct MarkdownClipboardPayload: Hashable, Sendable {
 }
 
 #if os(iOS) || os(visionOS)
+    /// Reads and writes the Markdown and plain-text representations of a pasteboard.
+    ///
+    /// Editors use it to copy and paste.
     @MainActor public enum MarkdownEditorClipboard {
         /// Writes Markdown and a plain-text fallback to a UIKit pasteboard.
         public static func write(
@@ -72,6 +76,9 @@ public struct MarkdownClipboardPayload: Hashable, Sendable {
         }
     }
 #elseif canImport(AppKit)
+    /// Reads and writes the Markdown and plain-text representations of a pasteboard.
+    ///
+    /// Editors use it to copy and paste.
     @MainActor public enum MarkdownEditorClipboard {
         /// Writes Markdown and a plain-text fallback to an AppKit pasteboard.
         public static func write(
