@@ -8,6 +8,10 @@ On macOS, `MarkdownTextView` subclasses `NSTextView`. AppKit has no content size
 
 Both text views use TextKit 2. Their public editor APIs are the same where UIKit and AppKit permit it: set `document`, assign `editorTheme`, observe `markdownDelegate`, and call `canPerform(_:)` or `perform(_:)`.
 
+## Languages
+
+The formatting toolbar, menus, keyboard shortcut titles, and accessibility labels are available in English, French, German, and Spanish. They follow the languages your app supports, so they appear in one of them only when your app is localized in it too.
+
 ## tvOS and watchOS
 
 There is no editor on tvOS and watchOS: neither has a text view that can host rich TextKit 2 editing. `MarkdownUIEditor` still builds there, so a multiplatform target can link it, but it contains only ``MarkdownDocument`` and the other platform-neutral types. Put code that uses `MarkdownEditor`, `MarkdownTextView`, or `MarkdownEditorTheme` inside `#if os(iOS) || os(macOS) || os(visionOS)`. To show Markdown on those platforms, use `MarkdownUI`.

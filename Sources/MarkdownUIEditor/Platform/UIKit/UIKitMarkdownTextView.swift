@@ -1,4 +1,5 @@
 #if os(iOS) || os(visionOS)
+    internal import MarkdownUICore
     import UIKit
 
     /// Receives changes made by a ``MarkdownTextView``.
@@ -307,23 +308,23 @@
             let commands = super.keyCommands ?? []
             return commands + [
                 UIKeyCommand(
-                    title: "Bold",
+                    title: localized("Bold"),
                     action: #selector(toggleStrong),
                     input: "b",
                     modifierFlags: .command
                 ),
                 UIKeyCommand(
-                    title: "Italic",
+                    title: localized("Italic"),
                     action: #selector(toggleEmphasis),
                     input: "i",
                     modifierFlags: .command
                 ),
-                editorKeyCommand("Strikethrough", action: #selector(toggleStrikethrough), input: "x", modifierFlags: [.command, .shift]),
-                editorKeyCommand("Indent", action: #selector(indentListItem), input: "\t"),
-                editorKeyCommand("Outdent", action: #selector(outdentListItem), input: "\t", modifierFlags: .shift),
-                editorKeyCommand("Line Break", action: #selector(insertHardLineBreak), input: "\r", modifierFlags: .shift)
+                editorKeyCommand(localized("Strikethrough"), action: #selector(toggleStrikethrough), input: "x", modifierFlags: [.command, .shift]),
+                editorKeyCommand(localized("Indent"), action: #selector(indentListItem), input: "\t"),
+                editorKeyCommand(localized("Outdent"), action: #selector(outdentListItem), input: "\t", modifierFlags: .shift),
+                editorKeyCommand(localized("Line Break"), action: #selector(insertHardLineBreak), input: "\r", modifierFlags: .shift)
             ] + (presentLinkEditor == nil ? [] : [
-                editorKeyCommand("Add or Edit Link", action: #selector(presentLinkEditorFromKeyboard), input: "k", modifierFlags: .command)
+                editorKeyCommand(localized("Add or Edit Link"), action: #selector(presentLinkEditorFromKeyboard), input: "k", modifierFlags: .command)
             ])
         }
 
@@ -368,7 +369,7 @@
                 return UIMenu(children: suggestedActions)
             }
             selectedRange = range
-            let styles = UIMenu(title: "Style", children: MarkdownEditorCommand.contextualInlineCommands.map { title, command in
+            let styles = UIMenu(title: localized("Style"), children: MarkdownEditorCommand.contextualInlineCommands.map { title, command in
                 UIAction(title: title, attributes: canPerform(command) ? [] : [.disabled]) { [weak self] _ in
                     guard let self else {
                         return
@@ -574,9 +575,9 @@
             #if !os(visionOS)
                 // visionOS keyboards have no input assistant.
                 let bold = UIBarButtonItem(title: "B", style: .plain, target: self, action: #selector(toggleStrong))
-                bold.accessibilityLabel = "Bold"
+                bold.accessibilityLabel = localized("Bold")
                 let italic = UIBarButtonItem(title: "I", style: .plain, target: self, action: #selector(toggleEmphasis))
-                italic.accessibilityLabel = "Italic"
+                italic.accessibilityLabel = localized("Italic")
                 inputAssistantItem.leadingBarButtonGroups = [
                     UIBarButtonItemGroup(barButtonItems: [bold, italic], representativeItem: nil)
                 ]
@@ -632,7 +633,7 @@
         func update(offset: Int, checked: Bool, frame: CGRect) {
             self.offset = offset
             self.frame = frame
-            accessibilityValue = checked ? "Checked" : "Unchecked"
+            accessibilityValue = localized(checked ? "Checked" : "Unchecked")
         }
 
         override var accessibilityLabel: String? {

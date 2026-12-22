@@ -1,4 +1,5 @@
 #if canImport(SwiftUI) && (os(iOS) || os(visionOS) || os(macOS))
+    internal import MarkdownUICore
     import SwiftUI
 
     /// A SwiftUI wrapper around the platform-native Markdown editor.
@@ -66,13 +67,13 @@
                 }
             }
             .focusedValue(\.markdownEditorContext, editorContext)
-            .alert("Add or edit link", isPresented: $showsLinkEditor) {
-                TextField("Link URL", text: $linkDestination)
-                TextField("Title (optional)", text: $linkTitle)
-                Button("Apply") {
+            .alert(localized("Add or edit link"), isPresented: $showsLinkEditor) {
+                TextField(localized("Link URL"), text: $linkDestination)
+                TextField(localized("Title (optional)"), text: $linkTitle)
+                Button(localized("Apply")) {
                     editorContext.perform(MarkdownEditorLink(destination: linkDestination, title: linkTitle).command)
                 }.disabled(linkDestination.isEmpty)
-                Button("Cancel", role: .cancel) {}
+                Button(localized("Cancel"), role: .cancel) {}
             }
         }
 
@@ -172,7 +173,7 @@
                         commandItem("Quote", command: .convertBlock(.blockquote))
                         commandItem("Code block", command: .convertBlock(.code(info: nil)))
                         commandItem("Horizontal rule", command: .insertThematicBreak)
-                    } label: { Label("Paragraph style", systemImage: "textformat") }
+                    } label: { Label(localized("Paragraph style"), systemImage: "textformat") }
                     Menu {
                         commandItem("Bulleted list", command: .convertList(.unordered))
                         commandItem("Numbered list", command: .convertList(.ordered(start: 1)))
@@ -181,7 +182,7 @@
                         Divider()
                         commandItem("Indent", command: .indent)
                         commandItem("Outdent", command: .outdent)
-                    } label: { Label("Lists", systemImage: "list.bullet") }
+                    } label: { Label(localized("Lists"), systemImage: "list.bullet") }
                     Menu {
                         commandItem("Insert table", command: .insertTable(columns: 2, bodyRows: 2))
                         Divider()
@@ -198,43 +199,45 @@
                         commandItem("Align left", command: .setTableColumnAlignment(.left))
                         commandItem("Align center", command: .setTableColumnAlignment(.center))
                         commandItem("Align right", command: .setTableColumnAlignment(.right))
-                    } label: { Label("Table", systemImage: "tablecells") }
+                    } label: { Label(localized("Table"), systemImage: "tablecells") }
                     Menu {
-                        Button("Add or edit link", action: presentLinkEditor)
+                        Button(localized("Add or edit link"), action: presentLinkEditor)
                             .disabled(!context.commandState.canPerform(MarkdownEditorCommandState.linkPlaceholder))
                         commandItem("Remove link", command: .removeLink)
-                        Button("Insert image") { showsImageEditor = true }
+                        Button(localized("Insert image")) { showsImageEditor = true }
                             .disabled(!context.commandState.canPerform(MarkdownEditorCommandState.imagePlaceholder))
-                    } label: { Label("Links and images", systemImage: "link") }
+                    } label: { Label(localized("Links and images"), systemImage: "link") }
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.bordered)
                 .padding(8)
             }
-            .alert("Insert image", isPresented: $showsImageEditor) {
-                TextField("Image URL", text: $imageSource)
-                TextField("Alternative text", text: $imageAlt)
-                Button("Insert") {
+            .alert(localized("Insert image"), isPresented: $showsImageEditor) {
+                TextField(localized("Image URL"), text: $imageSource)
+                TextField(localized("Alternative text"), text: $imageAlt)
+                Button(localized("Insert")) {
                     context.perform(.insertImage(source: imageSource, title: nil, alt: imageAlt))
                     imageSource = ""
                     imageAlt = ""
                 }.disabled(imageSource.isEmpty)
-                Button("Cancel", role: .cancel) {}
+                Button(localized("Cancel"), role: .cancel) {}
             }
         }
 
-        private func commandButton(_ title: String, symbol: String, command: MarkdownEditorCommand) -> some View {
+        private func commandButton(_ title: String.LocalizationValue, symbol: String, command: MarkdownEditorCommand) -> some View {
+            let title = localized(title)
             let state = context.commandState
             let isActive = state.isActive(command)
             return Button { context.perform(command) } label: { Label(title, systemImage: symbol) }
                 .disabled(!state.canPerform(command))
                 .tint(isActive ? Color.accentColor : Color.secondary)
                 .accessibilityLabel(title)
-                .accessibilityValue(isActive ? "Selected" : "Not selected")
+                .accessibilityValue(localized(isActive ? "Selected" : "Not selected"))
                 .help(title)
         }
 
-        private func commandItem(_ title: String, command: MarkdownEditorCommand) -> some View {
+        private func commandItem(_ title: String.LocalizationValue, command: MarkdownEditorCommand) -> some View {
+            let title = localized(title)
             let state = context.commandState
             return Button { context.perform(command) } label: {
                 if state.isActive(command) {

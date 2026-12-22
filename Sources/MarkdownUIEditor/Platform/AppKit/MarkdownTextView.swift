@@ -1,5 +1,6 @@
 #if os(macOS) && canImport(AppKit)
     import AppKit
+    internal import MarkdownUICore
 
     /// Receives document changes made through a ``MarkdownTextView``.
     @MainActor public protocol MarkdownTextViewDelegate: AnyObject {
@@ -331,7 +332,7 @@
                 return menu
             }
             menu.addItem(.separator())
-            let styleMenu = NSMenu(title: "Style")
+            let styleMenu = NSMenu(title: localized("Style"))
             styleMenu.autoenablesItems = false
             for (title, command) in MarkdownEditorCommand.contextualInlineCommands {
                 let item = NSMenuItem(title: title, action: #selector(performContextFormatting(_:)), keyEquivalent: "")
@@ -344,11 +345,11 @@
                 }
                 styleMenu.addItem(item)
             }
-            let styleItem = NSMenuItem(title: "Style", action: nil, keyEquivalent: "")
+            let styleItem = NSMenuItem(title: localized("Style"), action: nil, keyEquivalent: "")
             styleItem.submenu = styleMenu
             menu.addItem(styleItem)
             if presentLinkEditor != nil {
-                let linkItem = NSMenuItem(title: "Add or Edit Link…", action: #selector(presentLinkEditorFromMenu(_:)), keyEquivalent: "k")
+                let linkItem = NSMenuItem(title: localized("Add or Edit Link…"), action: #selector(presentLinkEditorFromMenu(_:)), keyEquivalent: "k")
                 linkItem.target = self
                 linkItem.keyEquivalentModifierMask = .command
                 menu.addItem(linkItem)

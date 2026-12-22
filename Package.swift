@@ -4,6 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "swift-markdown-ui",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v15),
         .iOS(.v17),
@@ -34,7 +35,8 @@ let package = Package(
             dependencies: [
                 .product(name: "cmark-gfm", package: "swift-cmark"),
                 .product(name: "cmark-gfm-extensions", package: "swift-cmark")
-            ]
+            ],
+            resources: [.process("Resources")]
         ),
         .target(
             name: "MarkdownUI",

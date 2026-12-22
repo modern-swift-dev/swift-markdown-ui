@@ -504,7 +504,7 @@
 
             for source in sources where source.pathExtension == "swift" {
                 let contents = try String(contentsOf: source, encoding: .utf8)
-                XCTAssertFalse(contents.contains("import Markdown" + "UI"))
+                XCTAssertFalse(contents.contains("import MarkdownUI\n"))
             }
         }
     }

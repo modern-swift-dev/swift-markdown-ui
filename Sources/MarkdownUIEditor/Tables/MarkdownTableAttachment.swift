@@ -1,4 +1,5 @@
 import Foundation
+internal import MarkdownUICore
 
 #if os(iOS) || os(visionOS)
     import UIKit
@@ -7,17 +8,17 @@ import Foundation
 #endif
 
 private let tableContextCommands: [(String, MarkdownEditorCommand)] = [
-    ("Add row", .insertTableRow),
-    ("Delete row", .deleteTableRow),
-    ("Move row up", .moveTableRow(.backward)),
-    ("Move row down", .moveTableRow(.forward)),
-    ("Add column", .insertTableColumn),
-    ("Delete column", .deleteTableColumn),
-    ("Move column left", .moveTableColumn(.backward)),
-    ("Move column right", .moveTableColumn(.forward)),
-    ("Align left", .setTableColumnAlignment(.left)),
-    ("Align center", .setTableColumnAlignment(.center)),
-    ("Align right", .setTableColumnAlignment(.right))
+    (localized("Add row"), .insertTableRow),
+    (localized("Delete row"), .deleteTableRow),
+    (localized("Move row up"), .moveTableRow(.backward)),
+    (localized("Move row down"), .moveTableRow(.forward)),
+    (localized("Add column"), .insertTableColumn),
+    (localized("Delete column"), .deleteTableColumn),
+    (localized("Move column left"), .moveTableColumn(.backward)),
+    (localized("Move column right"), .moveTableColumn(.forward)),
+    (localized("Align left"), .setTableColumnAlignment(.left)),
+    (localized("Align center"), .setTableColumnAlignment(.center)),
+    (localized("Align right"), .setTableColumnAlignment(.right))
 ]
 
 /// The address of a cell in a rendered table attachment.
@@ -1005,8 +1006,8 @@ private enum MarkdownTableCellSourceCodec {
 
     private func markdownTableAccessibilityLabel(for position: MarkdownTableCellPosition) -> String {
         switch position.section {
-            case .header: "Table header, column \(position.column + 1)"
-            case let .body(row): "Table row \(row + 1), column \(position.column + 1)"
+            case .header: localized("Table header, column \(position.column + 1)")
+            case let .body(row): localized("Table row \(row + 1), column \(position.column + 1)")
         }
     }
 #endif
@@ -1252,8 +1253,8 @@ private enum MarkdownTableCellSourceCodec {
             }
             controller.updateSelection(at: field.position, range: range)
             let groups = [
-                ("Style", range.length > 0 ? MarkdownEditorCommand.contextualInlineCommands : []),
-                ("Table", tableContextCommands)
+                (localized("Style"), range.length > 0 ? MarkdownEditorCommand.contextualInlineCommands : []),
+                (localized("Table"), tableContextCommands)
             ]
             let menus = groups.filter { !$0.1.isEmpty }.map { title, commands in
                 UIMenu(title: title, children: commands.map { title, command in
@@ -2196,8 +2197,8 @@ private enum MarkdownTableCellSourceCodec {
             }
             onContextSelection?(selectedRange())
             let groups = [
-                ("Style", selectedRange().length > 0 ? MarkdownEditorCommand.contextualInlineCommands : []),
-                ("Table", tableContextCommands)
+                (localized("Style"), selectedRange().length > 0 ? MarkdownEditorCommand.contextualInlineCommands : []),
+                (localized("Table"), tableContextCommands)
             ]
             if !menu.items.isEmpty {
                 menu.addItem(.separator())

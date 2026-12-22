@@ -1,3 +1,4 @@
+internal import MarkdownUICore
 import SwiftUI
 
 struct TaskListItemView: View {
@@ -32,8 +33,8 @@ struct TaskListItemLabel: View {
         } icon: {
             self.taskListMarker.makeBody(configuration: .init(isCompleted: self.item.isCompleted))
                 .textStyleFont()
-                .accessibilityLabel(self.item.isCompleted ? "Completed task" : "Incomplete task")
+                .accessibilityLabel(localized(self.item.isCompleted ? "Completed task" : "Incomplete task"))
         }
-        .accessibilityValue(self.item.isCompleted ? "Completed" : "Incomplete")
+        .accessibilityValue(localized(self.item.isCompleted ? "Completed" : "Incomplete"))
     }
 }

@@ -796,11 +796,11 @@ internal import MarkdownUICore
             guard let bridge,
                   let range = projection.index.unit(atProjectionUTF16Offset: offset)?.projectionRange.nsRange,
                   NSMaxRange(range) <= bridge.markdownTextStorage.length else {
-                return "Task"
+                return localized("Task")
             }
             let text = (bridge.markdownTextStorage.string as NSString).substring(with: range)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? "Task" : text
+            return text.isEmpty ? localized("Task") : text
         }
 
         /// Returns the projected range of the heading that a same-document link, such as

@@ -1,10 +1,11 @@
 import Foundation
+internal import MarkdownUICore
 
 extension MarkdownEditorCommand {
     static let contextualInlineCommands: [(title: String, command: Self)] = [
-        ("Bold", .toggleInline(.strong)),
-        ("Italic", .toggleInline(.emphasis)),
-        ("Strikethrough", .toggleInline(.strikethrough))
+        (localized("Bold"), .toggleInline(.strong)),
+        (localized("Italic"), .toggleInline(.emphasis)),
+        (localized("Strikethrough"), .toggleInline(.strikethrough))
     ]
 }
 
