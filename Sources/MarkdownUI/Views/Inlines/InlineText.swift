@@ -89,7 +89,7 @@ struct InlineText: View {
             switch inline {
                 case .image:
                     insideLink
-                case let .link(_, children):
+                case let .link(_, _, children):
                     containsLinkedImage(children, insideLink: true)
                 default:
                     containsLinkedImage(inline.children, insideLink: insideLink)

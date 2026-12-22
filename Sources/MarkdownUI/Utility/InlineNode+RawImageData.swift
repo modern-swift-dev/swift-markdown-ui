@@ -3,19 +3,22 @@ import Foundation
 struct RawImageData: Hashable {
     var source: String
     var alt: String
+    var title = ""
     var destination: String?
+    var destinationTitle = ""
 }
 
 extension InlineNode {
     var imageData: RawImageData? {
         switch self {
-            case let .image(source, children):
-                return .init(source: source, alt: children.renderPlainText())
-            case let .link(destination, children) where children.count == 1:
+            case let .image(source, title, children):
+                return .init(source: source, alt: children.renderPlainText(), title: title)
+            case let .link(destination, title, children) where children.count == 1:
                 guard var imageData = children.first?.imageData else {
                     return nil
                 }
                 imageData.destination = destination
+                imageData.destinationTitle = title
                 return imageData
             default:
                 return nil
@@ -39,8 +42,8 @@ extension Sequence<InlineNode> {
     private func forEachInlineImage(_ visit: (RawImageData) -> Void) {
         for inline in self {
             switch inline {
-                case let .image(source, children):
-                    visit(.init(source: source, alt: children.renderPlainText()))
+                case let .image(source, title, children):
+                    visit(.init(source: source, alt: children.renderPlainText(), title: title))
                 default:
                     inline.children.forEachInlineImage(visit)
             }

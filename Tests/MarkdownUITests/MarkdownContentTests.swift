@@ -26,6 +26,21 @@ final class MarkdownContentTests: XCTestCase {
         }
     }
 
+    func testLinkAndImageTitlesAreKept() {
+        let markdown = #"[link](https://example.com "Link \"title\"") ![alt](image.png "Image title") [![alt](a.png "Inner")](https://example.com "Outer")"#
+        let content = MarkdownContent(markdown)
+        XCTAssertEqual(content.renderMarkdown(), markdown)
+        XCTAssertEqual(
+            content.renderHTML(),
+            """
+            <p><a href="https://example.com" title="Link &quot;title&quot;">link</a> \
+            <img src="image.png" alt="alt" title="Image title" /> \
+            <a href="https://example.com" title="Outer"><img src="a.png" alt="alt" title="Inner" /></a></p>
+
+            """
+        )
+    }
+
     func testBlockquote() {
         // given
         let markdown = """

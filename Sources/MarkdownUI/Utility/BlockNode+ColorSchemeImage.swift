@@ -44,7 +44,7 @@ extension BlockNode {
 
 private extension InlineNode {
     var containsColorSchemeImages: Bool {
-        if case let .image(source, _) = self,
+        if case let .image(source, _, _) = self,
            source.contains("#"),
            let fragment = URL(string: source)?.fragment?.lowercased(),
            fragment == "gh-dark-mode-only" || fragment == "gh-light-mode-only" {
@@ -128,7 +128,7 @@ private extension [InlineNode] {
         var result: Self?
         for index in self.indices {
             let inline = self[index]
-            if case let .image(source, _) = inline,
+            if case let .image(source, _, _) = inline,
                source.contains("#"),
                let url = URL(string: source),
                !url.matchesColorScheme(colorScheme) {

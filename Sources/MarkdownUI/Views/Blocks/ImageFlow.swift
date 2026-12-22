@@ -38,16 +38,11 @@ import SwiftUI
                     continue
                 case .lineBreak:
                     items.append(.lineBreak)
-                case let .image(source, children):
-                    items.append(.image(.init(source: source, alt: children.renderPlainText())))
-                case let .link(destination, children) where children.count == 1:
-                    guard var data = children.first?.imageData else {
+                default:
+                    guard let data = inline.imageData else {
                         return nil
                     }
-                    data.destination = destination
                     items.append(.image(data))
-                default:
-                    return nil
             }
         }
 

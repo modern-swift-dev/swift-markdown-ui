@@ -101,7 +101,7 @@ final class ColorSchemeImagePerformanceTests: XCTestCase {
         ]
         for scheme in [ColorScheme.light, .dark] {
             let expected = nodes.rewrite { (inline: InlineNode) -> [InlineNode] in
-                guard case let .image(source, _) = inline,
+                guard case let .image(source, _, _) = inline,
                       let fragment = URL(string: source)?.fragment?.lowercased() else {
                     return [inline]
                 }

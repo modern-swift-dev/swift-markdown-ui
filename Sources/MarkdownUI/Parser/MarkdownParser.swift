@@ -229,11 +229,13 @@ private extension InlineNode {
             case .link:
                 self = .link(
                     destination: unsafeNode.url ?? "",
+                    title: unsafeNode.title ?? "",
                     children: unsafeNode.children.compactMap(InlineNode.init(unsafeNode:))
                 )
             case .image:
                 self = .image(
                     source: unsafeNode.url ?? "",
+                    title: unsafeNode.title ?? "",
                     children: unsafeNode.children.compactMap(InlineNode.init(unsafeNode:))
                 )
             default:
@@ -380,6 +382,10 @@ private extension UnsafeNode {
 
     var url: String? {
         cmark_node_get_url(self).map(String.init(cString:))
+    }
+
+    var title: String? {
+        cmark_node_get_title(self).map(String.init(cString:))
     }
 
     var isTaskListItem: Bool {
@@ -610,18 +616,20 @@ private extension UnsafeNode {
                 }
                 children.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
                 return node
-            case let .link(destination, children):
+            case let .link(destination, title, children):
                 guard let node = cmark_node_new(CMARK_NODE_LINK) else {
                     return nil
                 }
                 cmark_node_set_url(node, destination)
+                cmark_node_set_title(node, title)
                 children.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
                 return node
-            case let .image(source, children):
+            case let .image(source, title, children):
                 guard let node = cmark_node_new(CMARK_NODE_IMAGE) else {
                     return nil
                 }
                 cmark_node_set_url(node, source)
+                cmark_node_set_title(node, title)
                 children.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
                 return node
         }

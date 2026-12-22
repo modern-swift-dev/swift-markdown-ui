@@ -37,19 +37,11 @@ struct ImageView: View {
     }
 
     private var content: BlockNode {
+        let image = InlineNode.image(source: self.data.source, title: self.data.title, children: [.text(self.data.alt)])
         if let destination = self.data.destination {
-            .paragraph(
-                content: [
-                    .link(
-                        destination: destination,
-                        children: [.image(source: self.data.source, children: [.text(self.data.alt)])]
-                    )
-                ]
-            )
+            return .paragraph(content: [.link(destination: destination, title: self.data.destinationTitle, children: [image])])
         } else {
-            .paragraph(
-                content: [.image(source: self.data.source, children: [.text(self.data.alt)])]
-            )
+            return .paragraph(content: [image])
         }
     }
 

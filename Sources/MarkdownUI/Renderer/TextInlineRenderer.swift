@@ -86,10 +86,10 @@ struct TextInlineRenderer {
                 self.renderStyled(children, style: self.textStyles.strong)
             case let .strikethrough(children):
                 self.renderStyled(children, style: self.textStyles.strikethrough)
-            case let .link(destination, children):
+            case let .link(destination, _, children):
                 self.renderLink(destination: destination, children: children)
-            case let .image(source, children):
-                self.renderImage(source: source, children: children)
+            case let .image(source, title, children):
+                self.renderImage(source: source, title: title, children: children)
         }
     }
 
@@ -156,8 +156,8 @@ struct TextInlineRenderer {
         self.attributes = savedAttributes
     }
 
-    private mutating func renderImage(source: String, children: [InlineNode]) {
-        let data = RawImageData(source: source, alt: children.renderPlainText())
+    private mutating func renderImage(source: String, title: String, children: [InlineNode]) {
+        let data = RawImageData(source: source, alt: children.renderPlainText(), title: title)
 
         if let image = self.images[data] {
             self.shouldSkipNextWhitespace = false
