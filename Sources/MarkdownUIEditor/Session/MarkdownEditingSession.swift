@@ -27,7 +27,7 @@ internal import MarkdownUICore
         var text: NSAttributedString
     }
 
-    private struct ActiveTableSelection: Equatable, Sendable {
+    struct ActiveTableSelection: Equatable, Sendable {
         var path: EditorNodePath
         var cell: MarkdownTableCellSelection
     }
@@ -95,7 +95,7 @@ internal import MarkdownUICore
         var imageLoadingPolicy: MarkdownEditorImageLoadingPolicy
 
         /// Platform adapter that owns TextKit storage and native selection.
-        private weak var bridge: (any TextViewBridge)?
+        private(set) weak var bridge: (any TextViewBridge)?
         /// Delivers committed document changes to the owning text view.
         private let onDocumentChange: (MarkdownDocument) -> Void
         /// Suppresses delayed binding echoes of documents the session recently published.
@@ -111,7 +111,7 @@ internal import MarkdownUICore
         /// Native edit captured before TextKit mutates the attributed storage.
         private var pendingNativeEdits: [PendingNativeEdit] = []
         /// Nested table selection that currently owns keyboard focus.
-        private var activeTableSelection: ActiveTableSelection?
+        private(set) var activeTableSelection: ActiveTableSelection?
         /// The last table cell projected to read its inline styles, reused while its content is unchanged.
         private var projectedTableCell: ProjectedTableCell?
         private var restoredSnapshotSinceUndoNotification = false
@@ -127,7 +127,7 @@ internal import MarkdownUICore
         /// Whether the current edit comes from a paste, which never converts a Markdown block marker.
         var isPasting = false
 
-        private static let nonWhitespaceCharacters = CharacterSet.whitespacesAndNewlines.inverted
+        static let nonWhitespaceCharacters = CharacterSet.whitespacesAndNewlines.inverted
 
         var hasActiveTableSelection: Bool {
             activeTableSelection != nil
@@ -138,7 +138,7 @@ internal import MarkdownUICore
             bridge?.markdownIsEditable ?? true
         }
 
-        private static func editableDocument(_ document: MarkdownDocument) -> MarkdownDocument {
+        static func editableDocument(_ document: MarkdownDocument) -> MarkdownDocument {
             document.blocks.isEmpty ? MarkdownDocument(blocks: [.paragraph([])]) : document
         }
 
@@ -282,12 +282,7 @@ internal import MarkdownUICore
             } else {
                 return nil
             }
-            let origin = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
+            let origin = currentSnapshot
             document = rewritingDocument([unit.path: blocks])
             pendingNativeEdits = []
             refreshProjection(selectedRanges: [
@@ -313,13 +308,7 @@ internal import MarkdownUICore
                 bridge.markdownTypingAttributes = paragraph.origin.typingAttributes
                 return
             }
-            let current = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
-            registerUndo(from: current, to: paragraph.origin)
+            registerUndo(from: currentSnapshot, to: paragraph.origin)
         }
 
         /// Forgets the paragraph a composition started, recording undo steps again.
@@ -585,30 +574,14 @@ internal import MarkdownUICore
                 return
             }
 
-            let before = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
             let result = MarkdownEditingEngine.apply(command, to: document, selection: logicalSelection)
             guard result.document != document else {
                 return
             }
 
-            document = result.document
+            let before = currentSnapshot
             activeTableSelection = tableSelection(for: result.selection)
-            pendingNativeEdits = []
-            refreshProjection(selectedRanges: [projectionRange(for: result.selection) ?? nativeSelection])
-            publishDocumentChange()
-
-            let after = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
-            registerUndo(from: after, to: before)
+            commit(result.document, undoingTo: before, selectedRanges: [projectionRange(for: result.selection) ?? nativeSelection])
         }
 
         /// Whether a link command at a collapsed caret changes the link around it,
@@ -728,17 +701,7 @@ internal import MarkdownUICore
                 typingAttributes: bridge.markdownTypingAttributes,
                 tableSelection: nil
             )
-            document = result.document
-            pendingNativeEdits = []
-            refreshProjection(selectedRanges: [projectionRange(for: result.selection) ?? NSRange(location: start, length: 0)])
-            publishDocumentChange()
-            let after = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
-            registerUndo(from: after, to: before)
+            commit(result.document, undoingTo: before, selectedRanges: [projectionRange(for: result.selection) ?? NSRange(location: start, length: 0)])
             return true
         }
 
@@ -758,24 +721,7 @@ internal import MarkdownUICore
             guard result.document != document else {
                 return false
             }
-
-            let before = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
-            document = result.document
-            pendingNativeEdits = []
-            refreshProjection(selectedRanges: before.selectedRanges)
-            publishDocumentChange()
-            let after = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
-            registerUndo(from: after, to: before)
+            commit(result.document, selectedRanges: bridge.markdownSelectedRanges)
             return true
         }
 
@@ -887,12 +833,7 @@ internal import MarkdownUICore
             } else {
                 return false
             }
-            let before = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
+            let before = currentSnapshot
             if let unit = projection.index.unit(atProjectionUTF16Offset: range.location),
                NSMaxRange(range) > unit.projectionRange.upperBound || range.location == projection.index.projectionUTF16Length {
                 let effective = range.location == projection.index.projectionUTF16Length
@@ -910,20 +851,14 @@ internal import MarkdownUICore
                 NSRange(location: range.location + insertion.length, length: 0)
             ]
             storageDidChange()
-            let after = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
-            if after.document != before.document {
-                registerUndo(from: after, to: before)
+            if document != before.document {
+                registerUndo(from: currentSnapshot, to: before)
             }
             return true
         }
     }
 
-    private extension MarkdownEditingSession {
+    extension MarkdownEditingSession {
         /// Document and native selections captured for an undo operation.
         struct Snapshot {
             /// Structured state to restore.
@@ -1009,7 +944,7 @@ internal import MarkdownUICore
         /// rendered and replaced, leaving the remaining text and its layout in place.
         /// Configuration changes, compositions, and storage the index does not
         /// describe fall back to a full projection. Both produce identical text.
-        func refreshProjection(
+        private func refreshProjection(
             selectedRanges: @autoclosure () -> [NSRange],
             rejecting edit: PendingNativeEdit? = nil
         ) {
@@ -1105,29 +1040,6 @@ internal import MarkdownUICore
             }
         }
 
-        /// Gives kept tables the cell focus a full projection would give their new attachments.
-        func restoreTableSelections(in textStorage: NSTextStorage) {
-            let range = NSRange(location: 0, length: textStorage.length)
-            textStorage.enumerateAttribute(.attachment, in: range) { value, _, _ in
-                guard let attachment = value as? MarkdownTableAttachment,
-                      let path = attachment.pathReference?.path else {
-                    return
-                }
-                attachment.controller.restoreSelection(activeTableSelection?.path == path ? activeTableSelection?.cell : nil)
-            }
-        }
-
-        /// Gives table cells the text view's editability. New table attachments start editable.
-        func updateTableEditability() {
-            guard let textStorage = bridge?.markdownTextStorage else {
-                return
-            }
-            let isEditable = isEditable
-            textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { value, _, _ in
-                (value as? MarkdownTableAttachment)?.controller.isEditable = isEditable
-            }
-        }
-
         func tableSelectionDidChange(
             at path: EditorNodePath,
             selection: MarkdownTableCellSelection?
@@ -1153,53 +1065,6 @@ internal import MarkdownUICore
             isUpdatingBridge = false
         }
 
-        func logicalSelection(for active: ActiveTableSelection) -> MarkdownLogicalSelection? {
-            guard let tablePath = logicalPath(for: active.path) else {
-                return nil
-            }
-            let row = switch active.cell.position.section {
-                case .header: 0
-                case let .body(row): row + 1
-            }
-            return MarkdownLogicalSelection(
-                path: .tableCell(table: tablePath, row: row, column: active.cell.position.column),
-                utf16Offset: active.cell.range.location,
-                utf16Length: active.cell.range.length
-            )
-        }
-
-        func tableSelection(for logical: MarkdownLogicalSelection) -> ActiveTableSelection? {
-            guard case let .tableCell(tablePath, row, column) = logical.path else {
-                return nil
-            }
-            let section: MarkdownTableCellPosition.Section = row == 0 ? .header : .body(row: row - 1)
-            return ActiveTableSelection(
-                path: editorPath(for: tablePath),
-                cell: MarkdownTableCellSelection(
-                    position: MarkdownTableCellPosition(section: section, column: column),
-                    range: NSRange(location: logical.utf16Offset, length: logical.utf16Length)
-                )
-            )
-        }
-
-        func validated(
-            _ active: ActiveTableSelection?,
-            in document: MarkdownDocument
-        ) -> ActiveTableSelection? {
-            guard let active,
-                  case let .table(table)? = leafBlock(at: active.path, in: document) else {
-                return nil
-            }
-            let hasCell = switch active.cell.position.section {
-                case .header:
-                    table.header.cells.indices.contains(active.cell.position.column)
-                case let .body(row):
-                    table.rows.indices.contains(row)
-                        && table.rows[row].cells.indices.contains(active.cell.position.column)
-            }
-            return hasCell ? active : nil
-        }
-
         func sameImageProvider(
             _ first: (any MarkdownEditorImageProvider)?,
             _ second: (any MarkdownEditorImageProvider)?
@@ -1214,77 +1079,14 @@ internal import MarkdownUICore
             }
         }
 
-        func replaceTable(at path: EditorNodePath, with table: MarkdownTable) {
-            guard isEditable, let replacement = replacingBlock(at: path, with: .table(table)) else {
-                return
+        /// Projects a table cell's content once for every style query against it.
+        func projectedText(of content: [MarkdownInline]) -> NSAttributedString {
+            if let projectedTableCell, projectedTableCell.content == content {
+                return projectedTableCell.text
             }
-            var editedCell: MarkdownTableCellPosition?
-            if case let .table(previous)? = blockAtPath(path),
-               case let .cell(position) = MarkdownTablePresentationChange.difference(from: previous, to: table) {
-                editedCell = position
-            }
-            applyTableReplacement(replacement, at: path, editedCell: editedCell)
-        }
-
-        func replaceImage(at path: EditorNodePath, with metadata: MarkdownImageMetadata) {
-            guard case let .block(rootIndex)? = path.components.first,
-                  document.blocks.indices.contains(rootIndex),
-                  let block = replacingImage(
-                      in: document.blocks[rootIndex],
-                      components: Array(path.components.dropFirst()),
-                      metadata: metadata
-                  ) else {
-                return
-            }
-            var replacement = document
-            replacement.blocks[rootIndex] = block
-            applyObjectReplacement(replacement)
-        }
-
-        func replacingBlock(at path: EditorNodePath, with replacement: MarkdownBlock) -> MarkdownDocument? {
-            guard case let .block(rootIndex)? = path.components.first,
-                  document.blocks.indices.contains(rootIndex) else {
-                return nil
-            }
-            var updated = document
-            let remaining = Array(path.components.dropFirst())
-            if remaining.isEmpty {
-                updated.blocks[rootIndex] = replacement
-            } else {
-                guard let root = replacingNestedLeaf(
-                    in: updated.blocks[rootIndex],
-                    components: remaining,
-                    with: replacement
-                ) else {
-                    return nil
-                }
-                updated.blocks[rootIndex] = root
-            }
-            return updated
-        }
-
-        func applyObjectReplacement(_ replacement: MarkdownDocument) {
-            guard replacement != document else {
-                return
-            }
-            let ranges = bridge?.markdownSelectedRanges ?? []
-            let before = Snapshot(
-                document: document,
-                selectedRanges: ranges,
-                typingAttributes: bridge?.markdownTypingAttributes ?? [:],
-                tableSelection: activeTableSelection
-            )
-            document = replacement
-            pendingNativeEdits = []
-            refreshProjection(selectedRanges: ranges)
-            publishDocumentChange()
-            let after = Snapshot(
-                document: document,
-                selectedRanges: bridge?.markdownSelectedRanges ?? ranges,
-                typingAttributes: bridge?.markdownTypingAttributes ?? [:],
-                tableSelection: activeTableSelection
-            )
-            registerUndo(from: after, to: before)
+            let text = makeProjection(document: MarkdownDocument(blocks: [.paragraph(content)])).attributedString
+            projectedTableCell = ProjectedTableCell(content: content, text: text)
+            return text
         }
 
         /// Applies a table change reported by its controller. Consecutive edits of
@@ -1293,25 +1095,14 @@ internal import MarkdownUICore
             guard replacement != document else {
                 return
             }
-            let ranges = bridge?.markdownSelectedRanges ?? []
-            let before = Snapshot(
-                document: document,
-                selectedRanges: ranges,
-                typingAttributes: bridge?.markdownTypingAttributes ?? [:],
-                tableSelection: activeTableSelection
-            )
+            let before = currentSnapshot
             document = replacement
             pendingNativeEdits = []
             if !projection.reconcileTable(at: path, document: replacement) {
-                refreshProjection(selectedRanges: ranges)
+                refreshProjection(selectedRanges: before.selectedRanges)
             }
             publishDocumentChange()
-            let after = Snapshot(
-                document: document,
-                selectedRanges: bridge?.markdownSelectedRanges ?? ranges,
-                typingAttributes: bridge?.markdownTypingAttributes ?? [:],
-                tableSelection: activeTableSelection
-            )
+            let after = currentSnapshot
             if let editedCell, let step = tableCellUndoStep, step.path == path, step.position == editedCell {
                 step.current = after
                 return
@@ -1413,7 +1204,7 @@ internal import MarkdownUICore
         }
 
         /// Reconciles one native edit, returning false when it was rejected and the text rebuilt.
-        @discardableResult func reconcileRichEdit(_ edit: PendingNativeEdit, bridge: any TextViewBridge, isOnlyEdit: Bool) -> Bool {
+        @discardableResult private func reconcileRichEdit(_ edit: PendingNativeEdit, bridge: any TextViewBridge, isOnlyEdit: Bool) -> Bool {
             guard let oldUnit = projection.index.unit(at: edit.path) else {
                 rebuildAfterUnsafeNativeEdit(selectedRanges: bridge.markdownSelectedRanges)
                 return false
@@ -1448,941 +1239,16 @@ internal import MarkdownUICore
             return true
         }
 
-        func replacingRichContent(
-            in block: MarkdownBlock,
-            with attributedContent: NSAttributedString
-        ) -> MarkdownBlock? {
-            switch block {
-                case .paragraph:
-                    .paragraph(MarkdownAttributedInlineDecoder.decode(attributedContent))
-                case let .heading(level, _):
-                    .heading(level: level, content: MarkdownAttributedInlineDecoder.decode(attributedContent))
-                case let .codeBlock(info, _):
-                    .codeBlock(info: info, content: attributedContent.string)
-                case .html:
-                    .html(attributedContent.string)
-                case .blockquote,
-                     .list,
-                     .table,
-                     .thematicBreak:
-                    nil
-            }
-        }
-
         /// Replaces native text that the session could not map back to the document.
         ///
         /// A rejected edit that TextKit applied inside one known leaf only needs that
         /// leaf's block rendered again. Edits located by guessing rebuild everything.
-        func rebuildAfterUnsafeNativeEdit(selectedRanges: [NSRange], rejecting edit: PendingNativeEdit? = nil) {
+        private func rebuildAfterUnsafeNativeEdit(selectedRanges: [NSRange], rejecting edit: PendingNativeEdit? = nil) {
             guard let edit else {
                 installFullProjection(selectedRanges: selectedRanges)
                 return
             }
             refreshProjection(selectedRanges: selectedRanges, rejecting: edit)
-        }
-
-        func typingAttributes(
-            at offset: Int,
-            in textStorage: NSTextStorage
-        ) -> [NSAttributedString.Key: Any] {
-            guard textStorage.length > 0 else {
-                return theme.bodyAttributes
-            }
-            let clampedOffset = min(max(0, offset), textStorage.length)
-            let unitStart = projection.index.unit(atProjectionUTF16Offset: clampedOffset)?.projectionRange.location
-            let index = if clampedOffset > 0, clampedOffset != unitStart {
-                clampedOffset - 1
-            } else {
-                min(clampedOffset, textStorage.length - 1)
-            }
-            var attributes = textStorage.attributes(at: index, effectiveRange: nil)
-            attributes.removeValue(forKey: .attachment)
-            attributes.removeValue(forKey: .markdownEditorNodeID)
-            attributes.removeValue(forKey: .markdownEditorObjectKind)
-            if index < clampedOffset {
-                removeSemanticsEnding(at: clampedOffset, from: &attributes, in: textStorage)
-            }
-            return attributes
-        }
-
-        /// Text typed right after a link or inline HTML is plain text, while other
-        /// inline styles carry over. Typing strictly inside the run still extends it.
-        func removeSemanticsEnding(
-            at offset: Int,
-            from attributes: inout [NSAttributedString.Key: Any],
-            in textStorage: NSTextStorage
-        ) {
-            let next = offset < textStorage.length ? textStorage.attributes(at: offset, effectiveRange: nil) : [:]
-            if let destination = attributes[.markdownEditorLinkDestination] as? String,
-               next[.markdownEditorLinkDestination] as? String != destination {
-                attributes.removeValue(forKey: .markdownEditorLinkDestination)
-                attributes.removeValue(forKey: .markdownEditorLinkTitle)
-                attributes.removeValue(forKey: .link)
-                let base = if (attributes[.markdownEditorCode] as? NSNumber)?.boolValue == true {
-                    theme.codeAttributes
-                } else if case let .heading(level)? = projection.index.unit(atProjectionUTF16Offset: offset - 1)?.kind {
-                    theme.headingAttributes[level] ?? theme.bodyAttributes
-                } else {
-                    theme.bodyAttributes
-                }
-                attributes[.foregroundColor] = base[.foregroundColor]
-            }
-            if (attributes[.markdownEditorInlineHTML] as? NSNumber)?.boolValue == true,
-               (next[.markdownEditorInlineHTML] as? NSNumber)?.boolValue != true {
-                attributes.removeValue(forKey: .markdownEditorInlineHTML)
-            }
-        }
-
-        func updateTypingAttributes(
-            for command: MarkdownEditorCommand,
-            bridge: any TextViewBridge
-        ) -> Bool {
-            var attributes = bridge.markdownTypingAttributes
-            switch command {
-                case let .toggleInline(style):
-                    let key: NSAttributedString.Key = switch style {
-                        case .strong: .markdownEditorStrong
-                        case .emphasis: .markdownEditorEmphasis
-                        case .strikethrough: .markdownEditorStrikethrough
-                        case .code: .markdownEditorCode
-                    }
-                    let wasEnabled = (attributes[key] as? NSNumber)?.boolValue == true
-                        || (attributes[key] as? Bool) == true
-                    if wasEnabled {
-                        attributes.removeValue(forKey: key)
-                    } else {
-                        if style == .code {
-                            removeNonCodeInlineSemantics(from: &attributes)
-                            attributes.merge(theme.codeAttributes) { _, replacement in replacement }
-                        }
-                        attributes[key] = true
-                    }
-                    applyVisualTypingStyle(
-                        style,
-                        enabled: !wasEnabled,
-                        to: &attributes,
-                        bridge: bridge
-                    )
-                case let .setLink(destination, title):
-                    attributes[.markdownEditorLinkDestination] = destination
-                    attributes[.link] = destination
-                    if let title {
-                        attributes[.markdownEditorLinkTitle] = title
-                    } else {
-                        attributes.removeValue(forKey: .markdownEditorLinkTitle)
-                    }
-                    attributes.merge(theme.linkAttributes) { _, replacement in replacement }
-                case .removeLink:
-                    attributes.removeValue(forKey: .markdownEditorLinkDestination)
-                    attributes.removeValue(forKey: .markdownEditorLinkTitle)
-                    attributes.removeValue(forKey: .link)
-                default:
-                    return false
-            }
-            bridge.markdownTypingAttributes = attributes
-            return true
-        }
-
-        func removeNonCodeInlineSemantics(
-            from attributes: inout [NSAttributedString.Key: Any]
-        ) {
-            attributes.removeValue(forKey: .markdownEditorStrong)
-            attributes.removeValue(forKey: .markdownEditorEmphasis)
-            attributes.removeValue(forKey: .markdownEditorStrikethrough)
-            attributes.removeValue(forKey: .markdownEditorLinkDestination)
-            attributes.removeValue(forKey: .markdownEditorLinkTitle)
-            attributes.removeValue(forKey: .link)
-        }
-
-        func applyVisualTypingStyle(
-            _ style: MarkdownInlineStyle,
-            enabled: Bool,
-            to attributes: inout [NSAttributedString.Key: Any],
-            bridge: any TextViewBridge
-        ) {
-            switch style {
-                case .strikethrough:
-                    if enabled || (attributes[.markdownEditorTaskChecked] as? NSNumber)?.boolValue == true {
-                        attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                    } else {
-                        attributes.removeValue(forKey: .strikethroughStyle)
-                    }
-                case .code:
-                    if enabled {
-                        attributes.merge(theme.codeAttributes) { _, replacement in replacement }
-                    } else {
-                        let offset = bridge.markdownSelectedRanges.first?.location ?? 0
-                        let base = projection.index.unit(atProjectionUTF16Offset: offset).flatMap { unit in
-                            if case let .heading(level) = unit.kind {
-                                return theme.headingAttributes[level]
-                            }
-                            return theme.bodyAttributes
-                        } ?? theme.bodyAttributes
-                        attributes.merge(base) { _, replacement in replacement }
-                    }
-                case .strong,
-                     .emphasis:
-                    #if os(iOS) || os(visionOS)
-                        guard let font = attributes[.font] as? UIFont else {
-                            return
-                        }
-                        var traits = font.fontDescriptor.symbolicTraits
-                        let trait: UIFontDescriptor.SymbolicTraits = style == .strong ? .traitBold : .traitItalic
-                        if enabled {
-                            traits.insert(trait)
-                        } else {
-                            traits.remove(trait)
-                        }
-                        if let descriptor = font.fontDescriptor.withSymbolicTraits(traits) {
-                            attributes[.font] = UIFont(descriptor: descriptor, size: font.pointSize)
-                        }
-                    #elseif canImport(AppKit)
-                        guard let font = attributes[.font] as? NSFont else {
-                            return
-                        }
-                        let trait: NSFontTraitMask = style == .strong ? .boldFontMask : .italicFontMask
-                        attributes[.font] = enabled
-                            ? NSFontManager.shared.convert(font, toHaveTrait: trait)
-                            : NSFontManager.shared.convert(font, toNotHaveTrait: trait)
-                    #endif
-            }
-        }
-
-        func handleReturn(in unit: ProjectionUnit, replacing range: NSRange) -> Bool {
-            let effectiveRange: NSRange = if range.length == 0,
-                                             range.location == unit.projectionRange.upperBound {
-                NSRange(location: range.location - 1, length: 0)
-            } else {
-                range
-            }
-            guard let bridge,
-                  effectiveRange.location >= unit.projectionRange.location,
-                  NSMaxRange(effectiveRange) <= unit.projectionRange.upperBound - 1 else {
-                return false
-            }
-            let localRange = NSRange(
-                location: effectiveRange.location - unit.projectionRange.location,
-                length: effectiveRange.length
-            )
-            let contentLength = unit.projectionRange.length - 1
-            let beforeRange = NSRange(location: unit.projectionRange.location, length: localRange.location)
-            let afterRange = NSRange(
-                location: NSMaxRange(effectiveRange),
-                length: contentLength - NSMaxRange(localRange)
-            )
-            let before = MarkdownEditingEngine.trimmingTrailingBreaks(MarkdownAttributedInlineDecoder.decode(
-                bridge.markdownTextStorage.attributedSubstring(from: beforeRange)
-            ))
-            let after = MarkdownAttributedInlineDecoder.decode(
-                bridge.markdownTextStorage.attributedSubstring(from: afterRange)
-            )
-
-            if handleListReturn(path: unit.path, before: before, after: after) {
-                return true
-            }
-            if handleBlockquoteReturn(path: unit.path, before: before, after: after) {
-                return true
-            }
-            guard let current = leafBlock(at: unit.path), let logical = logicalPath(for: unit.path) else {
-                return false
-            }
-            let first: MarkdownBlock
-            switch current {
-                case .paragraph: first = .paragraph(before)
-                case let .heading(level, _): first = .heading(level: level, content: before)
-                default: return false
-            }
-            let replacement = rewritingDocument([unit.path: [first, .paragraph(after)]])
-            applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: siblingPath(logical, offset: 1)))
-            return true
-        }
-
-        func handleListReturn(
-            path: EditorNodePath,
-            before: [MarkdownInline],
-            after: [MarkdownInline]
-        ) -> Bool {
-            guard path.components.count >= 3,
-                  case let .listItem(itemIndex) = path.components[path.components.count - 2],
-                  case let .itemBlock(itemBlockIndex) = path.components.last,
-                  itemBlockIndex == 0 else {
-                return false
-            }
-            let listPath = EditorNodePath(Array(path.components.dropLast(2)))
-            guard case var .list(list)? = blockAtPath(listPath), list.items.indices.contains(itemIndex),
-                  let logicalList = logicalPath(for: listPath) else {
-                return false
-            }
-            if before.isEmpty, after.isEmpty, list.items[itemIndex].blocks.count == 1 {
-                if case .listItemBlock = logicalList {
-                    let result = MarkdownEditingEngine.apply(.outdent, to: document, selection: MarkdownLogicalSelection(path: .listItemBlock(list: logicalList, item: itemIndex, block: 0)))
-                    if result.document != document {
-                        applyStructuralReplacement(result.document, selection: result.selection); return true
-                    }
-                }
-                let precedingItems = Array(list.items[..<itemIndex])
-                let followingItems = Array(list.items[(itemIndex + 1)...])
-                var blocks: [MarkdownBlock] = []
-                if !precedingItems.isEmpty {
-                    var precedingList = list
-                    precedingList.items = precedingItems
-                    blocks.append(.list(precedingList))
-                }
-                let paragraphOffset = blocks.count
-                blocks.append(.paragraph([]))
-                if !followingItems.isEmpty {
-                    var followingList = list
-                    followingList.items = followingItems
-                    if case let .ordered(start) = list.kind {
-                        followingList.kind = .ordered(start: start + itemIndex + 1)
-                    }
-                    blocks.append(.list(followingList))
-                }
-                let replacement = rewritingDocument([listPath: blocks])
-                applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: siblingPath(logicalList, offset: paragraphOffset)))
-                return true
-            }
-            let remaining = Array(list.items[itemIndex].blocks.dropFirst())
-            list.items[itemIndex].blocks = [.paragraph(before)]
-            var taskState: MarkdownTaskState? = list.items[itemIndex].taskState == nil ? nil : .unchecked
-            if before.isEmpty {
-                // Return at the start adds an empty item above; the check stays with the text.
-                swap(&taskState, &list.items[itemIndex].taskState)
-            }
-            list.items.insert(MarkdownListItem(taskState: taskState, blocks: [.paragraph(after)] + remaining), at: itemIndex + 1)
-            guard let replacement = replacingBlock(at: listPath, with: .list(list)) else {
-                return false
-            }
-            applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: .listItemBlock(list: logicalList, item: itemIndex + 1, block: 0)))
-            return true
-        }
-
-        func siblingPath(_ path: MarkdownLogicalPath, offset: Int) -> MarkdownLogicalPath {
-            switch path {
-                case let .block(index): .block(index + offset)
-                case let .blockquote(parent, child): .blockquote(parent: parent, child: child + offset)
-                case let .listItemBlock(list, item, block): .listItemBlock(list: list, item: item, block: block + offset)
-                case .tableCell: path
-            }
-        }
-
-        func handleBlockquoteReturn(path: EditorNodePath, before: [MarkdownInline], after: [MarkdownInline]) -> Bool {
-            guard case let .blockquoteBlock(childIndex)? = path.components.last else {
-                return false
-            }
-            let quotePath = EditorNodePath(Array(path.components.dropLast()))
-            guard case var .blockquote(children)? = blockAtPath(quotePath), children.indices.contains(childIndex),
-                  let logicalQuote = logicalPath(for: quotePath) else {
-                return false
-            }
-            let first: MarkdownBlock
-            switch children[childIndex] {
-                case .paragraph: first = .paragraph(before)
-                case let .heading(level, _): first = .heading(level: level, content: before)
-                default: return false
-            }
-            children.replaceSubrange(childIndex ... childIndex, with: [first, .paragraph(after)])
-            guard let replacement = replacingBlock(at: quotePath, with: .blockquote(children)) else {
-                return false
-            }
-            applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: .blockquote(parent: logicalQuote, child: childIndex + 1)))
-            return true
-        }
-
-        func handleBackwardBoundaryDeletion(after unit: ProjectionUnit) -> Bool {
-            guard let next = projection.index.unit(after: unit.path) else {
-                return false
-            }
-            if handleTopLevelJoin(first: unit.path, second: next.path) {
-                return true
-            }
-            if handleListToTopLevelJoin(first: unit.path, second: next.path) {
-                return true
-            }
-            return handleListItemJoin(first: unit.path, second: next.path)
-        }
-
-        func handleTopLevelJoin(first: EditorNodePath, second: EditorNodePath) -> Bool {
-            guard first.components.count == 1,
-                  second.components.count == 1,
-                  case let .block(firstIndex) = first.components[0],
-                  case let .block(secondIndex) = second.components[0],
-                  secondIndex == firstIndex + 1,
-                  document.blocks.indices.contains(secondIndex),
-                  let firstContent = inlineContent(of: document.blocks[firstIndex]),
-                  let secondContent = inlineContent(of: document.blocks[secondIndex]) else {
-                return false
-            }
-            let joined: MarkdownBlock = switch document.blocks[firstIndex] {
-                case let .heading(level, _): .heading(level: level, content: firstContent + secondContent)
-                default: .paragraph(firstContent + secondContent)
-            }
-            var replacement = document
-            replacement.blocks.replaceSubrange(firstIndex ... secondIndex, with: [joined])
-            applyStructuralReplacement(
-                replacement,
-                selection: MarkdownLogicalSelection(
-                    path: .block(firstIndex),
-                    utf16Offset: plainTextLength(firstContent)
-                )
-            )
-            return true
-        }
-
-        func handleListToTopLevelJoin(first: EditorNodePath, second: EditorNodePath) -> Bool {
-            guard first.components.count == 3,
-                  second.components.count == 1,
-                  case let .block(firstBlockIndex) = first.components[0],
-                  case let .block(secondBlockIndex) = second.components[0],
-                  secondBlockIndex == firstBlockIndex + 1,
-                  case let .listItem(itemIndex) = first.components[1],
-                  case let .itemBlock(itemBlockIndex) = first.components[2],
-                  document.blocks.indices.contains(secondBlockIndex),
-                  case var .list(list) = document.blocks[firstBlockIndex],
-                  itemIndex == list.items.indices.last,
-                  itemBlockIndex == list.items[itemIndex].blocks.indices.last,
-                  let firstContent = inlineContent(of: list.items[itemIndex].blocks[itemBlockIndex]),
-                  let secondContent = inlineContent(of: document.blocks[secondBlockIndex]) else {
-                return false
-            }
-            let caretOffset = plainTextLength(firstContent)
-            let joined: MarkdownBlock = switch list.items[itemIndex].blocks[itemBlockIndex] {
-                case let .heading(level, _): .heading(level: level, content: firstContent + secondContent)
-                default: .paragraph(firstContent + secondContent)
-            }
-            list.items[itemIndex].blocks[itemBlockIndex] = joined
-            var replacement = document
-            replacement.blocks[firstBlockIndex] = .list(list)
-            replacement.blocks.remove(at: secondBlockIndex)
-            applyStructuralReplacement(
-                replacement,
-                selection: MarkdownLogicalSelection(
-                    path: .listItemBlock(
-                        list: .block(firstBlockIndex),
-                        item: itemIndex,
-                        block: itemBlockIndex
-                    ),
-                    utf16Offset: caretOffset
-                )
-            )
-            return true
-        }
-
-        func handleListItemJoin(first: EditorNodePath, second: EditorNodePath) -> Bool {
-            guard first.components.count >= 3, second.components.count == first.components.count,
-                  Array(first.components.dropLast(2)) == Array(second.components.dropLast(2)),
-                  case let .listItem(firstItem) = first.components[first.components.count - 2],
-                  case let .listItem(secondItem) = second.components[second.components.count - 2],
-                  secondItem == firstItem + 1,
-                  case .itemBlock(0) = first.components.last, case .itemBlock(0) = second.components.last else {
-                return false
-            }
-            let listPath = EditorNodePath(Array(first.components.dropLast(2)))
-            guard case var .list(list)? = blockAtPath(listPath), list.items.indices.contains(secondItem),
-                  case let .paragraph(firstContent) = list.items[firstItem].blocks.first,
-                  case let .paragraph(secondContent) = list.items[secondItem].blocks.first,
-                  let logicalList = logicalPath(for: listPath) else {
-                return false
-            }
-            list.items[firstItem].blocks[0] = .paragraph(firstContent + secondContent)
-            list.items[firstItem].blocks.append(contentsOf: list.items[secondItem].blocks.dropFirst())
-            list.items.remove(at: secondItem)
-            guard let replacement = replacingBlock(at: listPath, with: .list(list)) else {
-                return false
-            }
-            applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: .listItemBlock(list: logicalList, item: firstItem, block: 0), utf16Offset: plainTextLength(firstContent)))
-            return true
-        }
-
-        func inlineContent(of block: MarkdownBlock) -> [MarkdownInline]? {
-            switch block {
-                case let .paragraph(content),
-                     let .heading(_, content): content
-                default: nil
-            }
-        }
-
-        func plainTextLength(_ inlines: [MarkdownInline]) -> Int {
-            inlines.reduce(into: 0) { length, inline in
-                switch inline {
-                    case let .text(value),
-                         let .code(value),
-                         let .html(value):
-                        length += value.utf16.count
-                    case .softBreak,
-                         .lineBreak,
-                         .image:
-                        length += 1
-                    case let .emphasis(children),
-                         let .strong(children),
-                         let .strikethrough(children),
-                         let .link(_, _, children):
-                        length += plainTextLength(children)
-                }
-            }
-        }
-
-        func applyStructuralReplacement(
-            _ replacement: MarkdownDocument,
-            selection: MarkdownLogicalSelection
-        ) {
-            applyStructuralReplacement(replacement) { [self] in
-                projectionRange(for: selection) ?? NSRange(location: 0, length: 0)
-            }
-        }
-
-        /// Applies a structural edit, resolving the selection against the refreshed projection.
-        func applyStructuralReplacement(
-            _ replacement: MarkdownDocument,
-            selectedRange: () -> NSRange
-        ) {
-            guard let bridge else {
-                return
-            }
-            let before = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
-            document = replacement
-            pendingNativeEdits = []
-            refreshProjection(selectedRanges: [selectedRange()])
-            publishDocumentChange()
-            let after = Snapshot(
-                document: document,
-                selectedRanges: bridge.markdownSelectedRanges,
-                typingAttributes: bridge.markdownTypingAttributes,
-                tableSelection: activeTableSelection
-            )
-            registerUndo(from: after, to: before)
-        }
-
-        /// Applies the atomic-block rule to an edit that starts in `unit` and ends within it.
-        ///
-        /// Tables, horizontal rules and HTML blocks are atomic: an edit removes the whole
-        /// block or leaves it unchanged, and their text is never decoded as inline content.
-        /// Only an edit strictly inside an HTML block's text changes it, as HTML text.
-        /// Returns whether the edit was handled, so the platform must not apply it.
-        func handleAtomicBlockEdit(in range: NSRange, with replacement: String, startingIn unit: ProjectionUnit) -> Bool {
-            let contentEnd = unit.projectionRange.upperBound - 1
-            // Text typed after an atomic block, or at the end of a document ending with one, starts a paragraph.
-            if !replacement.isEmpty, startsParagraphAfter(range, unit) {
-                return insertParagraph(replacement, after: unit)
-            }
-            // Text typed, or Return pressed, at the start of a table or rule line starts a paragraph before it.
-            if !replacement.isEmpty, isAtStartOfTableOrRule(range, unit) {
-                return insertBlocks([.paragraph(replacement == "\n" ? [] : [.text(replacement)])], before: unit)
-            }
-            // Deleting the line break next to an atomic block selects the block, so a second press removes it.
-            if replacement.isEmpty, range.length == 1, range.location == contentEnd,
-               let next = projection.index.unit(after: unit.path),
-               unit.kind.isAtomic || next.kind.isAtomic, let bridge {
-                let deletesForward = bridge.markdownSelectedRanges == [NSRange(location: range.location, length: 0)]
-                let (toward, away) = deletesForward ? (next, unit) : (unit, next)
-                let block = toward.kind.isAtomic ? toward : away
-                bridge.markdownSelectedRanges = [
-                    NSRange(location: block.projectionRange.location, length: block.projectionRange.length - 1)
-                ]
-                return true
-            }
-            guard unit.kind.isAtomic else {
-                return false
-            }
-            if covers(range, unit) {
-                replaceProjectedRange(range, with: attributedInsertion(replacement))
-                return true
-            }
-            return unit.kind != .htmlBlock
-        }
-
-        /// Applies the code-block rule to an edit at a code block's edge.
-        ///
-        /// A code block is a text container: its content is plain text, and edits at its
-        /// edges never change its kind. Deleting the line break between a code block and
-        /// an empty paragraph or heading removes that block; with any other neighbour the
-        /// caret moves across the edge. Return on an empty last line leaves the block and
-        /// starts a paragraph after it. Returns whether the edit was handled.
-        func handleCodeBlockEdgeEdit(in range: NSRange, with replacement: String, startingIn unit: ProjectionUnit) -> Bool {
-            guard let bridge else {
-                return false
-            }
-            let contentEnd = unit.projectionRange.upperBound - 1
-            if replacement == "\n", range.length == 0, unit.kind == .codeBlock,
-               range.location >= unit.projectionRange.location, range.location <= contentEnd,
-               case let .codeBlock(info, content)? = leafBlock(at: unit.path) {
-                let text = bridge.markdownTextStorage.string as NSString
-                let before = text.substring(with: NSRange(
-                    location: unit.projectionRange.location,
-                    length: range.location - unit.projectionRange.location
-                ))
-                let after = text.substring(with: NSRange(location: range.location, length: contentEnd - range.location))
-                guard before.hasSuffix("\n"), after.isEmpty || after == "\n" else {
-                    return false
-                }
-                let kept = MarkdownBlock.codeBlock(info: info, content: content.isEmpty ? content : before)
-                guard let logical = logicalPath(for: unit.path) else {
-                    return false
-                }
-                applyStructuralReplacement(
-                    rewritingDocument([unit.path: [kept, .paragraph([])]]),
-                    selection: MarkdownLogicalSelection(path: siblingPath(logical, offset: 1))
-                )
-                return true
-            }
-            guard replacement.isEmpty, range.length == 1, range.location == contentEnd,
-                  let next = projection.index.unit(after: unit.path),
-                  unit.kind == .codeBlock || next.kind == .codeBlock else {
-                return false
-            }
-            if let empty = [unit, next].first(where: { $0.kind != .codeBlock && $0.projectionRange.length == 1 }) {
-                let caret = empty.path == unit.path ? unit.projectionRange.location : range.location
-                applyStructuralReplacement(rewritingDocument([empty.path: []])) {
-                    NSRange(location: caret, length: 0)
-                }
-                return true
-            }
-            let deletesForward = bridge.markdownSelectedRanges == [NSRange(location: range.location, length: 0)]
-            bridge.markdownSelectedRanges = [NSRange(location: deletesForward ? NSMaxRange(range) : range.location, length: 0)]
-            return true
-        }
-
-        /// Whether a range includes all of a leaf's content, so an edit replaces the leaf as a whole.
-        func covers(_ range: NSRange, _ unit: ProjectionUnit) -> Bool {
-            range.location <= unit.projectionRange.location
-                && NSMaxRange(range) >= unit.projectionRange.upperBound - 1
-        }
-
-        /// Inserts a paragraph holding typed text, or an empty one for Return, after a leaf.
-        func insertParagraph(_ insertion: String, after unit: ProjectionUnit) -> Bool {
-            guard let block = leafBlock(at: unit.path), let logical = logicalPath(for: unit.path) else {
-                return false
-            }
-            let content: [MarkdownInline] = insertion == "\n" ? [] : [.text(insertion)]
-            applyStructuralReplacement(
-                rewritingDocument([unit.path: [block, .paragraph(content)]]),
-                selection: MarkdownLogicalSelection(
-                    path: siblingPath(logical, offset: 1),
-                    utf16Offset: plainTextLength(content)
-                )
-            )
-            return true
-        }
-
-        /// Whether a range is a caret where typed text starts a paragraph after an atomic block: right
-        /// after a table or rule, or at the end of a document ending with an atomic block.
-        func startsParagraphAfter(_ range: NSRange, _ unit: ProjectionUnit) -> Bool {
-            unit.kind.isAtomic && range.length == 0
-                && (range.location == projection.index.projectionUTF16Length
-                    || (unit.kind != .htmlBlock && range.location == unit.projectionRange.upperBound - 1))
-        }
-
-        /// Whether a range is a caret at the start of a table or rule line, where edits go before the block.
-        func isAtStartOfTableOrRule(_ range: NSRange, _ unit: ProjectionUnit) -> Bool {
-            unit.kind.isAtomic && unit.kind != .htmlBlock && range.length == 0
-                && range.location == unit.projectionRange.location
-        }
-
-        /// Inserts blocks before a table or rule, with the caret at the end of the last block's text,
-        /// or at the start of the table or rule when the last block has no inline text.
-        func insertBlocks(_ blocks: [MarkdownBlock], before unit: ProjectionUnit) -> Bool {
-            guard let last = blocks.last, let block = leafBlock(at: unit.path), let logical = logicalPath(for: unit.path) else {
-                return false
-            }
-            let selection = if let content = inlineContent(of: last) {
-                MarkdownLogicalSelection(path: siblingPath(logical, offset: blocks.count - 1), utf16Offset: plainTextLength(content))
-            } else {
-                MarkdownLogicalSelection(path: siblingPath(logical, offset: blocks.count))
-            }
-            applyStructuralReplacement(rewritingDocument([unit.path: blocks + [block]]), selection: selection)
-            return true
-        }
-
-        /// Treats every platform line and paragraph separator as a newline, so none reaches the document.
-        static func normalizingLineEndings(_ text: String) -> String {
-            text.replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
-                .replacingOccurrences(of: "\u{2029}", with: "\n")
-        }
-
-        /// Paragraphs of plain text separated by blank lines, or nil when the text is
-        /// one paragraph or is pasted into a code or HTML block, which keep raw text.
-        ///
-        /// Soft breaks would keep a blank line only until the document is saved and
-        /// parsed again, where it separates two paragraphs. A blank line at the start or
-        /// end of the text is a boundary too, so it adds an empty paragraph there that the
-        /// text before or after the paste fills.
-        func plainTextParagraphs(_ text: String, at location: Int) -> MarkdownDocument? {
-            switch projection.index.unit(atProjectionUTF16Offset: location)?.kind {
-                case .codeBlock,
-                     .htmlBlock:
-                    return nil
-                default:
-                    break
-            }
-            var paragraphs = Self.plainTextBlocks(text)
-            let lines = text.components(separatedBy: "\n")
-            let isBlank = { (line: String) in line.trimmingCharacters(in: .whitespaces).isEmpty }
-            // The text before the first newline and after the last joins the text around
-            // the caret, so a blank line needs a newline on each side: `foo\n` has none.
-            let leadingLines = lines.firstIndex { !isBlank($0) } ?? lines.count - 1
-            let trailingLines = lines.count - 1 - (lines.lastIndex { !isBlank($0) } ?? 0)
-            if leadingLines >= 2 {
-                paragraphs.insert(.paragraph([]), at: 0)
-            }
-            if trailingLines >= 2 {
-                paragraphs.append(.paragraph([]))
-            }
-            guard paragraphs.count > 1 else {
-                return nil
-            }
-            return MarkdownDocument(blocks: paragraphs)
-        }
-
-        /// Paragraphs of plain text separated by blank lines, with soft breaks between the lines of each.
-        static func plainTextBlocks(_ text: String) -> [MarkdownBlock] {
-            var paragraphs: [[String]] = [[]]
-            for line in text.components(separatedBy: "\n") {
-                if !line.trimmingCharacters(in: .whitespaces).isEmpty {
-                    paragraphs[paragraphs.count - 1].append(line)
-                } else if !paragraphs[paragraphs.count - 1].isEmpty {
-                    paragraphs.append([])
-                }
-            }
-            paragraphs.removeAll { $0.isEmpty }
-            return paragraphs.map { lines in
-                .paragraph(Array(lines.map { [MarkdownInline.text($0)] }.joined(separator: [.softBreak])))
-            }
-        }
-
-        func pasteBlockFragment(_ fragment: MarkdownDocument, replacing range: NSRange) -> Bool {
-            let units = replacementUnits(in: range)
-            guard let bridge, !fragment.blocks.isEmpty, let first = units.first, let last = units.last,
-                  let logical = logicalPath(for: first.path) else {
-                return false
-            }
-            let firstStart = first.projectionRange.location
-            let firstEnd = max(firstStart, first.projectionRange.upperBound - 1)
-            let lastEnd = max(last.projectionRange.location, last.projectionRange.upperBound - 1)
-            let beforeEnd = min(max(range.location, firstStart), firstEnd)
-            let afterStart = min(max(NSMaxRange(range), last.projectionRange.location), lastEnd)
-            let before = MarkdownAttributedInlineDecoder.decode(bridge.markdownTextStorage.attributedSubstring(from: NSRange(location: firstStart, length: beforeEnd - firstStart)))
-            let after = MarkdownAttributedInlineDecoder.decode(bridge.markdownTextStorage.attributedSubstring(from: NSRange(location: afterStart, length: lastEnd - afterStart)))
-            var blocks = fragment.blocks
-            if !before.isEmpty {
-                if let content = inlineContent(of: blocks[0]) {
-                    blocks[0] = replacingInlineContent(of: blocks[0], with: before + content)
-                } else {
-                    blocks.insert(.paragraph(before), at: 0)
-                }
-            }
-            let insertedCaretOffset: Int
-            if let content = inlineContent(of: blocks[blocks.count - 1]) {
-                insertedCaretOffset = plainTextLength(content)
-                blocks[blocks.count - 1] = replacingInlineContent(of: blocks[blocks.count - 1], with: content + after)
-            } else {
-                insertedCaretOffset = 0
-                blocks.append(.paragraph(after))
-            }
-            var replacements = Dictionary(uniqueKeysWithValues: units.map { ($0.path, [MarkdownBlock]()) })
-            replacements[first.path] = blocks
-            applyStructuralReplacement(rewritingDocument(replacements), selection: MarkdownLogicalSelection(path: siblingPath(logical, offset: blocks.count - 1), utf16Offset: insertedCaretOffset))
-            return true
-        }
-
-        func replacingInlineContent(
-            of block: MarkdownBlock,
-            with content: [MarkdownInline]
-        ) -> MarkdownBlock {
-            switch block {
-                case .paragraph:
-                    .paragraph(content)
-                case let .heading(level, _):
-                    .heading(level: level, content: content)
-                default:
-                    block
-            }
-        }
-
-        func replacingNestedLeaf(
-            in block: MarkdownBlock,
-            components: [EditorNodePath.Component],
-            with replacement: MarkdownBlock
-        ) -> MarkdownBlock? {
-            guard let first = components.first else {
-                return replacement
-            }
-            switch first {
-                case let .blockquoteBlock(child):
-                    guard case var .blockquote(children) = block, children.indices.contains(child),
-                          let nested = replacingNestedLeaf(
-                              in: children[child],
-                              components: Array(components.dropFirst()),
-                              with: replacement
-                          ) else {
-                        return nil
-                    }
-                    children[child] = nested
-                    return .blockquote(children)
-                case let .listItem(item):
-                    guard components.count >= 2, case let .itemBlock(blockIndex) = components[1],
-                          case var .list(list) = block, list.items.indices.contains(item),
-                          list.items[item].blocks.indices.contains(blockIndex),
-                          let nested = replacingNestedLeaf(
-                              in: list.items[item].blocks[blockIndex],
-                              components: Array(components.dropFirst(2)),
-                              with: replacement
-                          ) else {
-                        return nil
-                    }
-                    list.items[item].blocks[blockIndex] = nested
-                    return .list(list)
-                default:
-                    return nil
-            }
-        }
-
-        func replacingImage(
-            in block: MarkdownBlock,
-            components: [EditorNodePath.Component],
-            metadata: MarkdownImageMetadata
-        ) -> MarkdownBlock? {
-            guard let first = components.first else {
-                return nil
-            }
-            switch first {
-                case let .blockquoteBlock(child):
-                    guard case var .blockquote(children) = block,
-                          children.indices.contains(child),
-                          let updated = replacingImage(
-                              in: children[child],
-                              components: Array(components.dropFirst()),
-                              metadata: metadata
-                          ) else {
-                        return nil
-                    }
-                    children[child] = updated
-                    return .blockquote(children)
-                case let .listItem(item):
-                    guard components.count >= 2,
-                          case let .itemBlock(blockIndex) = components[1],
-                          case var .list(list) = block,
-                          list.items.indices.contains(item),
-                          list.items[item].blocks.indices.contains(blockIndex),
-                          let updated = replacingImage(
-                              in: list.items[item].blocks[blockIndex],
-                              components: Array(components.dropFirst(2)),
-                              metadata: metadata
-                          ) else {
-                        return nil
-                    }
-                    list.items[item].blocks[blockIndex] = updated
-                    return .list(list)
-                case let .inline(index):
-                    switch block {
-                        case let .paragraph(existingContent):
-                            var content = existingContent
-                            guard let updated = replacingImage(
-                                in: content,
-                                index: index,
-                                components: Array(components.dropFirst()),
-                                metadata: metadata
-                            ) else {
-                                return nil
-                            }
-                            content = updated
-                            return .paragraph(content)
-                        case let .heading(level, content):
-                            guard let updated = replacingImage(
-                                in: content,
-                                index: index,
-                                components: Array(components.dropFirst()),
-                                metadata: metadata
-                            ) else {
-                                return nil
-                            }
-                            return .heading(level: level, content: updated)
-                        default:
-                            return nil
-                    }
-                default:
-                    return nil
-            }
-        }
-
-        func replacingImage(
-            in inlines: [MarkdownInline],
-            index: Int,
-            components: [EditorNodePath.Component],
-            metadata: MarkdownImageMetadata
-        ) -> [MarkdownInline]? {
-            guard inlines.indices.contains(index) else {
-                return nil
-            }
-            var updated = inlines
-            if components.isEmpty {
-                guard case let .image(_, _, children) = updated[index] else {
-                    return nil
-                }
-                updated[index] = .image(
-                    source: metadata.source,
-                    title: metadata.title,
-                    children: MarkdownImageMetadata.altText(for: children) == metadata.altText ? children : [.text(metadata.altText)]
-                )
-                return updated
-            }
-            guard case let .inlineChild(childIndex) = components[0],
-                  let replacement = replacingImage(
-                      in: updated[index],
-                      childIndex: childIndex,
-                      components: Array(components.dropFirst()),
-                      metadata: metadata
-                  ) else {
-                return nil
-            }
-            updated[index] = replacement
-            return updated
-        }
-
-        func replacingImage(
-            in inline: MarkdownInline,
-            childIndex: Int,
-            components: [EditorNodePath.Component],
-            metadata: MarkdownImageMetadata
-        ) -> MarkdownInline? {
-            func replace(in children: [MarkdownInline]) -> [MarkdownInline]? {
-                replacingImage(in: children, index: childIndex, components: components, metadata: metadata)
-            }
-            switch inline {
-                case let .emphasis(children):
-                    return replace(in: children).map(MarkdownInline.emphasis)
-                case let .strong(children):
-                    return replace(in: children).map(MarkdownInline.strong)
-                case let .strikethrough(children):
-                    return replace(in: children).map(MarkdownInline.strikethrough)
-                case let .link(destination, title, children):
-                    return replace(in: children).map {
-                        .link(destination: destination, title: title, children: $0)
-                    }
-                default:
-                    return nil
-            }
-        }
-
-        func projectionKind(at path: EditorNodePath, in document: MarkdownDocument) -> ProjectionUnit.Kind? {
-            guard let block = leafBlock(at: path, in: document) else {
-                return nil
-            }
-            return switch block {
-                case .paragraph: .paragraph
-                case let .heading(level, _): .heading(level)
-                case .codeBlock: .codeBlock
-                case .html: .htmlBlock
-                case .table: .table
-                case .thematicBreak: .thematicBreak
-                case .blockquote,
-                     .list: nil
-            }
         }
 
         func publishDocumentChange() {
@@ -2425,107 +1291,29 @@ internal import MarkdownUICore
             }
         }
 
-        func leafBlock(at path: EditorNodePath) -> MarkdownBlock? {
-            leafBlock(at: path, in: document)
-        }
-
-        func leafBlock(at path: EditorNodePath, in document: MarkdownDocument) -> MarkdownBlock? {
-            guard case let .block(rootIndex)? = path.components.first,
-                  document.blocks.indices.contains(rootIndex) else {
-                return nil
-            }
-            var block = document.blocks[rootIndex]
-            var index = 1
-            while index < path.components.count {
-                switch path.components[index] {
-                    case let .blockquoteBlock(child):
-                        guard case let .blockquote(children) = block, children.indices.contains(child) else {
-                            return nil
-                        }
-                        block = children[child]
-                        index += 1
-                    case let .listItem(item):
-                        guard case let .list(list) = block, list.items.indices.contains(item),
-                              index + 1 < path.components.count,
-                              case let .itemBlock(blockIndex) = path.components[index + 1],
-                              list.items[item].blocks.indices.contains(blockIndex) else {
-                            return nil
-                        }
-                        block = list.items[item].blocks[blockIndex]
-                        index += 2
-                    default:
-                        return nil
-                }
-            }
-            switch block {
-                case .paragraph,
-                     .heading,
-                     .codeBlock,
-                     .html,
-                     .table,
-                     .thematicBreak:
-                    return block
-                case .blockquote,
-                     .list:
-                    return nil
-            }
-        }
-
-        func logicalSelection(for range: NSRange) -> MarkdownLogicalSelection? {
-            guard let unit = projection.index.unit(atProjectionUTF16Offset: range.location),
-                  let path = logicalPath(for: unit.path) else {
-                return nil
-            }
-            let contentEnd = max(unit.projectionRange.location, unit.projectionRange.upperBound - 1)
-            let relativeLocation = max(0, min(range.location, contentEnd) - unit.projectionRange.location)
-            let relativeEnd = max(relativeLocation, min(NSMaxRange(range), contentEnd) - unit.projectionRange.location)
-            return MarkdownLogicalSelection(
-                path: path,
-                utf16Offset: relativeLocation,
-                utf16Length: relativeEnd - relativeLocation
+        /// The state to capture before or after an edit.
+        var currentSnapshot: Snapshot {
+            Snapshot(
+                document: document,
+                selectedRanges: bridge?.markdownSelectedRanges ?? [],
+                typingAttributes: bridge?.markdownTypingAttributes ?? [:],
+                tableSelection: activeTableSelection
             )
         }
 
-        func logicalPath(for path: EditorNodePath) -> MarkdownLogicalPath? {
-            guard case let .block(index)? = path.components.first else {
-                return nil
-            }
-            var result = MarkdownLogicalPath.block(index)
-            var componentIndex = 1
-            while componentIndex < path.components.count {
-                switch path.components[componentIndex] {
-                    case let .blockquoteBlock(child):
-                        result = .blockquote(parent: result, child: child)
-                        componentIndex += 1
-                    case let .listItem(item):
-                        guard componentIndex + 1 < path.components.count,
-                              case let .itemBlock(block) = path.components[componentIndex + 1] else {
-                            return nil
-                        }
-                        result = .listItemBlock(list: result, item: item, block: block)
-                        componentIndex += 2
-                    default:
-                        return nil
-                }
-            }
-            return result
-        }
-
-        func projectionRange(for selection: MarkdownLogicalSelection) -> NSRange? {
-            let projectedPath = switch selection.path {
-                case let .tableCell(table, _, _): table
-                default: selection.path
-            }
-            // Logical and editor paths convert one-to-one, so a direct lookup finds the same leaf.
-            guard let unit = projection.index.unit(at: editorPath(for: projectedPath)) else {
-                return nil
-            }
-            if case .tableCell = selection.path {
-                return NSRange(location: unit.projectionRange.location, length: 0)
-            }
-            let location = min(unit.projectionRange.location + selection.utf16Offset, unit.projectionRange.upperBound)
-            let length = min(selection.utf16Length, unit.projectionRange.upperBound - location)
-            return NSRange(location: location, length: length)
+        /// Replaces the document as one undo step: updates native text, publishes the change and records the undo.
+        ///
+        /// - Parameters:
+        ///   - replacement: The edited document.
+        ///   - previous: The state that undo restores, or `nil` for the current one.
+        ///   - selectedRanges: The ranges to select, resolved against the refreshed projection.
+        func commit(_ replacement: MarkdownDocument, undoingTo previous: Snapshot? = nil, selectedRanges: @autoclosure () -> [NSRange]) {
+            let previous = previous ?? currentSnapshot
+            document = replacement
+            pendingNativeEdits = []
+            refreshProjection(selectedRanges: selectedRanges())
+            publishDocumentChange()
+            registerUndo(from: currentSnapshot, to: previous)
         }
 
         func registerUndo(from current: Snapshot, to previous: Snapshot, using undoManager: UndoManager? = nil) {
@@ -2558,257 +1346,6 @@ internal import MarkdownUICore
             publishDocumentChange()
             registerUndo(from: snapshot, to: inverse, using: undoManager)
         }
-    }
-#endif
-// Rebuilds attachment configuration after changing image resolution settings.
-
-#if os(iOS) || os(visionOS) || canImport(AppKit)
-    @MainActor extension MarkdownEditingSession {
-        func canPerform(_ command: MarkdownEditorCommand) -> Bool {
-            guard isEditable, let bridge, let range = bridge.markdownSelectedRanges.first else {
-                return false
-            }
-            if case .toggleInline = command {
-                return activeTableSelection != nil || selectedUnits(in: range).contains { $0.kind != .table && $0.kind != .thematicBreak && $0.kind != .codeBlock && $0.kind != .htmlBlock }
-            }
-            if case .setLink = command {
-                return canPerform(.toggleInline(.strong))
-            }
-            if case .removeLink = command, range.length == 0 {
-                return isActive(command)
-            }
-            guard let selection = activeTableSelection.flatMap({ logicalSelection(for: $0) }) ?? logicalSelection(for: range) else {
-                return false
-            }
-            switch command {
-                case .convertBlock,
-                     .convertList,
-                     .insertImage,
-                     .insertTable,
-                     .insertThematicBreak:
-                    return activeTableSelection == nil
-                default:
-                    return MarkdownEditingEngine.mayChange(command, selection: selection)
-                        && MarkdownEditingEngine.apply(command, to: document, selection: selection).document != document
-            }
-        }
-
-        /// The link at the selection, which the link dialog edits. A caret at a link's edge is outside it,
-        /// and a selected range is in the link its first character is in.
-        var linkAtSelection: MarkdownEditorLink? {
-            guard let bridge else {
-                return nil
-            }
-            let attributes = if let controller = activeTableController {
-                controller.activeTypingAttributes
-            } else if let range = bridge.markdownSelectedRanges.first, range.length > 0,
-                      range.location < bridge.markdownTextStorage.length {
-                bridge.markdownTextStorage.attributes(at: range.location, effectiveRange: nil)
-            } else {
-                bridge.markdownTypingAttributes
-            }
-            guard let destination = attributes[.markdownEditorLinkDestination] as? String else {
-                return nil
-            }
-            return MarkdownEditorLink(destination: destination, title: attributes[.markdownEditorLinkTitle] as? String)
-        }
-
-        func isActive(_ command: MarkdownEditorCommand) -> Bool {
-            guard let bridge, let range = bridge.markdownSelectedRanges.first else {
-                return false
-            }
-            switch command {
-                case let .toggleInline(style):
-                    return inlineStyleIsActive(style, range: range)
-                case .setLink,
-                     .removeLink:
-                    return (activeTableController?.activeTypingAttributes ?? bridge.markdownTypingAttributes)[.markdownEditorLinkDestination] != nil
-                case .convertBlock(.heading),
-                     .convertBlock(.blockquote),
-                     .convertList:
-                    let selections = logicalSelections(in: range)
-                    return !selections.isEmpty && selections.allSatisfy {
-                        MarkdownEditingEngine.styleIsActive(command, in: document, selection: $0)
-                    }
-                case let .convertBlock(style):
-                    return blockStyleIsActive(style, range: range)
-                case let .setTableColumnAlignment(alignment):
-                    guard let active = activeTableSelection, let controller = activeTableController,
-                          controller.table.alignments.indices.contains(active.cell.position.column) else {
-                        return false
-                    }
-                    return controller.table.alignments[active.cell.position.column] == alignment
-                default: return false
-            }
-        }
-    }
-
-    private extension MarkdownEditingSession {
-        func blockStyleIsActive(_ style: MarkdownBlockStyle, range: NSRange) -> Bool {
-            guard let unit = projection.index.unit(atProjectionUTF16Offset: range.location),
-                  let block = leafBlock(at: unit.path) else {
-                return false
-            }
-            switch (style, block) {
-                case (.paragraph, .paragraph): return true
-                case (.code, .codeBlock): return true
-                default: return false
-            }
-        }
-
-        /// The logical selection in each block a range touches, or at the caret.
-        func logicalSelections(in range: NSRange) -> [MarkdownLogicalSelection] {
-            guard range.length > 0 else {
-                return logicalSelection(for: range).map { [$0] } ?? []
-            }
-            return selectedUnits(in: range).compactMap { unit in
-                let start = max(range.location, unit.projectionRange.location)
-                let end = min(NSMaxRange(range), unit.projectionRange.upperBound - 1)
-                guard end >= start, let path = logicalPath(for: unit.path) else {
-                    return nil
-                }
-                return MarkdownLogicalSelection(path: path, utf16Offset: start - unit.projectionRange.location, utf16Length: end - start)
-            }
-        }
-
-        var activeTableController: MarkdownTableController? {
-            guard let active = activeTableSelection,
-                  let unit = projection.index.unit(at: active.path), let storage = bridge?.markdownTextStorage,
-                  unit.projectionRange.location < storage.length else {
-                return nil
-            }
-            return (storage.attribute(.attachment, at: unit.projectionRange.location, effectiveRange: nil) as? MarkdownTableAttachment)?.controller
-        }
-
-        func updateTableTypingAttributes(for command: MarkdownEditorCommand) -> Bool {
-            guard let controller = activeTableController, let bridge else {
-                return false
-            }
-            let saved = bridge.markdownTypingAttributes
-            bridge.markdownTypingAttributes = controller.activeTypingAttributes
-            let handled = updateTypingAttributes(for: command, bridge: bridge)
-            if handled {
-                controller.setTypingAttributes(bridge.markdownTypingAttributes)
-            }
-            bridge.markdownTypingAttributes = saved
-            return handled
-        }
-
-        func inlineStyleIsActive(_ style: MarkdownInlineStyle, range: NSRange) -> Bool {
-            let key: NSAttributedString.Key = switch style {
-                case .strong: .markdownEditorStrong
-                case .emphasis: .markdownEditorEmphasis
-                case .strikethrough: .markdownEditorStrikethrough
-                case .code: .markdownEditorCode
-            }
-            if let active = activeTableSelection, let controller = activeTableController {
-                if active.cell.range.length == 0 {
-                    return (controller.activeTypingAttributes[key] as? NSNumber)?.boolValue == true
-                }
-                let row: MarkdownTableRow
-                switch active.cell.position.section {
-                    case .header: row = controller.table.header
-                    case let .body(index):
-                        guard controller.table.rows.indices.contains(index) else {
-                            return false
-                        }
-                        row = controller.table.rows[index]
-                }
-                guard row.cells.indices.contains(active.cell.position.column) else {
-                    return false
-                }
-                return hasAttribute(key, in: projectedText(of: row.cells[active.cell.position.column].content), range: active.cell.range)
-            }
-            guard let bridge else {
-                return false
-            }
-            if range.length == 0 {
-                return (bridge.markdownTypingAttributes[key] as? NSNumber)?.boolValue == true
-            }
-            let units = selectedUnits(in: range)
-            return !units.isEmpty && units.allSatisfy { unit in
-                let content = NSRange(location: unit.projectionRange.location, length: max(0, unit.projectionRange.length - 1))
-                let intersection = NSIntersectionRange(content, range)
-                return intersection.length == 0 || hasAttribute(key, in: bridge.markdownTextStorage, range: intersection)
-            }
-        }
-
-        /// Projects a table cell's content once for every style query against it.
-        func projectedText(of content: [MarkdownInline]) -> NSAttributedString {
-            if let projectedTableCell, projectedTableCell.content == content {
-                return projectedTableCell.text
-            }
-            let text = makeProjection(document: MarkdownDocument(blocks: [.paragraph(content)])).attributedString
-            projectedTableCell = ProjectedTableCell(content: content, text: text)
-            return text
-        }
-
-        func hasAttribute(_ key: NSAttributedString.Key, in text: NSAttributedString, range: NSRange) -> Bool {
-            guard range.length > 0, NSMaxRange(range) <= text.length else {
-                return false
-            }
-            let string = text.string as NSString
-            var enabled = true
-            text.enumerateAttribute(key, in: range) { value, run, stop in
-                // Whitespace-only runs do not count. Scan in place instead of copying each run.
-                if (value as? NSNumber)?.boolValue != true,
-                   string.rangeOfCharacter(from: Self.nonWhitespaceCharacters, range: run).location != NSNotFound {
-                    enabled = false
-                    stop.pointee = true
-                }
-            }
-            return enabled
-        }
-
-        func selectedUnits(in range: NSRange) -> [ProjectionUnit] {
-            if range.length == 0 {
-                return projection.index.unit(atProjectionUTF16Offset: range.location).map { [$0] } ?? []
-            }
-            return projection.index.units(intersecting: ProjectionUTF16Range(range))
-        }
-
-        func replacementUnits(in range: NSRange) -> [ProjectionUnit] {
-            var units = selectedUnits(in: range)
-            if range.length > 0, let last = units.last, NSMaxRange(range) == last.projectionRange.upperBound,
-               let next = projection.index.unit(atProjectionUTF16Offset: NSMaxRange(range)), next.path != last.path {
-                units.append(next)
-            }
-            return units
-        }
-
-        func editorPath(for path: MarkdownLogicalPath) -> EditorNodePath {
-            switch path {
-                case let .block(index): EditorNodePath([.block(index)])
-                case let .blockquote(parent, child): editorPath(for: parent).appending(.blockquoteBlock(child))
-                case let .listItemBlock(list, item, block): editorPath(for: list).appending(.listItem(item)).appending(.itemBlock(block))
-                case let .tableCell(table, _, _): editorPath(for: table)
-            }
-        }
-
-        func blockAtPath(_ path: EditorNodePath) -> MarkdownBlock? {
-            guard case let .block(index)? = path.components.first, document.blocks.indices.contains(index) else {
-                return nil
-            }
-            var block = document.blocks[index]
-            var offset = 1
-            while offset < path.components.count {
-                switch path.components[offset] {
-                    case let .blockquoteBlock(child):
-                        guard case let .blockquote(children) = block, children.indices.contains(child) else {
-                            return nil
-                        }
-                        block = children[child]; offset += 1
-                    case let .listItem(item):
-                        guard case let .list(list) = block, list.items.indices.contains(item), offset + 1 < path.components.count,
-                              case let .itemBlock(child) = path.components[offset + 1], list.items[item].blocks.indices.contains(child) else {
-                            return nil
-                        }
-                        block = list.items[item].blocks[child]; offset += 2
-                    default: return nil
-                }
-            }
-            return block
-        }
 
         func themesAreEqual(_ lhs: MarkdownEditorTheme, _ rhs: MarkdownEditorTheme) -> Bool {
             func same(_ a: [NSAttributedString.Key: Any], _ b: [NSAttributedString.Key: Any]) -> Bool {
@@ -2822,240 +1359,6 @@ internal import MarkdownUICore
                 && same(lhs.objectPlaceholderAttributes, rhs.objectPlaceholderAttributes)
                 && lhs.headingAttributes.count == rhs.headingAttributes.count
                 && lhs.headingAttributes.allSatisfy { key, value in rhs.headingAttributes[key].map { same(value, $0) } ?? false }
-        }
-
-        func isParagraph(_ block: MarkdownBlock) -> Bool {
-            if case .paragraph = block {
-                return true
-            }; return false
-        }
-
-        func attributedInsertion(_ string: String) -> NSAttributedString {
-            NSAttributedString(string: string, attributes: bridge?.markdownTypingAttributes ?? theme.bodyAttributes)
-        }
-
-        /// Applies replacements to original structural paths, pruning only removed containers.
-        func rewritingDocument(_ replacements: [EditorNodePath: [MarkdownBlock]]) -> MarkdownDocument {
-            func visit(_ block: MarkdownBlock, at path: EditorNodePath) -> [MarkdownBlock] {
-                if let replacement = replacements[path] {
-                    return replacement
-                }
-                switch block {
-                    case let .blockquote(children):
-                        let updated = children.enumerated().flatMap { visit($0.element, at: path.appending(.blockquoteBlock($0.offset))) }
-                        return updated.isEmpty ? [] : [.blockquote(updated)]
-                    case var .list(list):
-                        list.items = list.items.enumerated().compactMap { index, item in
-                            var item = item
-                            item.blocks = item.blocks.enumerated().flatMap { visit($0.element, at: path.appending(.listItem(index)).appending(.itemBlock($0.offset))) }
-                            return item.blocks.isEmpty ? nil : item
-                        }
-                        return list.items.isEmpty ? [] : [.list(list)]
-                    default: return [block]
-                }
-            }
-            return Self.editableDocument(MarkdownDocument(blocks: document.blocks.enumerated().flatMap { visit($0.element, at: EditorNodePath([.block($0.offset)])) }))
-        }
-
-        func selectedDocument(in range: NSRange) -> MarkdownDocument {
-            guard let bridge else {
-                return MarkdownDocument()
-            }
-            func visit(_ block: MarkdownBlock, at path: EditorNodePath) -> MarkdownBlock? {
-                switch block {
-                    case let .blockquote(children):
-                        let selected = children.enumerated().compactMap { visit($0.element, at: path.appending(.blockquoteBlock($0.offset))) }
-                        return selected.isEmpty ? nil : .blockquote(selected)
-                    case var .list(list):
-                        var firstItem: Int?
-                        list.items = list.items.enumerated().compactMap { index, item in
-                            let selected = item.blocks.enumerated().compactMap { visit($0.element, at: path.appending(.listItem(index)).appending(.itemBlock($0.offset))) }
-                            guard !selected.isEmpty else {
-                                return nil
-                            }
-                            if firstItem == nil {
-                                firstItem = index
-                            }
-                            return MarkdownListItem(taskState: item.taskState, blocks: selected)
-                        }
-                        if case let .ordered(start) = list.kind {
-                            list.kind = .ordered(start: start + (firstItem ?? 0))
-                        }
-                        return list.items.isEmpty ? nil : .list(list)
-                    default:
-                        guard let unit = projection.index.unit(at: path), NSIntersectionRange(unit.projectionRange.nsRange, range).length > 0 else {
-                            return nil
-                        }
-                        let contentRange = NSRange(location: unit.projectionRange.location, length: max(0, unit.projectionRange.length - 1))
-                        let selected = NSIntersectionRange(contentRange, range)
-                        if selected.length == contentRange.length {
-                            return block
-                        }
-                        return replacingRichContent(in: block, with: bridge.markdownTextStorage.attributedSubstring(from: selected))
-                }
-            }
-            return MarkdownDocument(blocks: document.blocks.enumerated().compactMap { visit($0.element, at: EditorNodePath([.block($0.offset)])) })
-        }
-
-        /// Replaces a projected selection without guessing a single leaf from the resulting caret.
-        @discardableResult func replaceProjectedRange(_ range: NSRange, with insertion: NSAttributedString) -> Bool {
-            // Atomic blocks the range covers are replaced; the others stay unchanged.
-            let touchedUnits = replacementUnits(in: range)
-            let units = touchedUnits.filter { !$0.kind.isAtomic || covers(range, $0) }
-            if units.isEmpty, !touchedUnits.isEmpty {
-                return true
-            }
-            guard let bridge, let first = units.first,
-                  let last = units.last, let firstBlock = leafBlock(at: first.path) else {
-                return false
-            }
-            let firstStart = first.projectionRange.location
-            let firstEnd = max(firstStart, first.projectionRange.upperBound - 1)
-            let lastStart = last.projectionRange.location
-            let lastEnd = max(lastStart, last.projectionRange.upperBound - 1)
-            let beforeEnd = min(max(range.location, firstStart), firstEnd)
-            let afterStart = min(max(NSMaxRange(range), lastStart), lastEnd)
-            let before = bridge.markdownTextStorage.attributedSubstring(from: NSRange(location: firstStart, length: beforeEnd - firstStart))
-            let after = bridge.markdownTextStorage.attributedSubstring(from: NSRange(location: afterStart, length: lastEnd - afterStart))
-            let joined = NSMutableAttributedString(attributedString: before)
-            joined.append(insertion)
-            joined.append(after)
-            if first.path != last.path, first.kind == .codeBlock || last.kind == .codeBlock,
-               let lastBlock = leafBlock(at: last.path), let logical = logicalPath(for: first.path) {
-                // A code block's text never merges with a neighbouring block's text.
-                let leading = NSMutableAttributedString(attributedString: before)
-                leading.append(insertion)
-                var blocks: [MarkdownBlock] = []
-                if first.kind.isAtomic {
-                    if leading.length > 0 {
-                        blocks.append(.paragraph(MarkdownAttributedInlineDecoder.decode(leading)))
-                    }
-                } else if let block = replacingRichContent(in: firstBlock, with: leading) {
-                    blocks.append(block)
-                }
-                if !last.kind.isAtomic, let block = replacingRichContent(in: lastBlock, with: after) {
-                    blocks.append(block)
-                }
-                var replacements = Dictionary(uniqueKeysWithValues: units.map { ($0.path, [MarkdownBlock]()) })
-                replacements[first.path] = blocks
-                applyStructuralReplacement(
-                    rewritingDocument(replacements),
-                    selection: MarkdownLogicalSelection(path: logical, utf16Offset: leading.length)
-                )
-                return true
-            }
-            if insertion.string == "\n", first.kind != .codeBlock {
-                let leading = MarkdownAttributedInlineDecoder.decode(before)
-                let trailing = MarkdownAttributedInlineDecoder.decode(after)
-                let firstReplacement = replacingInlineContent(of: firstBlock, with: leading)
-                let leadingBlock = inlineContent(of: firstReplacement) == nil ? MarkdownBlock.paragraph(leading) : firstReplacement
-                var replacements = Dictionary(uniqueKeysWithValues: units.map { ($0.path, [MarkdownBlock]()) })
-                replacements[first.path] = [leadingBlock, .paragraph(trailing)]
-                guard let logical = logicalPath(for: first.path) else {
-                    return false
-                }
-                applyStructuralReplacement(rewritingDocument(replacements), selection: MarkdownLogicalSelection(path: siblingPath(logical, offset: 1)))
-                return true
-            }
-            if joined.length == 0, first.kind.isAtomic, last.kind.isAtomic {
-                // Deleting only atomic blocks removes them without leaving an empty paragraph.
-                let caret = projection.index.unit(after: last.path) == nil
-                    ? max(0, first.projectionRange.location - 1)
-                    : first.projectionRange.location
-                applyStructuralReplacement(rewritingDocument(Dictionary(uniqueKeysWithValues: units.map { ($0.path, []) }))) {
-                    NSRange(location: caret, length: 0)
-                }
-                return true
-            }
-            let content = MarkdownAttributedInlineDecoder.decode(joined)
-            let block: MarkdownBlock = switch firstBlock {
-                case let .heading(level, _): .heading(level: level, content: content)
-                case let .codeBlock(info, _) where first.path == last.path: .codeBlock(info: info, content: joined.string)
-                default: .paragraph(content)
-            }
-            var replacements = Dictionary(uniqueKeysWithValues: units.map { ($0.path, [MarkdownBlock]()) })
-            replacements[first.path] = [block]
-            let replacement = rewritingDocument(replacements)
-            guard let logical = logicalPath(for: first.path) else {
-                return false
-            }
-            applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: logical, utf16Offset: before.length + insertion.length))
-            return true
-        }
-
-        func performAcrossBlocks(_ command: MarkdownEditorCommand, selection: NSRange) -> Bool {
-            let units = selectedUnits(in: selection)
-            guard units.count > 1 else {
-                return false
-            }
-            switch command {
-                case .toggleInline,
-                     .setLink,
-                     .removeLink,
-                     .convertBlock,
-                     .convertList: break
-                default: return false
-            }
-            guard let bridge else {
-                return false
-            }
-            let before = Snapshot(document: document, selectedRanges: bridge.markdownSelectedRanges, typingAttributes: bridge.markdownTypingAttributes, tableSelection: activeTableSelection)
-            var replacement = document
-            if case let .convertList(style) = command, units.allSatisfy({ $0.path.components.count == 1 }),
-               case let .block(firstIndex) = units[0].path.components[0], case let .block(lastIndex) = units[units.count - 1].path.components[0] {
-                let items = replacement.blocks[firstIndex ... lastIndex].map { MarkdownListItem(taskState: style == .task ? .unchecked : nil, blocks: [$0]) }
-                let kind: MarkdownListKind = if case let .ordered(start) = style {
-                    .ordered(start: start)
-                } else {
-                    .unordered
-                }
-                replacement.blocks.replaceSubrange(firstIndex ... lastIndex, with: [.list(MarkdownList(kind: kind, isTight: true, items: items))])
-            } else {
-                let allStyled = if case let .toggleInline(style) = command {
-                    inlineStyleIsActive(style, range: selection)
-                } else {
-                    logicalSelections(in: selection).allSatisfy { MarkdownEditingEngine.styleIsActive(command, in: document, selection: $0) }
-                }
-                for unit in units.reversed() {
-                    let start = max(selection.location, unit.projectionRange.location)
-                    let end = min(NSMaxRange(selection), unit.projectionRange.upperBound - 1)
-                    guard end >= start, let path = logicalPath(for: unit.path) else {
-                        continue
-                    }
-                    if case let .toggleInline(style) = command, !allStyled, inlineStyleIsActive(style, range: NSRange(location: start, length: end - start)) {
-                        continue
-                    }
-                    let logical = MarkdownLogicalSelection(path: path, utf16Offset: start - unit.projectionRange.location, utf16Length: end - start)
-                    // A mixed selection applies the style only where it is missing, instead of removing it elsewhere.
-                    if !allStyled, MarkdownEditingEngine.styleIsActive(command, in: replacement, selection: logical) {
-                        continue
-                    }
-                    replacement = MarkdownEditingEngine.apply(command, to: replacement, selection: logical).document
-                }
-            }
-            guard replacement != document else {
-                return true
-            }
-            document = replacement
-            pendingNativeEdits = []
-            refreshProjection(selectedRanges: before.selectedRanges)
-            publishDocumentChange()
-            registerUndo(from: Snapshot(document: document, selectedRanges: bridge.markdownSelectedRanges, typingAttributes: bridge.markdownTypingAttributes), to: before)
-            return true
-        }
-    }
-
-    private extension ProjectionUnit.Kind {
-        /// Tables, horizontal rules and HTML blocks: an edit removes the whole block or leaves it unchanged.
-        var isAtomic: Bool {
-            switch self {
-                case .table,
-                     .thematicBreak,
-                     .htmlBlock: true
-                case .paragraph,
-                     .heading,
-                     .codeBlock: false
-            }
         }
     }
 #endif
