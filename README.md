@@ -323,7 +323,7 @@ Finally, add `import MarkdownUI` to your source code.
 
 ## Development
 
-Use Xcode 27.0 with the bundled 27.0 SDKs. After cloning, install the development
+Use Xcode 27 with its bundled SDKs. After cloning, install the development
 tools and Git hooks:
 
 ```sh
@@ -341,8 +341,12 @@ supported platforms. To build the editor, use `make build-ios SCHEME=MarkdownUIE
 `make build-macos SCHEME=MarkdownUIEditor`, or
 `make build-maccatalyst SCHEME=MarkdownUIEditor`.
 
-CI runs on pull requests and manual dispatch, using Xcode 27.0 and explicit 27.0
-SDKs. It builds both libraries on their supported platforms, runs the test suite
+`make test-ios` uses the iPhone 17 simulator with the latest iOS runtime installed. Set
+`IOS_SIMULATOR` to use another one. The snapshot references are recorded on iOS and macOS 27.0,
+and later versions can render text a pixel off.
+
+CI runs on pull requests and manual dispatch, using Xcode 27.0.
+It builds both libraries on their supported platforms, runs the test suite
 on macOS, iOS, and Mac Catalyst (skipping the editor tests that need a window,
 which a Catalyst test bundle can't create), builds the Editor example app for iOS and macOS,
 builds and tests the Demo app, and runs formatting and lint checks. CI does not

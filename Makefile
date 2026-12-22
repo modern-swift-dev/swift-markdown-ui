@@ -29,14 +29,14 @@ examples:
 	cd Examples/Editor && xcodegen generate
 
 SCHEME := MarkdownUI
-SDK_VERSION := 27.0
-IOS_SIMULATOR := platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0
+# Uses the latest runtime installed. Override it to test on another simulator.
+IOS_SIMULATOR ?= platform=iOS Simulator,name=iPhone 17
 
 test-macos:
-	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk macosx$(SDK_VERSION) -destination 'platform=macOS' 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk macosx -destination 'platform=macOS' 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 test-ios:
-	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk iphonesimulator$(SDK_VERSION) -destination "$(IOS_SIMULATOR)" 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk iphonesimulator -destination "$(IOS_SIMULATOR)" 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 # A Mac Catalyst test bundle has no host app, so UIKit can't create the windows these
 # editor test classes put an editor in. They run on iOS instead.
@@ -46,32 +46,32 @@ CATALYST_SKIPPED_TESTS := MarkdownAtomicBlockEditingTests MarkdownCodeBlockEditi
 	MarkdownTextViewTests
 
 test-maccatalyst:
-	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk macosx$(SDK_VERSION) -destination 'platform=macOS,variant=Mac Catalyst' \
+	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk macosx -destination 'platform=macOS,variant=Mac Catalyst' \
 		$(foreach test,$(CATALYST_SKIPPED_TESTS),-skip-testing:MarkdownUIEditorTests/$(test)) 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 build-macos:
-	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk macosx$(SDK_VERSION) -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk macosx -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 build-ios:
-	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk iphoneos$(SDK_VERSION) -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 build-tvos:
-	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk appletvos$(SDK_VERSION) -destination 'generic/platform=tvOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk appletvos -destination 'generic/platform=tvOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 build-watchos:
-	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk watchos$(SDK_VERSION) -destination 'generic/platform=watchOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk watchos -destination 'generic/platform=watchOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 build-visionos:
-	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk xros$(SDK_VERSION) -destination 'generic/platform=visionOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk xros -destination 'generic/platform=visionOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 build-maccatalyst:
-	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk macosx$(SDK_VERSION) -destination 'generic/platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk macosx -destination 'generic/platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 build-example-ios: examples
-	set -o pipefail && xcodebuild build -project Examples/Editor/Editor.xcodeproj -scheme Editor-iOS -sdk iphoneos$(SDK_VERSION) -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild build -project Examples/Editor/Editor.xcodeproj -scheme Editor-iOS -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 build-example-macos: examples
-	set -o pipefail && xcodebuild build -project Examples/Editor/Editor.xcodeproj -scheme Editor-macOS -sdk macosx$(SDK_VERSION) -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && xcodebuild build -project Examples/Editor/Editor.xcodeproj -scheme Editor-macOS -sdk macosx -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 test: test-all
 
