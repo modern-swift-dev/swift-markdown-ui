@@ -1,6 +1,7 @@
 name: Editor
 options:
   minimumXcodeGenVersion: 2.46.0
+  xcodeVersion: "27.3"
   deploymentTarget:
     iOS: "17.0"
     macOS: "15.0"

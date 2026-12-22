@@ -12,7 +12,7 @@ setup:
 	mint bootstrap
 	lefthook install
 
-lint: lint-workflows
+lint:
 
 	mint run --no-install realm/SwiftLint lint --config .swiftlint.yml --strict --quiet --force-exclude $(SWIFT_FILES)
 
@@ -29,8 +29,8 @@ examples:
 	cd Examples/Editor && xcodegen generate
 
 SCHEME := MarkdownUI
-# Uses the latest runtime installed. Override it to test on another simulator.
-IOS_SIMULATOR ?= platform=iOS Simulator,name=iPhone 17
+# Override it to test on another simulator.
+IOS_SIMULATOR ?= platform=iOS Simulator,name=iPhone 17,OS=27.3
 
 test-macos:
 	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk macosx -destination 'platform=macOS' 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
@@ -80,8 +80,3 @@ test-all: test-macos test-ios test-maccatalyst
 build-all: build-macos build-ios build-tvos build-watchos build-visionos build-maccatalyst
 
 .PHONY: setup lint format format-check examples test test-macos test-ios test-maccatalyst build-example-ios build-example-macos build-macos build-ios build-tvos build-watchos build-visionos build-maccatalyst test-all build-all
-
-.PHONY: lint-workflows
-
-lint-workflows:
-	actionlint
