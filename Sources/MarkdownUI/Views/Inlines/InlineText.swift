@@ -1,3 +1,4 @@
+internal import MarkdownUICore
 import SwiftUI
 
 struct InlineText: View {
@@ -135,7 +136,10 @@ struct InlineText: View {
                     taskGroup.addTask {
                         do {
                             try Task.checkCancellation()
-                            return (image, try await imageProvider.image(with: url, label: image.alt))
+                            let loaded = try await ImageURLRule.$current.withValue(imageLoadingPolicy.rule) {
+                                try await imageProvider.image(with: url, label: image.alt)
+                            }
+                            return (image, loaded)
                         } catch {
                             return (image, nil)
                         }

@@ -7,6 +7,9 @@ internal import MarkdownUICore
 /// to an image provider, so the policy also applies to custom ``ImageProvider`` and
 /// ``InlineImageProvider`` types. A blocked image is never requested and shows its alternative text instead.
 ///
+/// ``DefaultImageProvider`` and ``DefaultInlineImageProvider`` also check every redirect, and an image whose redirect is
+/// blocked fails to load. Custom providers that download images themselves must check redirects on their own.
+///
 /// To configure the policy for a view hierarchy, use the `markdownImageLoadingPolicy(_:)` modifier.
 /// The following example only loads secure images from one host, which keeps untrusted Markdown
 /// from fetching arbitrary remote URLs:

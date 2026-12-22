@@ -58,11 +58,13 @@ actor InlineImageLoader {
         /// The stale image a conditional request may confirm.
         let revalidating: (image: Decoded, validators: ImageHTTP.Validators)?
         var waiters: [UUID: CheckedContinuation<Decoded, any Error>]
+        let rules: ImageRequestRules
     }
 
     private struct CachedImage {
         let image: Decoded
         let cost: Int
+        let redirects: [URL]
         /// `nil` once stale; stale entries are kept only when they have validators.
         var expiration: Date?
         var validators: ImageHTTP.Validators?
@@ -178,10 +180,14 @@ actor InlineImageLoader {
         expirationTask?.cancel()
     }
 
-    func image(for key: Key) async throws -> Decoded {
+    /// - Parameter rule: The rule redirects must follow. The caller checks the image's own URL.
+    func image(for key: Key, rule: ImageURLRule = .current) async throws -> Decoded {
         try Task.checkCancellation()
         var revalidating: (image: Decoded, validators: ImageHTTP.Validators)?
         if let cached = cache[key] {
+            guard cached.redirects.allSatisfy(rule.allows) else {
+                throw ImageHTTP.blockedRedirect
+            }
             if let expiration = cached.expiration, expiration > now() {
                 markRecentlyUsed(key)
                 return cached.image
@@ -206,9 +212,12 @@ actor InlineImageLoader {
                 }
                 if let jobID = jobForKey[key] {
                     jobs[jobID]?.waiters[waiterID] = continuation
+                    jobs[jobID]?.rules.add(rule, for: waiterID)
                 } else {
                     let jobID = UUID()
-                    jobs[jobID] = Job(key: key, revalidating: revalidating, waiters: [waiterID: continuation])
+                    let rules = ImageRequestRules()
+                    rules.add(rule, for: waiterID)
+                    jobs[jobID] = Job(key: key, revalidating: revalidating, waiters: [waiterID: continuation], rules: rules)
                     jobForKey[key] = jobID
                     pending.append(jobID)
                     pendingLoadCount += 1
@@ -226,6 +235,7 @@ actor InlineImageLoader {
             return
         }
         continuation.resume(throwing: CancellationError())
+        jobs[jobID]?.rules.remove(waiterID)
         if jobs[jobID]?.waiters.isEmpty == true {
             jobs.removeValue(forKey: jobID)
             jobForKey.removeValue(forKey: key)
@@ -255,7 +265,9 @@ actor InlineImageLoader {
                 let result: Result<LoadResult, any Error>
                 do {
                     try Task.checkCancellation()
-                    var image = try await load(job.key, validators)
+                    var image = try await ImageURLRule.$current.withValue(job.rules.redirectRule) {
+                        try await load(job.key, validators)
+                    }
                     if case let .downloaded(data, expiration, validators) = image {
                         // Let other downloads start while this body waits to be decoded.
                         downloading = false
@@ -345,7 +357,10 @@ actor InlineImageLoader {
             let image: Result<Decoded, any Error> = result.flatMap { result in
                 switch result {
                     case let .loaded(resource):
-                        insert(resource.decoded, expiration: resource.expiration, validators: resource.validators, for: job.key)
+                        insert(
+                            resource.decoded, expiration: resource.expiration, validators: resource.validators,
+                            redirects: job.rules.redirects, for: job.key
+                        )
                         return .success(resource.decoded)
                     case .downloaded:
                         preconditionFailure("Downloaded bodies are decoded before the job finishes")
@@ -353,7 +368,10 @@ actor InlineImageLoader {
                         guard let revalidated = job.revalidating?.image else {
                             return .failure(URLError(.badServerResponse))
                         }
-                        insert(revalidated, expiration: expiration, validators: validators, for: job.key)
+                        insert(
+                            revalidated, expiration: expiration, validators: validators,
+                            redirects: job.rules.redirects, for: job.key
+                        )
                         return .success(revalidated)
                     case .revalidationFailed:
                         guard let stale = job.revalidating?.image else {
@@ -362,15 +380,17 @@ actor InlineImageLoader {
                         return .success(stale)
                 }
             }
-            for continuation in job.waiters.values {
-                continuation.resume(with: image)
+            for (waiterID, continuation) in job.waiters {
+                continuation.resume(with: job.rules.allowsRedirects(for: waiterID) ? image : .failure(ImageHTTP.blockedRedirect))
             }
         }
         startPendingLoads()
     }
 
     /// Caches fresh images until they expire and images with validators until they are evicted.
-    private func insert(_ decoded: Decoded, expiration: Date?, validators: ImageHTTP.Validators?, for key: Key) {
+    private func insert(
+        _ decoded: Decoded, expiration: Date?, validators: ImageHTTP.Validators?, redirects: [URL], for key: Key
+    ) {
         // A replacement or an uncacheable response supersedes any stale entry.
         removeCachedImage(for: key)
         let expiration = expiration.flatMap { $0 > now() ? $0 : nil }
@@ -385,7 +405,7 @@ actor InlineImageLoader {
         while let oldestKey, cacheCost > maximumCacheCost - cost || cache.count >= maximumCacheCount {
             removeCachedImage(for: oldestKey)
         }
-        cache[key] = CachedImage(image: decoded, cost: cost, expiration: expiration, validators: validators)
+        cache[key] = CachedImage(image: decoded, cost: cost, redirects: redirects, expiration: expiration, validators: validators)
         cacheCost += cost
         appendNewest(key)
         if memoryPressureObserver == nil {

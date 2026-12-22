@@ -52,10 +52,17 @@ package enum ImageHTTP {
         return request
     }
 
-    /// Downloads a response. The body of an unsuccessful HTTP response is empty.
+    /// The error for an image that a view's rule keeps it from receiving because of a redirect.
+    package static let blockedRedirect = URLError(.badServerResponse, userInfo: [
+        NSLocalizedDescriptionKey: "The image redirects to a URL that the image loading policy blocks."
+    ])
+
+    /// Downloads a response, following only the redirects that ``ImageURLRule/current`` allows.
+    ///
+    /// The body of an unsuccessful HTTP response, including a blocked redirect, is empty.
     package static func fetch(_ request: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
         // Streaming the body lets oversized responses fail before they are fully buffered.
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: request, delegate: RedirectFilter(rule: .current))
         try Task.checkCancellation()
         if let response = response as? HTTPURLResponse, !(200 ..< 300 ~= response.statusCode) {
             return (Data(), response)
@@ -119,5 +126,20 @@ package enum ImageHTTP {
         // A short upper bound also limits freshness when a server advertises a long lifetime.
         let lifetime = min(60, max(0, seconds - age))
         return lifetime > 0 ? now.addingTimeInterval(lifetime) : nil
+    }
+}
+
+private final class RedirectFilter: NSObject, URLSessionTaskDelegate {
+    private let rule: ImageURLRule
+
+    init(rule: ImageURLRule) {
+        self.rule = rule
+    }
+
+    /// Refusing a redirect completes the task with the redirect response itself.
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+    ) async -> URLRequest? {
+        request.url.map(rule.allows) == true ? request : nil
     }
 }

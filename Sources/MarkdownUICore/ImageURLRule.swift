@@ -14,6 +14,11 @@ package struct ImageURLRule: Sendable {
 
     package static let allowAll = Self { _ in true }
 
+    /// The rule for images requested by the current task, which also applies to redirects.
+    ///
+    /// Views set it around image provider calls, because providers receive only a URL.
+    @TaskLocal package static var current = Self.allowAll
+
     /// Compares schemes and hosts case-insensitively. A set of hosts blocks URLs without a host.
     package static func allowing(schemes: Set<String>, hosts: Set<String>?) -> Self {
         let schemes = Set(schemes.map { $0.lowercased() })

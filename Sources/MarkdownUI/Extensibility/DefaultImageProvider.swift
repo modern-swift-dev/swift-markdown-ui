@@ -1,3 +1,4 @@
+internal import MarkdownUICore
 import SwiftUI
 
 /// The default image provider, which shares network loads and decoded images with
@@ -29,6 +30,7 @@ struct DefaultImageView: View {
 
     private let key: InlineImageLoader.Key?
     private let loader: InlineImageLoader
+    @Environment(\.imageLoadingPolicy) private var imageLoadingPolicy
     @State private var phase: Phase?
 
     init(
@@ -57,7 +59,7 @@ struct DefaultImageView: View {
             // Release any backing image from the previous resource while loading.
             self.phase = nil
             do {
-                let image = try await self.loader.image(for: key)
+                let image = try await self.loader.image(for: key, rule: self.imageLoadingPolicy.rule)
                 try Task.checkCancellation()
                 self.phase = .loaded(key, image)
             } catch {

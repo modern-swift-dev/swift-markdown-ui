@@ -1,4 +1,5 @@
 import Foundation
+internal import MarkdownUICore
 
 #if canImport(UIKit)
     import UIKit
@@ -91,14 +92,17 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
     @MainActor final class MarkdownImageViewLoader {
         let provider: (any MarkdownEditorImageProvider)?
         let url: URL?
+        /// The rule redirects must follow. A blocked URL has no provider.
+        let rule: ImageURLRule
         private var task: Task<Void, Never>?
         private var image: MarkdownEditorPlatformImage?
         /// The views waiting for the request in progress, by identity.
         private var waiting: [ObjectIdentifier: @MainActor (MarkdownEditorPlatformImage) -> Void] = [:]
 
-        init(provider: (any MarkdownEditorImageProvider)?, url: URL?) {
+        init(provider: (any MarkdownEditorImageProvider)?, url: URL?, rule: ImageURLRule = .allowAll) {
             self.provider = provider
             self.url = url
+            self.rule = rule
         }
 
         deinit { task?.cancel() }
@@ -115,9 +119,11 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             guard task == nil else {
                 return
             }
-            task = Task { @MainActor [weak self] in
+            task = Task { @MainActor [weak self, rule] in
                 do {
-                    let image = try await provider.image(for: url)
+                    let image = try await ImageURLRule.$current.withValue(rule) {
+                        try await provider.image(for: url)
+                    }
                     try Task.checkCancellation()
                     guard let self else {
                         return
@@ -158,11 +164,11 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
 
         nonisolated init() {}
 
-        func loader(provider: (any MarkdownEditorImageProvider)?, url: URL?) -> MarkdownImageViewLoader {
+        func loader(provider: (any MarkdownEditorImageProvider)?, url: URL?, rule: ImageURLRule) -> MarkdownImageViewLoader {
             if let loader, loader.provider === provider, loader.url == url {
                 return loader
             }
-            let loader = MarkdownImageViewLoader(provider: provider, url: url)
+            let loader = MarkdownImageViewLoader(provider: provider, url: url, rule: rule)
             self.loader = loader
             return loader
         }
@@ -310,8 +316,9 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             let request = attachment.imageRequest
             let provider = attachment.permittedImageProvider
             let url = attachment.resolvedURL
+            let rule = attachment.imageLoadingPolicy.rule
             let imageView = MainActor.assumeIsolated {
-                UIKitMarkdownImageView(altText: altText, loader: request.loader(provider: provider, url: url))
+                UIKitMarkdownImageView(altText: altText, loader: request.loader(provider: provider, url: url, rule: rule))
             }
             tracksTextAttachmentViewBounds = true
             view = imageView
@@ -388,8 +395,9 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             let request = attachment.imageRequest
             let provider = attachment.permittedImageProvider
             let url = attachment.resolvedURL
+            let rule = attachment.imageLoadingPolicy.rule
             let imageView = MainActor.assumeIsolated {
-                AppKitMarkdownImageView(altText: altText, loader: request.loader(provider: provider, url: url))
+                AppKitMarkdownImageView(altText: altText, loader: request.loader(provider: provider, url: url, rule: rule))
             }
             tracksTextAttachmentViewBounds = true
             view = imageView

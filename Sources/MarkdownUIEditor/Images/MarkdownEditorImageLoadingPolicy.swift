@@ -7,6 +7,9 @@ internal import MarkdownUICore
 /// editor's image provider, so the policy also applies to custom ``MarkdownEditorImageProvider`` types.
 /// A blocked image is never requested and shows its alternative text instead.
 ///
+/// ``MarkdownURLSessionImageProvider`` also checks every redirect, and an image whose redirect is
+/// blocked fails to load. Custom providers that download images themselves must check redirects on their own.
+///
 /// To configure the policy for a view hierarchy, use the `markdownEditorImageLoadingPolicy(_:)` modifier.
 /// For a `MarkdownTextView`, set its `imageLoadingPolicy` property.
 /// The following example only loads secure images from one host, which keeps untrusted Markdown
