@@ -345,7 +345,7 @@ supported platforms. To build the editor, use `make build-ios SCHEME=MarkdownUIE
 `IOS_SIMULATOR` to use another one. The snapshot references are recorded on iOS and macOS 27.0,
 and later versions can render text a pixel off.
 
-CI runs on pull requests and manual dispatch, using Xcode 27.0.
+CI runs on pushes to `main`, tags, pull requests and manual dispatch, using Xcode 27.0.
 It builds both libraries on their supported platforms, runs the test suite
 on macOS, iOS, and Mac Catalyst (skipping the editor tests that need a window,
 which a Catalyst test bundle can't create), builds the Editor example app for iOS and macOS,
