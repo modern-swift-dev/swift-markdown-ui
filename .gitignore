@@ -93,4 +93,5 @@ iOSInjectionProject/
 
 # Documentation is published by modern-swift-dev/docs.
 /docs/*
+!/docs/adr/
 !/docs/agents/
