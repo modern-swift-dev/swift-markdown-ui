@@ -217,8 +217,8 @@ public struct MarkdownView: View {
     @Environment(\.markdownBlockRenderingMode) private var blockRenderingMode
     @State private var contentCache = MarkdownContentCache()
     @State private var colorSchemeImageCache = ColorSchemeImageCache()
-    /// The content of the last string that finished parsing in the background.
-    @State private var backgroundContent = MarkdownContent()
+    /// The last string that finished parsing in the background, with its content.
+    @State private var backgroundParse: (source: String, content: MarkdownContent)?
     @State private var headingIdentifierCache = HeadingIdentifierCache()
     @State private var isInScrollView = false
     @Environment(\.openURL) private var openURL
@@ -279,14 +279,15 @@ public struct MarkdownView: View {
             }
         }
         .task(id: self.backgroundSource) {
-            guard let source = self.backgroundSource else {
+            // The task also restarts when the view appears again; keep the content it already parsed.
+            guard let source = self.backgroundSource, source != self.backgroundParse?.source else {
                 return
             }
             // A newer source cancels this parse, which then stops early; its result must not replace the newer content.
             guard let content = try? await MarkdownContent(cancellableParsing: source), !Task.isCancelled else {
                 return
             }
-            self.backgroundContent = content
+            self.backgroundParse = (source, content)
         }
     }
 
@@ -308,7 +309,7 @@ public struct MarkdownView: View {
                 )
             case .backgroundMarkdown:
                 self.contentCache.clear()
-                return self.colorSchemeImageCache.blocks(for: self.backgroundContent, matching: self.colorScheme)
+                return self.colorSchemeImageCache.blocks(for: self.backgroundParse?.content ?? MarkdownContent(), matching: self.colorScheme)
         }
     }
 }
