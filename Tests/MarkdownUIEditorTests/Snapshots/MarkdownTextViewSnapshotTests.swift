@@ -498,15 +498,33 @@
                     context.cgContext.fillEllipse(in: CGRect(x: 76, y: 36, width: 88, height: 88))
                 }
             #elseif os(macOS)
-                let image = NSImage(size: NSSize(width: 240, height: 160))
-                image.lockFocus()
+                // Fixes the bitmap at the snapshot's 2x scale, which `lockFocus()` takes from the attached display.
+                guard let bitmap = NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: 480,
+                    pixelsHigh: 320,
+                    bitsPerSample: 8,
+                    samplesPerPixel: 4,
+                    hasAlpha: true,
+                    isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0,
+                    bitsPerPixel: 0
+                )?.retagging(with: .sRGB) else {
+                    preconditionFailure("Could not create the image bitmap")
+                }
+                bitmap.size = NSSize(width: 240, height: 160)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
                 withSnapshotAppearance {
                     NSColor.systemIndigo.setFill()
                     NSRect(x: 0, y: 0, width: 240, height: 160).fill()
                     NSColor.white.setFill()
                     NSBezierPath(ovalIn: NSRect(x: 76, y: 36, width: 88, height: 88)).fill()
                 }
-                image.unlockFocus()
+                NSGraphicsContext.restoreGraphicsState()
+                let image = NSImage(size: bitmap.size)
+                image.addRepresentation(bitmap)
                 return image
             #endif
         }
