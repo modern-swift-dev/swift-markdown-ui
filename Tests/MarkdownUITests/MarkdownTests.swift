@@ -38,7 +38,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func codeBlock() {
+            @Test func `code block`() {
                 let view = MarkdownView {
                     #"""
                     Use a group to collect multiple views into a single instance,
@@ -64,7 +64,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func verbatimHTML() {
+            @Test func `verbatim HTML`() {
                 let view = MarkdownView {
                     #"""
                     A `Markdown` view ignores HTML blocks and renders
@@ -83,7 +83,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func openCodeBlock() {
+            @Test func `open code block`() {
                 let view = MarkdownView {
                     #"""
                     An empty code block without a closing fence:
@@ -115,7 +115,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func centeredParagraphs() {
+            @Test func `centered paragraphs`() {
                 let view = MarkdownView {
                     #"""
                     The sky above the port was the color of television, tuned to a dead channel.
@@ -134,7 +134,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func trailingParagraphs() {
+            @Test func `trailing paragraphs`() {
                 let view = MarkdownView {
                     #"""
                     The sky above the port was the color of television, tuned to a dead channel.
@@ -198,7 +198,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func thematicBreak() {
+            @Test func `thematic break`() {
                 let view = MarkdownView {
                     #"""
                     # SwiftUI
@@ -254,7 +254,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func inlinesStyling() {
+            @Test func `inlines styling`() {
                 let view = MarkdownView {
                     #"""
                     **This is bold text**
@@ -298,7 +298,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func softBreakModeSpace() {
+            @Test func `soft break mode space`() {
                 let view = MarkdownView {
                     #"""
                     # This is a heading
@@ -319,7 +319,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func softBreakModeLineBreak() {
+            @Test func `soft break mode line break`() {
                 let view = MarkdownView {
                     #"""
                     # This is a heading

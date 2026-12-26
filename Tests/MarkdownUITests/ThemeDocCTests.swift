@@ -88,7 +88,7 @@
                 assertSnapshot(of: view, as: strategy(), named: SnapshotTestSupport.referenceName)
             }
 
-            @Test func codeBlock() {
+            @Test func `code block`() {
                 let view = ThemePreview(theme: .docC) {
                     #"""
                     The sky above the port was the color of television, tuned to a dead channel.
@@ -169,7 +169,7 @@
                 assertSnapshot(of: view, as: strategy(), named: SnapshotTestSupport.referenceName)
             }
 
-            @Test func thematicBreak() {
+            @Test func `thematic break`() {
                 let view = ThemePreview(theme: .docC) {
                     #"""
                     The sky above the port was the color of television, tuned to a dead channel.

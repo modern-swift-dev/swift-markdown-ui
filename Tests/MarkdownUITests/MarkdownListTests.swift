@@ -9,7 +9,7 @@
         @Suite(.enabled(if: SnapshotTestSupport.supportsPhoneSnapshots, "Skipping on iPad")) struct MarkdownListTests {
             private let layout = SwiftUISnapshotLayout.device(config: .iPhone8)
 
-            @Test func taskList() {
+            @Test func `task list`() {
                 let view = MarkdownView {
                     #"""
                     - [x] A finished task
@@ -23,7 +23,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func bulletedList() {
+            @Test func `bulleted list`() {
                 let view = MarkdownView {
                     #"""
                     * Systems
@@ -40,7 +40,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func bulletedDashedList() {
+            @Test func `bulleted dashed list`() {
                 let view = MarkdownView {
                     #"""
                     * Systems
@@ -58,7 +58,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func numberedList() {
+            @Test func `numbered list`() {
                 let view = MarkdownView {
                     #"""
                     This is an incomplete list of headgear:
@@ -85,7 +85,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func romanNumberedList() {
+            @Test func `roman numbered list`() {
                 let view = MarkdownView {
                     #"""
                     This is an incomplete list of headgear:
@@ -107,7 +107,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func looseList() {
+            @Test func `loose list`() {
                 let view = MarkdownView {
                     #"""
                     A loose list:

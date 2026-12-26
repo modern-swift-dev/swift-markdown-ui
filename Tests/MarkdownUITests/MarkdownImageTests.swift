@@ -9,7 +9,7 @@
         @Suite(.enabled(if: SnapshotTestSupport.supportsPhoneSnapshots, "Skipping on iPad")) struct MarkdownImageTests {
             private let layout = SwiftUISnapshotLayout.device(config: .iPhone8)
 
-            @Test func failingImage() {
+            @Test func `failing image`() {
                 let view = MarkdownView {
                     #"""
                     An image that fails to load:
@@ -25,7 +25,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func relativeImage() {
+            @Test func `relative image`() {
                 let view = MarkdownView(baseURL: URL(string: "https://example.com/picsum/")) {
                     #"""
                     500x300 image:
@@ -53,7 +53,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func imageLink() {
+            @Test func `image link`() {
                 let view = MarkdownView {
                     #"""
                     A link that contains an image instead of text:
@@ -70,7 +70,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func multipleImages() {
+            @Test func `multiple images`() {
                 let view = MarkdownView {
                     #"""
                     [![](https://example.com/picsum/237-100x150)](https://example.com)
@@ -89,7 +89,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func multipleImagesSize() {
+            @Test func `multiple images size`() {
                 let view = MarkdownView {
                     #"""
                     ![](https://example.com/picsum/237-100x150)
@@ -105,7 +105,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func blockedImages() {
+            @Test func `blocked images`() {
                 let view = MarkdownView {
                     #"""
                     Blocked images show their alt text:
@@ -125,7 +125,7 @@
                 assertSnapshot(of: view, as: .image(layout: layout))
             }
 
-            @Test func colorScheme() {
+            @Test func `color scheme`() {
                 let content = """
                 This image is contextualized for either dark or light mode:
 

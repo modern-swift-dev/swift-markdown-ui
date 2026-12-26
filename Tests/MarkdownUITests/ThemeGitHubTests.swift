@@ -67,7 +67,7 @@
                 )
             }
 
-            @Test func headingsColors() {
+            @Test func `headings colors`() {
                 let view = ThemePreview(theme: .gitHub) {
                     #"""
                     # Heading 1
@@ -115,7 +115,7 @@
                 )
             }
 
-            @Test func codeBlock() {
+            @Test func `code block`() {
                 let view = ThemePreview(theme: .gitHub) {
                     #"""
                     The sky above the port was the color of television, tuned to a dead channel.
@@ -137,7 +137,7 @@
                 )
             }
 
-            @Test func taskList() {
+            @Test func `task list`() {
                 let view = ThemePreview(theme: .gitHub) {
                     #"""
                     The sky above the port was the color of television, tuned to a dead channel.
@@ -194,7 +194,7 @@
                 )
             }
 
-            @Test func thematicBreak() {
+            @Test func `thematic break`() {
                 let view = ThemePreview(theme: .gitHub) {
                     #"""
                     The sky above the port was the color of television, tuned to a dead channel.

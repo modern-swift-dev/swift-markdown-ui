@@ -29,7 +29,7 @@
                 )
             }
 
-            @Test func tableAlignment() {
+            @Test func `table alignment`() {
                 let view = MarkdownView {
                     #"""
                     A table with some padding:
@@ -48,7 +48,7 @@
                 )
             }
 
-            @Test func tableWithImages() {
+            @Test func `table with images`() {
                 let view = MarkdownView {
                     #"""
                     A table with some padding:
@@ -70,7 +70,7 @@
                 )
             }
 
-            @Test func emptyTable() {
+            @Test func `empty table`() {
                 let view = MarkdownView {
                     #"""
                     A table with some padding:
@@ -87,7 +87,7 @@
                 )
             }
 
-            @Test func tableSize() {
+            @Test func `table size`() {
                 let view = MarkdownView {
                     #"""
                     A table with some padding:
@@ -106,7 +106,7 @@
                 )
             }
 
-            @Test func tableBackground() {
+            @Test func `table background`() {
                 let view = MarkdownView {
                     #"""
                     A table with some padding:
@@ -132,7 +132,7 @@
                 )
             }
 
-            @Test func tableBorder() {
+            @Test func `table border`() {
                 let view = MarkdownView {
                     #"""
                     A table with some padding:
