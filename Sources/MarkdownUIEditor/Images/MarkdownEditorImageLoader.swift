@@ -406,9 +406,9 @@ internal import MarkdownUICore
                 let scale = CGFloat(max(bitmap.width, bitmap.height)) / CGFloat(max(width, height))
                 return (UIImage(cgImage: bitmap, scale: scale, orientation: .up), cost)
             #else
-                /// Each stored axis measures 72 / DPI points per pixel. DPI describes the stored axes, so
-                /// a rotation that swaps them swaps their point lengths too. AppKit draws the bitmap
-                /// into this size, whether or not ImageIO resampled it to the same proportions.
+                // Each stored axis measures 72 / DPI points per pixel. DPI describes the stored axes, so
+                // a rotation that swaps them swaps their point lengths too. AppKit draws the bitmap
+                // into this size, whether or not ImageIO resampled it to the same proportions.
                 func points(_ pixels: Int, dpi key: CFString) -> CGFloat {
                     let dpi = (properties[key] as? NSNumber)?.doubleValue ?? 72
                     return CGFloat(pixels) * 72 / (dpi > 0 ? dpi : 72)

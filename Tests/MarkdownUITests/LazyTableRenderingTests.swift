@@ -8,8 +8,10 @@
         func testExplicitWidthsLimitInitialCreationInOneLargeTable() async throws {
             let counter = TableCellCounter()
             let model = TableContentModel(rowCount: 1000)
-            let hostingView = NSHostingView(rootView: scrollingTable(model, counter: counter)
-                .markdownTableColumnWidths([110, 140]))
+            let hostingView = NSHostingView(
+                rootView: scrollingTable(model, counter: counter)
+                    .markdownTableColumnWidths([110, 140])
+            )
             let window = host(hostingView)
             defer { window.contentView = nil }
             try await Task.sleep(for: .milliseconds(60))
@@ -23,8 +25,10 @@
             XCTAssertEqual(counter.cells.filter { $0.contains("Updated") }.count, 6)
             let expectedModel = TableContentModel(rowCount: 3)
             expectedModel.content = TableContentModel.content(rowCount: 3, prefix: "Updated")
-            let expectedHost = NSHostingView(rootView: scrollingTable(expectedModel, counter: TableCellCounter())
-                .markdownTableColumnWidths([110, 140]))
+            let expectedHost = NSHostingView(
+                rootView: scrollingTable(expectedModel, counter: TableCellCounter())
+                    .markdownTableColumnWidths([110, 140])
+            )
             let expectedWindow = host(expectedHost)
             defer { expectedWindow.contentView = nil }
             try await Task.sleep(for: .milliseconds(60))
@@ -57,12 +61,14 @@
         func testColumnWidthsAndRenderingModeInsideTableThemeEnableLazyRows() async throws {
             let model = TableContentModel(rowCount: 1000)
             let counter = TableCellCounter()
-            let hostingView = NSHostingView(rootView: scrollingTable(model, counter: counter, mode: .eager)
-                .markdownBlockStyle(\.table) { configuration in
-                    configuration.label
-                        .markdownTableColumnWidths([110, 140])
-                        .markdownBlockRenderingMode(.lazyContainers)
-                })
+            let hostingView = NSHostingView(
+                rootView: scrollingTable(model, counter: counter, mode: .eager)
+                    .markdownBlockStyle(\.table) { configuration in
+                        configuration.label
+                            .markdownTableColumnWidths([110, 140])
+                            .markdownBlockRenderingMode(.lazyContainers)
+                    }
+            )
             let window = host(hostingView)
             defer { window.contentView = nil }
             try await Task.sleep(for: .milliseconds(60))
@@ -79,9 +85,11 @@
             ]
             for stroke in strokes {
                 let counter = TableCellCounter()
-                let hostingView = NSHostingView(rootView: scrollingTable(model, counter: counter)
-                    .markdownTableColumnWidths([110, 140])
-                    .markdownTableBorderStyle(.init(color: .blue, strokeStyle: stroke)))
+                let hostingView = NSHostingView(
+                    rootView: scrollingTable(model, counter: counter)
+                        .markdownTableColumnWidths([110, 140])
+                        .markdownTableBorderStyle(.init(color: .blue, strokeStyle: stroke))
+                )
                 let window = host(hostingView)
                 defer { window.contentView = nil }
                 try await Task.sleep(for: .milliseconds(30))
@@ -92,11 +100,15 @@
         func testScrollingIntoLargeTablePreservesVisibleRendering() async throws {
             let model = TableContentModel(rowCount: 1000)
             let lazyCounter = TableCellCounter()
-            let lazyHost = NSHostingView(rootView: scrollingTable(model, counter: lazyCounter)
-                .markdownTableColumnWidths([110, 140]))
+            let lazyHost = NSHostingView(
+                rootView: scrollingTable(model, counter: lazyCounter)
+                    .markdownTableColumnWidths([110, 140])
+            )
             let eagerCounter = TableCellCounter()
-            let eagerHost = NSHostingView(rootView: scrollingTable(model, counter: eagerCounter, mode: .eager)
-                .markdownTableColumnWidths([110, 140]))
+            let eagerHost = NSHostingView(
+                rootView: scrollingTable(model, counter: eagerCounter, mode: .eager)
+                    .markdownTableColumnWidths([110, 140])
+            )
             let lazyWindow = host(lazyHost)
             let eagerWindow = host(eagerHost)
             defer {
@@ -142,11 +154,13 @@
             let model = TableContentModel(rowCount: 100)
             let counter = TableCellCounter()
             let selector = TableBorderSelector { bounds, _ in [bounds.bounds] }
-            let hostingView = NSHostingView(rootView: scrollingTable(model, counter: counter)
-                .markdownTableColumnWidths([110, 140])
-                .markdownBlockStyle(\.table) { configuration in
-                    configuration.label.markdownTableBorderStyle(.init(selector, color: .blue))
-                })
+            let hostingView = NSHostingView(
+                rootView: scrollingTable(model, counter: counter)
+                    .markdownTableColumnWidths([110, 140])
+                    .markdownBlockStyle(\.table) { configuration in
+                        configuration.label.markdownTableBorderStyle(.init(selector, color: .blue))
+                    }
+            )
             let window = host(hostingView)
             defer { window.contentView = nil }
             try await Task.sleep(for: .milliseconds(30))
@@ -168,10 +182,14 @@
                 for (strokeIndex, stroke) in strokes.enumerated() {
                     for direction in [LayoutDirection.leftToRight, .rightToLeft] {
                         let border = TableBorderStyle(selector, color: .purple.opacity(0.55), strokeStyle: stroke)
-                        let eager = try await renderSettled(pixelFixture(mode: .eager)
-                            .markdownTableBorderStyle(border).environment(\.layoutDirection, direction))
-                        let lazy = try await renderSettled(pixelFixture(mode: .lazyContainers)
-                            .markdownTableBorderStyle(border).environment(\.layoutDirection, direction))
+                        let eager = try await renderSettled(
+                            pixelFixture(mode: .eager)
+                                .markdownTableBorderStyle(border).environment(\.layoutDirection, direction)
+                        )
+                        let lazy = try await renderSettled(
+                            pixelFixture(mode: .lazyContainers)
+                                .markdownTableBorderStyle(border).environment(\.layoutDirection, direction)
+                        )
                         XCTAssertEqual(lazy.width, eager.width)
                         XCTAssertEqual(lazy.height, eager.height)
                         let eagerPixels = try pixels(eager)

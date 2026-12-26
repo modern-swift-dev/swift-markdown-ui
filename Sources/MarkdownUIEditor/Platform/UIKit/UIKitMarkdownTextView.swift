@@ -13,7 +13,7 @@
     /// Construct this view with `MarkdownTextView(usingTextLayoutManager: true)`.
     @MainActor public final class MarkdownTextView: UITextView {
         /// The recipient of document changes initiated in this text view.
-        public weak var markdownDelegate: (any MarkdownTextViewDelegate)?
+        public weak var markdownDelegate: any MarkdownTextViewDelegate?
 
         /// The native text attributes used by the editor projection.
         ///
@@ -37,7 +37,7 @@
         }
 
         /// The asynchronous provider used by URL-backed image attachments.
-        public var imageProvider: (any MarkdownEditorImageProvider)? {
+        public var imageProvider: any MarkdownEditorImageProvider? {
             get { editingSession.imageProvider }
             set {
                 attachEditingSessionIfNeeded()
@@ -206,12 +206,10 @@
             guard canPerform(command) else {
                 return
             }
-            if !editingSession.hasActiveTableSelection {
-                if !isFirstResponder {
-                    let range = selectedRange
-                    _ = becomeFirstResponder()
-                    selectedRange = range
-                }
+            if !editingSession.hasActiveTableSelection, !isFirstResponder {
+                let range = selectedRange
+                _ = becomeFirstResponder()
+                selectedRange = range
             }
             editingSession.perform(command)
         }

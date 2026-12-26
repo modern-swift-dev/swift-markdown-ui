@@ -69,10 +69,14 @@
         }
 
         func testBuiltInClearMatchesTransparentCustomBackgroundPixels() throws {
-            let actual = try render(DecorationFixture(legacy: false)
-                .markdownTableBackgroundStyle(.clear))
-            let expected = try render(DecorationFixture(legacy: false)
-                .markdownTableBackgroundStyle(TableBackgroundStyle { _, _ in Color.clear }))
+            let actual = try render(
+                DecorationFixture(legacy: false)
+                    .markdownTableBackgroundStyle(.clear)
+            )
+            let expected = try render(
+                DecorationFixture(legacy: false)
+                    .markdownTableBackgroundStyle(TableBackgroundStyle { _, _ in Color.clear })
+            )
             XCTAssertEqual(actual.width, expected.width)
             XCTAssertEqual(actual.height, expected.height)
             let actualData = try pixels(actual)
@@ -95,14 +99,18 @@
                 for selector in selectors {
                     for stroke in strokes {
                         let border = TableBorderStyle(selector, color: .purple.opacity(0.55), strokeStyle: stroke)
-                        let actual = try render(DecorationFixture(legacy: false)
-                            .markdownTableBackgroundStyle(background)
-                            .markdownTableBorderStyle(border)
-                            .environment(\.layoutDirection, direction))
-                        let expected = try render(DecorationFixture(legacy: true)
-                            .markdownTableBackgroundStyle(background)
-                            .markdownTableBorderStyle(border)
-                            .environment(\.layoutDirection, direction))
+                        let actual = try render(
+                            DecorationFixture(legacy: false)
+                                .markdownTableBackgroundStyle(background)
+                                .markdownTableBorderStyle(border)
+                                .environment(\.layoutDirection, direction)
+                        )
+                        let expected = try render(
+                            DecorationFixture(legacy: true)
+                                .markdownTableBackgroundStyle(background)
+                                .markdownTableBorderStyle(border)
+                                .environment(\.layoutDirection, direction)
+                        )
                         XCTAssertEqual(actual.width, expected.width)
                         XCTAssertEqual(actual.height, expected.height)
                         let actualData = try pixels(actual)

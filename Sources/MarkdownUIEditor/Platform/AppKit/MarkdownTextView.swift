@@ -24,7 +24,7 @@
         }
 
         /// The recipient of document changes initiated in this text view.
-        public weak var markdownDelegate: (any MarkdownTextViewDelegate)?
+        public weak var markdownDelegate: any MarkdownTextViewDelegate?
 
         /// The native text attributes used by the editor projection.
         public var editorTheme: MarkdownEditorTheme {
@@ -45,7 +45,7 @@
         }
 
         /// The asynchronous provider used by URL-backed image attachments.
-        public var imageProvider: (any MarkdownEditorImageProvider)? {
+        public var imageProvider: any MarkdownEditorImageProvider? {
             get { editingSession.imageProvider }
             set {
                 attachEditingSessionIfNeeded()
@@ -185,12 +185,10 @@
             guard canPerform(command) else {
                 return
             }
-            if !editingSession.hasActiveTableSelection {
-                if window?.firstResponder !== self {
-                    let ranges = selectedRanges
-                    window?.makeFirstResponder(self)
-                    selectedRanges = ranges
-                }
+            if !editingSession.hasActiveTableSelection, window?.firstResponder !== self {
+                let ranges = selectedRanges
+                window?.makeFirstResponder(self)
+                selectedRanges = ranges
             }
             editingSession.perform(command)
         }
@@ -404,9 +402,11 @@
         /// text, so the composition is announced first, as on UIKit.
         override public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
             attachEditingSessionIfNeeded()
-            editingSession.compositionWillChangeCharacters(in: replacementRange.location == NSNotFound
-                ? (hasMarkedText() ? markedRange() : self.selectedRange())
-                : replacementRange)
+            editingSession.compositionWillChangeCharacters(
+                in: replacementRange.location == NSNotFound
+                    ? (hasMarkedText() ? markedRange() : self.selectedRange())
+                    : replacementRange
+            )
             super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         }
 

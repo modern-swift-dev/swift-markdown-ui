@@ -86,7 +86,7 @@ internal import MarkdownUICore
         }
 
         /// Provider used by URL-backed image attachments.
-        private(set) var imageProvider: (any MarkdownEditorImageProvider)? {
+        private(set) var imageProvider: any MarkdownEditorImageProvider? {
             didSet { configurationDidChange() }
         }
 
@@ -95,7 +95,7 @@ internal import MarkdownUICore
         var imageLoadingPolicy: MarkdownEditorImageLoadingPolicy
 
         /// Platform adapter that owns TextKit storage and native selection.
-        private(set) weak var bridge: (any TextViewBridge)?
+        private(set) weak var bridge: any TextViewBridge?
         /// Delivers committed document changes to the owning text view.
         private let onDocumentChange: (MarkdownDocument) -> Void
         /// Suppresses delayed binding echoes of documents the session recently published.
@@ -147,7 +147,7 @@ internal import MarkdownUICore
             document: MarkdownDocument,
             theme: MarkdownEditorTheme = .basic,
             baseURL: URL? = nil,
-            imageProvider: (any MarkdownEditorImageProvider)? = nil,
+            imageProvider: any MarkdownEditorImageProvider? = nil,
             imageLoadingPolicy: MarkdownEditorImageLoadingPolicy = .allowAll,
             onDocumentChange: @escaping (MarkdownDocument) -> Void = { _ in }
         ) {
@@ -406,7 +406,7 @@ internal import MarkdownUICore
             document replacement: MarkdownDocument?,
             theme replacementTheme: MarkdownEditorTheme,
             baseURL: URL?,
-            imageProvider: (any MarkdownEditorImageProvider)?
+            imageProvider: any MarkdownEditorImageProvider?
         ) {
             let themeChanged = configuredTheme !== replacementTheme && !themesAreEqual(configuredTheme, replacementTheme)
             let objectsChanged = self.baseURL != baseURL || !sameImageProvider(self.imageProvider, imageProvider)
@@ -469,7 +469,7 @@ internal import MarkdownUICore
 
         func replaceObjectConfiguration(
             baseURL: URL?,
-            imageProvider: (any MarkdownEditorImageProvider)?
+            imageProvider: any MarkdownEditorImageProvider?
         ) {
             guard self.baseURL != baseURL || !sameImageProvider(self.imageProvider, imageProvider) else {
                 return
@@ -1066,8 +1066,8 @@ internal import MarkdownUICore
         }
 
         func sameImageProvider(
-            _ first: (any MarkdownEditorImageProvider)?,
-            _ second: (any MarkdownEditorImageProvider)?
+            _ first: any MarkdownEditorImageProvider?,
+            _ second: any MarkdownEditorImageProvider?
         ) -> Bool {
             switch (first, second) {
                 case (nil, nil):

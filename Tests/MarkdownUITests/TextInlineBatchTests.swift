@@ -304,10 +304,12 @@
 
         private func assertSamePixels(_ actual: Text, _ expected: Text, file: StaticString = #filePath, line: UInt = #line) throws {
             func render(_ text: Text) throws -> CGImage {
-                let renderer = ImageRenderer(content: text
-                    .frame(width: 360, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .environment(\.colorScheme, .light))
+                let renderer = ImageRenderer(
+                    content: text
+                        .frame(width: 360, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .environment(\.colorScheme, .light)
+                )
                 renderer.scale = 1
                 return try XCTUnwrap(renderer.cgImage, file: file, line: line)
             }

@@ -128,10 +128,10 @@ import Foundation
                 case let (.strikethrough(first), .strikethrough(second)):
                     .strikethrough(mergingChildren(first, second))
                 case let (
-                .link(firstDestination, firstTitle, firstChildren),
-                .link(secondDestination, secondTitle, secondChildren)
-            )
-                where firstDestination == secondDestination && firstTitle == secondTitle:
+                    .link(firstDestination, firstTitle, firstChildren),
+                    .link(secondDestination, secondTitle, secondChildren)
+                )
+                    where firstDestination == secondDestination && firstTitle == secondTitle:
                     .link(
                         destination: firstDestination,
                         title: firstTitle,

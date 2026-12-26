@@ -434,8 +434,10 @@ import XCTest
 
         func testEnvironmentModifierControlsEditability() throws {
             func editor(isEditable: Bool) -> AnyView {
-                AnyView(MarkdownEditor(document: .constant(MarkdownDocument(markdown: "text")))
-                    .markdownEditorIsEditable(isEditable))
+                AnyView(
+                    MarkdownEditor(document: .constant(MarkdownDocument(markdown: "text")))
+                        .markdownEditorIsEditable(isEditable)
+                )
             }
             let host = UIHostingController(rootView: editor(isEditable: false))
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))

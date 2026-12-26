@@ -26,7 +26,7 @@
             let editor = showEditor("Intro\n\n![chart](images/chart.png)\n\nOutro", provider: provider)
             waitForLoadedImages(1, in: editor)
             let undoManager = try XCTUnwrap(editor.undoManager)
-            /// Tests run in one event, so each edit gets its own undo group.
+            // Tests run in one event, so each edit gets its own undo group.
             func undoGroup(_ edit: () -> Void) {
                 while undoManager.groupingLevel > 0 {
                     undoManager.endUndoGrouping()

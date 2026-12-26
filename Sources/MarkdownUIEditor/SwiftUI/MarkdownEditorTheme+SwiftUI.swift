@@ -18,7 +18,7 @@
     }
 
     private struct MarkdownEditorImageProviderKey: EnvironmentKey {
-        static let defaultValue: (any MarkdownEditorImageProvider)? = nil
+        static let defaultValue: any MarkdownEditorImageProvider? = nil
     }
 
     private struct MarkdownEditorImageLoadingPolicyKey: EnvironmentKey {
@@ -51,7 +51,7 @@
         }
 
         /// The image provider inherited by `MarkdownEditor` descendants.
-        var markdownEditorImageProvider: (any MarkdownEditorImageProvider)? {
+        var markdownEditorImageProvider: any MarkdownEditorImageProvider? {
             get { self[MarkdownEditorImageProviderKey.self] }
             set { self[MarkdownEditorImageProviderKey.self] = newValue }
         }
@@ -93,7 +93,7 @@
         }
 
         /// Sets the URL image provider used by descendant Markdown editors.
-        func markdownEditorImageProvider(_ provider: (any MarkdownEditorImageProvider)?) -> some View {
+        func markdownEditorImageProvider(_ provider: any MarkdownEditorImageProvider?) -> some View {
             environment(\.markdownEditorImageProvider, provider)
         }
 

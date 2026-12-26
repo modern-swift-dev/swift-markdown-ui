@@ -87,20 +87,22 @@ final class ImageLoadingPolicyTests: XCTestCase {
         @MainActor func testMarkdownViewNeverRequestsBlockedBlockOrInlineImages() async throws {
             let blockRecorder = BlockURLRecorder()
             let inlineProvider = RecordingPolicyInlineImageProvider()
-            let host = NSHostingView(rootView: MarkdownView(
-                """
-                ![block allowed](https://images.example.com/block.png)
+            let host = NSHostingView(
+                rootView: MarkdownView(
+                    """
+                    ![block allowed](https://images.example.com/block.png)
 
-                ![block tracker](https://tracker.example.net/block.gif)
+                    ![block tracker](https://tracker.example.net/block.gif)
 
-                Text ![inline allowed](https://images.example.com/inline.png) and \
-                ![inline tracker](https://tracker.example.net/inline.gif).
-                """
+                    Text ![inline allowed](https://images.example.com/inline.png) and \
+                    ![inline tracker](https://tracker.example.net/inline.gif).
+                    """
+                )
+                .markdownImageProvider(RecordingBlockImageProvider(recorder: blockRecorder))
+                .markdownInlineImageProvider(inlineProvider)
+                .markdownImageLoadingPolicy(.allowing(schemes: ["https"], hosts: ["images.example.com"]))
+                .frame(width: 400)
             )
-            .markdownImageProvider(RecordingBlockImageProvider(recorder: blockRecorder))
-            .markdownInlineImageProvider(inlineProvider)
-            .markdownImageLoadingPolicy(.allowing(schemes: ["https"], hosts: ["images.example.com"]))
-            .frame(width: 400))
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 400),
                 styleMask: [.borderless], backing: .buffered, defer: false

@@ -260,7 +260,7 @@
             /// URL used for relative image references.
             let baseURL: URL?
             /// Provider used by image attachments.
-            let imageProvider: (any MarkdownEditorImageProvider)?
+            let imageProvider: any MarkdownEditorImageProvider?
             /// Decides which URLs image attachments may request.
             let imageLoadingPolicy: MarkdownEditorImageLoadingPolicy
             /// Whether the native text view accepts edits.
@@ -331,7 +331,7 @@
                     _ binding: Binding<MarkdownDocument>,
                     theme: MarkdownEditorTheme,
                     baseURL: URL?,
-                    imageProvider: (any MarkdownEditorImageProvider)?,
+                    imageProvider: any MarkdownEditorImageProvider?,
                     in textView: MarkdownTextView
                 ) {
                     document = binding
@@ -364,7 +364,7 @@
             /// URL used for relative image references.
             let baseURL: URL?
             /// Provider used by image attachments.
-            let imageProvider: (any MarkdownEditorImageProvider)?
+            let imageProvider: any MarkdownEditorImageProvider?
             /// Decides which URLs image attachments may request.
             let imageLoadingPolicy: MarkdownEditorImageLoadingPolicy
             /// Whether the native text view accepts edits.
@@ -456,7 +456,7 @@
                     _ binding: Binding<MarkdownDocument>,
                     theme: MarkdownEditorTheme,
                     baseURL: URL?,
-                    imageProvider: (any MarkdownEditorImageProvider)?,
+                    imageProvider: any MarkdownEditorImageProvider?,
                     in textView: MarkdownTextView
                 ) {
                     document = binding

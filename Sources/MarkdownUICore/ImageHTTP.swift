@@ -114,8 +114,10 @@ package enum ImageHTTP {
         let directives = cacheDirectives(of: response)
         guard !directives.contains(where: { $0.hasPrefix("no-store") || $0.hasPrefix("no-cache") }),
               let maxAge = directives.first(where: { $0.hasPrefix("max-age=") }),
-              let seconds = TimeInterval(maxAge.dropFirst("max-age=".count)
-                  .trimmingCharacters(in: CharacterSet(charactersIn: "\""))), seconds > 0 else {
+              let seconds = TimeInterval(
+                  maxAge.dropFirst("max-age=".count)
+                      .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+              ), seconds > 0 else {
             return nil
         }
         var age = max(0, TimeInterval(response.value(forHTTPHeaderField: "Age") ?? "0") ?? 0)

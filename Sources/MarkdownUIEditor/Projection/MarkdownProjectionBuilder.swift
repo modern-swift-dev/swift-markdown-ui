@@ -240,7 +240,7 @@ import Foundation
                 _ metadata: MarkdownImageMetadata,
                 altContent: [MarkdownInline],
                 baseURL: URL?,
-                imageProvider: (any MarkdownEditorImageProvider)?
+                imageProvider: any MarkdownEditorImageProvider?
             ) -> MarkdownImageAttachment? {
                 guard let index = images[metadata]?.firstIndex(where: { attachment in
                     attachment.altContent == altContent && attachment.baseURL == baseURL && attachment.imageProvider === imageProvider
@@ -275,7 +275,7 @@ import Foundation
             output: Output = .nativeText,
             theme: MarkdownEditorTheme = .basic,
             baseURL: URL? = nil,
-            imageProvider: (any MarkdownEditorImageProvider)? = nil,
+            imageProvider: any MarkdownEditorImageProvider? = nil,
             imageLoadingPolicy: MarkdownEditorImageLoadingPolicy = .allowAll,
             onTableChange: ((EditorNodePath, MarkdownTable) -> Void)? = nil,
             tableSelection: ((EditorNodePath) -> MarkdownTableCellSelection?)? = nil,
@@ -303,7 +303,7 @@ import Foundation
             output: Output = .nativeText,
             theme: MarkdownEditorTheme,
             baseURL: URL?,
-            imageProvider: (any MarkdownEditorImageProvider)?,
+            imageProvider: any MarkdownEditorImageProvider?,
             imageLoadingPolicy: MarkdownEditorImageLoadingPolicy = .allowAll,
             callbacks: Callbacks,
             reusing attachments: ReusableAttachments? = nil
@@ -344,7 +344,7 @@ import Foundation
             output: Output = .nativeText,
             theme: MarkdownEditorTheme,
             baseURL: URL?,
-            imageProvider: (any MarkdownEditorImageProvider)?,
+            imageProvider: any MarkdownEditorImageProvider?,
             imageLoadingPolicy: MarkdownEditorImageLoadingPolicy = .allowAll,
             callbacks: Callbacks,
             reusing attachments: ReusableAttachments? = nil
@@ -428,7 +428,7 @@ import Foundation
         private let projectionOrigin: Int
         private let theme: MarkdownEditorTheme
         private let baseURL: URL?
-        private let imageProvider: (any MarkdownEditorImageProvider)?
+        private let imageProvider: any MarkdownEditorImageProvider?
         private let imageLoadingPolicy: MarkdownEditorImageLoadingPolicy
         private let callbacks: MarkdownProjectionBuilder.Callbacks
         private let reusableAttachments: MarkdownProjectionBuilder.ReusableAttachments?
@@ -440,7 +440,7 @@ import Foundation
             output: MarkdownProjectionBuilder.Output,
             theme: MarkdownEditorTheme,
             baseURL: URL?,
-            imageProvider: (any MarkdownEditorImageProvider)?,
+            imageProvider: any MarkdownEditorImageProvider?,
             imageLoadingPolicy: MarkdownEditorImageLoadingPolicy,
             callbacks: MarkdownProjectionBuilder.Callbacks,
             reusableAttachments: MarkdownProjectionBuilder.ReusableAttachments?,
@@ -1055,7 +1055,7 @@ import Foundation
                 let traits = descriptor.symbolicTraits
                 let hasBoldTrait = traits.contains(.traitBold)
                 let wantsBold = style.isBold || style.headingLevel != nil
-                if wantsBold && !hasBoldTrait {
+                if wantsBold, !hasBoldTrait {
                     descriptor = UIFont.systemFont(ofSize: font.pointSize, weight: .bold).fontDescriptor.withSymbolicTraits(
                         descriptor.symbolicTraits.union(.traitBold)
                     ) ?? descriptor

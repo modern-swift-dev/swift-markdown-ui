@@ -105,9 +105,11 @@ import XCTest
 
     #if os(macOS)
         func testSwiftUIModifierSetsTheEditorPolicy() throws {
-            let host = NSHostingView(rootView: MarkdownEditor(document: .constant(MarkdownDocument(markdown: "text")))
-                .markdownEditorImageLoadingPolicy(.allowing(schemes: ["https"]))
-                .markdownEditorShowsFormattingToolbar(false))
+            let host = NSHostingView(
+                rootView: MarkdownEditor(document: .constant(MarkdownDocument(markdown: "text")))
+                    .markdownEditorImageLoadingPolicy(.allowing(schemes: ["https"]))
+                    .markdownEditorShowsFormattingToolbar(false)
+            )
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
                 styleMask: [.borderless], backing: .buffered, defer: false

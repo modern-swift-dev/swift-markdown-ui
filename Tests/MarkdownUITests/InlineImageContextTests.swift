@@ -54,8 +54,10 @@
         @MainActor func testRecreatedHashableProviderDoesNotReloadAfterParentUpdate() async throws {
             let model = ImageContextModel()
             let recording = RecordingInlineImageProvider()
-            let hostingView = NSHostingView(rootView: ImageContextView(model: model).padding(0)
-                .markdownInlineImageProvider(HashableInlineImageProvider(tag: 1, recording: recording)))
+            let hostingView = NSHostingView(
+                rootView: ImageContextView(model: model).padding(0)
+                    .markdownInlineImageProvider(HashableInlineImageProvider(tag: 1, recording: recording))
+            )
             let window = self.host(hostingView)
             defer { window.contentView = nil }
 
@@ -177,8 +179,10 @@
         @MainActor func testExplicitValueProviderIdentityPreservesImagesAndInvalidatesConfiguration() async throws {
             let model = ImageContextModel()
             let recording = RecordingInlineImageProvider()
-            let hostingView = NSHostingView(rootView: ImageContextView(model: model)
-                .markdownInlineImageProvider(ValueInlineImageProvider(recording: recording), id: 1))
+            let hostingView = NSHostingView(
+                rootView: ImageContextView(model: model)
+                    .markdownInlineImageProvider(ValueInlineImageProvider(recording: recording), id: 1)
+            )
             let window = self.host(hostingView)
             defer { window.contentView = nil }
             try await self.waitForRequest("https://example.com/first/logo.png", from: recording)

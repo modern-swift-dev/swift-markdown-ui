@@ -634,7 +634,7 @@ private enum MarkdownTableCellSourceCodec {
         /// basic theme of a table outside an editor.
         var theme: MarkdownEditorTheme?
         var baseURL: URL?
-        var imageProvider: (any MarkdownEditorImageProvider)?
+        var imageProvider: any MarkdownEditorImageProvider?
         var imageLoadingPolicy = MarkdownEditorImageLoadingPolicy.allowAll
 
         static func == (lhs: Self, rhs: Self) -> Bool {
@@ -1205,10 +1205,7 @@ private enum MarkdownTableCellSourceCodec {
                 }
             }
             controller.onTypingAttributesChange = { [weak self] attributes in
-                guard let self, let selection = self.controller?.activeSelection else {
-                    return
-                }
-                guard let field = self.fields[selection.position] else {
+                guard let self, let selection = self.controller?.activeSelection, let field = self.fields[selection.position] else {
                     return
                 }
                 field.selectedRange = clamped(selection.range, toUTF16Length: field.textStorage.length)
@@ -1807,10 +1804,7 @@ private enum MarkdownTableCellSourceCodec {
                 }
             }
             controller.onTypingAttributesChange = { [weak self] attributes in
-                guard let self, let selection = self.controller?.activeSelection else {
-                    return
-                }
-                guard let field = self.fields[selection.position] else {
+                guard let self, let selection = self.controller?.activeSelection, let field = self.fields[selection.position] else {
                     return
                 }
                 field.setSelectedRange(clamped(selection.range, toUTF16Length: field.string.utf16.count))

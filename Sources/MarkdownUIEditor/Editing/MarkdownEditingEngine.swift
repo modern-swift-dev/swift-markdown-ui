@@ -185,10 +185,8 @@ private extension MarkdownEditingEngine {
 
     static func validRange(_ selection: MarkdownLogicalSelection, in text: String) -> UTF16Range? {
         let end = selection.utf16Offset + selection.utf16Length
-        guard end >= selection.utf16Offset, end <= text.utf16.count else {
-            return nil
-        }
-        guard stringIndex(atUTF16Offset: selection.utf16Offset, in: text) != nil,
+        guard end >= selection.utf16Offset, end <= text.utf16.count,
+              stringIndex(atUTF16Offset: selection.utf16Offset, in: text) != nil,
               stringIndex(atUTF16Offset: end, in: text) != nil else {
             return nil
         }

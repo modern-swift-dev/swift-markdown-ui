@@ -719,7 +719,7 @@ import XCTest
         undoManager.removeAllActions()
         focus(try XCTUnwrap(cellView("Table row 1, column 2", in: editor)), selecting: NSRange(location: 1, length: 0))
 
-        /// The command's cell keeps focus, ending with its selection active.
+        // The command's cell keeps focus, ending with its selection active.
         func assertSelection(inRow row: Int, _ name: String, file: StaticString = #filePath, line: UInt = #line) throws {
             layout(editor)
             RunLoop.current.run(until: Date())

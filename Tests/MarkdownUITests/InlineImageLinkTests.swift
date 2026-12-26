@@ -7,8 +7,8 @@
     @MainActor final class InlineImageLinkTests: XCTestCase {
         func testLoadedLinkedImageInRunningTextOpensItsLinkAndUnlinkedImageDoesNot() async throws {
             let opened = OpenedURLs()
-            let hostingView = NSHostingView(rootView:
-                MarkdownView("See [![badge](b.png)](https://ci.example/) and ![plain](p.png) status")
+            let hostingView = NSHostingView(
+                rootView: MarkdownView("See [![badge](b.png)](https://ci.example/) and ![plain](p.png) status")
                     .markdownInlineImageProvider(SquareImageProvider())
                     .environment(\.openURL, OpenURLAction { url in
                         opened.urls.append(url)

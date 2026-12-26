@@ -243,8 +243,8 @@
 
         func testHostedToolbarEnablesAfterAttachmentAndFormatsSelection() async throws {
             var document = MarkdownDocument(markdown: "hello")
-            let hostingView = NSHostingView(rootView:
-                MarkdownEditor(document: Binding(get: { document }, set: { document = $0 }))
+            let hostingView = NSHostingView(
+                rootView: MarkdownEditor(document: Binding(get: { document }, set: { document = $0 }))
                     .markdownEditorShowsFormattingToolbar(true)
             )
             let window = NSWindow(
@@ -288,8 +288,8 @@
         }
 
         func testCommandKOpensTheLinkDialogEvenWithoutTheToolbar() async throws {
-            let hostingView = NSHostingView(rootView:
-                MarkdownEditor(document: .constant(MarkdownDocument(markdown: "hello")))
+            let hostingView = NSHostingView(
+                rootView: MarkdownEditor(document: .constant(MarkdownDocument(markdown: "hello")))
                     .markdownEditorShowsFormattingToolbar(false)
             )
             let window = NSWindow(
@@ -320,8 +320,8 @@
         }
 
         func testLinkDialogShowsTheDestinationAndTitleOfTheLinkAtTheSelection() async throws {
-            let hostingView = NSHostingView(rootView:
-                MarkdownEditor(document: .constant(MarkdownDocument(markdown: #"a [link](/old "Old title") b"#)))
+            let hostingView = NSHostingView(
+                rootView: MarkdownEditor(document: .constant(MarkdownDocument(markdown: #"a [link](/old "Old title") b"#)))
             )
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
@@ -392,8 +392,8 @@
 
         func testHostedToolbarControlsHaveDescriptiveAccessibilityLabels() async throws {
             var document = MarkdownDocument(markdown: "hello")
-            let hostingView = NSHostingView(rootView:
-                MarkdownEditor(document: Binding(get: { document }, set: { document = $0 }))
+            let hostingView = NSHostingView(
+                rootView: MarkdownEditor(document: Binding(get: { document }, set: { document = $0 }))
                     .markdownEditorShowsFormattingToolbar(true)
             )
             let window = NSWindow(

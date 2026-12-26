@@ -34,7 +34,7 @@ import Foundation
     }
 
     /// Supports an `if` without `else`, changing nothing when the condition is false.
-    public static func buildOptional(_ component: (some TextStyle)?) -> some TextStyle {
+    public static func buildOptional(_ component: some TextStyle?) -> some TextStyle {
         component
     }
 

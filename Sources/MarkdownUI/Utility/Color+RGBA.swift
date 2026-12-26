@@ -25,11 +25,11 @@ public extension Color {
                     switch traitCollection.userInterfaceStyle {
                         case .unspecified,
                              .light:
-                            return UIColor(light())
+                            UIColor(light())
                         case .dark:
-                            return UIColor(dark())
+                            UIColor(dark())
                         @unknown default:
-                            return UIColor(light())
+                            UIColor(light())
                     }
                 }
             )

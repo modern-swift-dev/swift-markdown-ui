@@ -99,7 +99,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
     /// Owns an image attachment's request for its native views, retaining a completed image
     /// across detach/reattach cycles.
     @MainActor final class MarkdownImageViewLoader {
-        let provider: (any MarkdownEditorImageProvider)?
+        let provider: any MarkdownEditorImageProvider?
         let url: URL?
         /// The rule redirects must follow. A blocked URL has no provider.
         let rule: ImageURLRule
@@ -108,7 +108,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
         /// The views waiting for the request in progress, by identity.
         private var waiting: [ObjectIdentifier: @MainActor (MarkdownEditorPlatformImage) -> Void] = [:]
 
-        init(provider: (any MarkdownEditorImageProvider)?, url: URL?, rule: ImageURLRule = .allowAll) {
+        init(provider: any MarkdownEditorImageProvider?, url: URL?, rule: ImageURLRule = .allowAll) {
             self.provider = provider
             self.url = url
             self.rule = rule
@@ -173,7 +173,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
 
         nonisolated init() {}
 
-        func loader(provider: (any MarkdownEditorImageProvider)?, url: URL?, rule: ImageURLRule) -> MarkdownImageViewLoader {
+        func loader(provider: any MarkdownEditorImageProvider?, url: URL?, rule: ImageURLRule) -> MarkdownImageViewLoader {
             if let loader, loader.provider === provider, loader.url == url {
                 return loader
             }
@@ -204,7 +204,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
         /// Base URL used to resolve relative image destinations.
         public let baseURL: URL?
         /// Optional asynchronous loader for the resolved URL.
-        public let imageProvider: (any MarkdownEditorImageProvider)?
+        public let imageProvider: any MarkdownEditorImageProvider?
         /// Callback invoked when a native view changes the image metadata.
         public var onChange: ((MarkdownImageMetadata) -> Void)?
         /// The editor path reported by `onChange`, updated when earlier blocks change.
@@ -213,7 +213,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
         var imageLoadingPolicy = MarkdownEditorImageLoadingPolicy.allowAll
 
         /// The provider native views may request ``resolvedURL`` from, or `nil` when the policy blocks it.
-        var permittedImageProvider: (any MarkdownEditorImageProvider)? {
+        var permittedImageProvider: any MarkdownEditorImageProvider? {
             guard let url = resolvedURL, !imageLoadingPolicy.allows(url) else {
                 return imageProvider
             }
@@ -233,7 +233,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
         public init(
             metadata: MarkdownImageMetadata,
             baseURL: URL? = nil,
-            imageProvider: (any MarkdownEditorImageProvider)? = nil,
+            imageProvider: any MarkdownEditorImageProvider? = nil,
             onChange: ((MarkdownImageMetadata) -> Void)? = nil
         ) {
             self.metadata = metadata

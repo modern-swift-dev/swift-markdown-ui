@@ -39,6 +39,7 @@ enum SnapshotTestSupport {
 }
 
 #if os(macOS)
+    @MainActor
     extension Snapshotting where Value: SwiftUI.View, Format == NSImage {
         /// Hosts the view in a window at a fixed size, lets it settle for 0.2 seconds, and draws the hosting view at 2x.
         ///
@@ -47,7 +48,7 @@ enum SnapshotTestSupport {
         ///
         /// Images must match exactly. On macOS the library's perceptual comparison raises an Objective-C
         /// exception (`-[NSConcreteValue CGRectValue]`) instead of reporting a mismatch.
-        @MainActor static func windowImage(
+        static func windowImage(
             width: CGFloat,
             height: CGFloat
         ) -> Snapshotting {

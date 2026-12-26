@@ -94,8 +94,7 @@ public struct TextTable: MarkdownContentProtocol {
         let columnAlignments = tableColumns.map(\.alignment)
             .map(RawTableColumnAlignment.init)
         let header = RawTableRow(
-            cells:
-            tableColumns
+            cells: tableColumns
                 .map(\.title.inlines)
                 .map(RawTableCell.init)
         )

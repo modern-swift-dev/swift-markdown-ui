@@ -248,7 +248,7 @@
                 let undoManager = try XCTUnwrap(editor.undoManager)
                 undoManager.groupsByEvent = false
                 defer { undoManager.groupsByEvent = true }
-                /// Each input method step is a separate event, with its own undo group.
+                // Each input method step is a separate event, with its own undo group.
                 func event(_ action: () -> Void) {
                     undoManager.beginUndoGrouping()
                     action()
@@ -279,7 +279,7 @@
                 let original = editor.document
                 let start = caret(editor.projectedText)
                 let message = "\(markdown) at \(start)"
-                /// The document with a paragraph of typed text where typed text starts one.
+                // The document with a paragraph of typed text where typed text starts one.
                 func typed(_ text: String) -> MarkdownDocument {
                     var blocks = original.blocks
                     blocks.insert(.paragraph([.text(text)]), at: index)
@@ -289,7 +289,7 @@
                 let undoManager = try XCTUnwrap(editor.undoManager)
                 undoManager.groupsByEvent = false
                 defer { undoManager.groupsByEvent = true }
-                /// Each key press is a separate event, with its own undo group.
+                // Each key press is a separate event, with its own undo group.
                 func event(_ action: () -> Void) {
                     undoManager.beginUndoGrouping()
                     action()

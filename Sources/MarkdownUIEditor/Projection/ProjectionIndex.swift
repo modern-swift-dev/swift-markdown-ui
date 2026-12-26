@@ -677,7 +677,7 @@ struct ProjectionIndex {
             index -= 1
         }
         index = low
-        while index < segments.count && location(segments[index]) <= offset {
+        while index < segments.count, location(segments[index]) <= offset {
             let candidate = segments[index]
             let end = location(candidate) + length(candidate)
             if offset <= end {

@@ -9,10 +9,12 @@
         func testCodeBlockCollectsTextStyleOnce() {
             let style = CountingStyle()
             let highlighter = HighlightedCode()
-            let host = NSHostingView(rootView: CodeBlockView(fenceInfo: "swift", content: "let x = 1\n")
-                .markdownTheme(Theme())
-                .markdownCodeSyntaxHighlighter(highlighter)
-                .markdownTextStyle { style })
+            let host = NSHostingView(
+                rootView: CodeBlockView(fenceInfo: "swift", content: "let x = 1\n")
+                    .markdownTheme(Theme())
+                    .markdownCodeSyntaxHighlighter(highlighter)
+                    .markdownTextStyle { style }
+            )
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
                 styleMask: [.borderless], backing: .buffered, defer: false

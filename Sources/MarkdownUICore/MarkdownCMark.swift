@@ -130,7 +130,7 @@ private enum TaskListSyntaxExtension {
             let marker = input[start + 1]
             guard marker == 0x20 || marker == 0x78 || marker == 0x58,
                   let canonical = cmark_syntax_extension_get_private(syntaxExtension)?
-                  .assumingMemoryBound(to: cmark_syntax_extension.self) else {
+                      .assumingMemoryBound(to: cmark_syntax_extension.self) else {
                 return nil
             }
             cmark_node_set_syntax_extension(parent, canonical)
