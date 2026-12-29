@@ -199,6 +199,8 @@ public struct MarkdownContent: Equatable, MarkdownContentProtocol {
     }
 
     /// Renders this Markdown content value as plain text.
+    ///
+    /// Each row of a table is a line of text with tabs between the cells.
     public func renderPlainText() -> String {
         let result = self.blocks.renderPlainText()
         return result.hasSuffix("\n") ? String(result.dropLast()) : result

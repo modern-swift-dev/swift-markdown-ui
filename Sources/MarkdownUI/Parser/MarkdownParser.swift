@@ -109,7 +109,7 @@ extension [BlockNode] {
     }
 
     func renderPlainText() -> String {
-        UnsafeNode.makeDocument(self.replacingBreaksInTables()) { document in
+        UnsafeNode.makeDocument(self.removingMarkdownSyntax()) { document in
             document.prepareForPlainTextRendering()
             guard let buffer = cmark_render_plaintext(document, CMARK_OPT_DEFAULT, 0) else {
                 return ""
@@ -121,6 +121,7 @@ extension [BlockNode] {
 
     func renderHTML() -> String {
         UnsafeNode.makeDocument(self.replacingBreaksInTables()) { document in
+            document.prepareForHTMLRendering()
             guard let buffer = cmark_render_html(document, CMARK_OPT_DEFAULT, nil) else {
                 return ""
             }
@@ -139,17 +140,55 @@ private extension [BlockNode] {
                 return [block]
             }
             let newRows = rows.map { row in
-                RawTableRow(cells: row.cells.map { cell in
-                    RawTableCell(content: cell.content.rewrite { inline in
-                        switch inline {
-                            case .softBreak,
-                                 .lineBreak: [.text(" ")]
-                            default: [inline]
-                        }
-                    })
-                })
+                RawTableRow(cells: row.cells.map { RawTableCell(content: $0.content.replacingBreaks()) })
             }
             return [.table(columnAlignments: columnAlignments, rows: newRows)]
+        }
+    }
+
+    /// Replaces the content that cmark writes with Markdown syntax in plain text.
+    ///
+    /// The rows of a table become lines of text with tabs between the cells, and struck text loses its tildes.
+    func removingMarkdownSyntax() -> [BlockNode] {
+        self.rewrite { (block: BlockNode) -> [BlockNode] in
+            guard case let .table(_, rows) = block else {
+                return [block]
+            }
+            let lines = rows.map { row in
+                let cells = row.cells.map { $0.content.removingHTML().replacingBreaks() }
+                let line = [InlineNode](cells.joined(separator: [.text("\t")]))
+                // cmark merges line breaks that have nothing between them.
+                return line.renderPlainText().isEmpty ? [.text(" ")] : line
+            }
+            return [.paragraph(content: [InlineNode](lines.joined(separator: [.lineBreak])))]
+        }
+        .rewrite { (inline: InlineNode) -> [InlineNode] in
+            guard case let .strikethrough(children) = inline else {
+                return [inline]
+            }
+            return children
+        }
+    }
+}
+
+private extension [InlineNode] {
+    func replacingBreaks() -> [InlineNode] {
+        self.rewrite { inline in
+            switch inline {
+                case .softBreak,
+                     .lineBreak: [.text(" ")]
+                default: [inline]
+            }
+        }
+    }
+
+    /// Removes the HTML, but keeps `<br>` tags, the only line breaks that Markdown has in table cells.
+    func removingHTML() -> [InlineNode] {
+        self.rewrite { inline in
+            guard case let .html(html) = inline else {
+                return [inline]
+            }
+            return HTMLTag(html)?.name.lowercased() == "br" ? [.lineBreak] : []
         }
     }
 }
@@ -331,6 +370,75 @@ private extension UnsafeNode {
         for child in self.children {
             child.prepareForPlainTextRendering()
         }
+    }
+
+    /// cmark writes no tags for table cells that its parser didn't make, and has no setter for their
+    /// column. So this replaces tables with custom nodes, which write the tags they are given.
+    func prepareForHTMLRendering() {
+        for child in self.children {
+            switch child.nodeType {
+                case .blockquote,
+                     .list,
+                     .item,
+                     .taskListItem:
+                    child.prepareForHTMLRendering()
+                case .table:
+                    if let table = child.makeHTMLTable() {
+                        cmark_node_replace(child, table)
+                        cmark_node_free(child)
+                    }
+                default:
+                    // Other blocks cannot contain tables.
+                    break
+            }
+        }
+    }
+
+    /// Moves the contents of this table's cells to a new custom block.
+    private func makeHTMLTable() -> UnsafeNode? {
+        guard let table = UnsafeNode.makeCustom(CMARK_NODE_CUSTOM_BLOCK, start: "<table>", end: "</table>"),
+              let head = UnsafeNode.makeCustom(CMARK_NODE_CUSTOM_BLOCK, start: "<thead>", end: "</thead>"),
+              let body = UnsafeNode.makeCustom(CMARK_NODE_CUSTOM_BLOCK, start: "<tbody>", end: "</tbody>") else {
+            return nil
+        }
+        let alignments = self.tableAlignments
+        for row in self.children {
+            let isHeader = cmark_gfm_extensions_get_table_row_is_header(row) != 0
+            let tag = isHeader ? "th" : "td"
+            guard let htmlRow = UnsafeNode.makeCustom(CMARK_NODE_CUSTOM_BLOCK, start: "<tr>", end: "</tr>") else {
+                continue
+            }
+            cmark_node_append_child(isHeader ? head : body, htmlRow)
+            for (cell, alignment) in zip(row.children, alignments) {
+                let start = "<\(tag)\(alignment.htmlAttribute)>"
+                // An inline adds no line breaks around the content.
+                guard let htmlCell = UnsafeNode.makeCustom(CMARK_NODE_CUSTOM_INLINE, start: start, end: "</\(tag)>\n") else {
+                    continue
+                }
+                cmark_node_append_child(htmlRow, htmlCell)
+                for inline in cell.children {
+                    cmark_node_append_child(htmlCell, inline)
+                }
+            }
+        }
+        for section in [head, body] {
+            if cmark_node_first_child(section) == nil {
+                cmark_node_free(section)
+            } else {
+                cmark_node_append_child(table, section)
+            }
+        }
+        return table
+    }
+
+    /// Creates a node that writes the given HTML, which must be safe, around its children.
+    private static func makeCustom(_ type: cmark_node_type, start: String, end: String) -> UnsafeNode? {
+        guard let node = cmark_node_new(type) else {
+            return nil
+        }
+        cmark_node_set_on_enter(node, start)
+        cmark_node_set_on_exit(node, end)
+        return node
     }
 
     var nodeType: NodeType {
@@ -688,6 +796,17 @@ struct TopLevelBlockSpan: Equatable {
                 index += 1
             }
             return starts
+        }
+    }
+}
+
+private extension RawTableColumnAlignment {
+    var htmlAttribute: String {
+        switch self {
+            case .none: ""
+            case .left: " align=\"left\""
+            case .center: " align=\"center\""
+            case .right: " align=\"right\""
         }
     }
 }

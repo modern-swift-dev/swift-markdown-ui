@@ -167,6 +167,162 @@ final class MarkdownWriterTests: XCTestCase {
         XCTAssertTrue(content.renderHTML().contains("a b <strong>c d</strong>"), content.renderHTML())
     }
 
+    func testHTMLTableCellsHaveTagsAndTheAlignmentOfTheirColumn() {
+        let html = """
+        <table>
+        <thead>
+        <tr>
+        <th>a</th>
+        <th align="left">b</th>
+        <th align="center">c</th>
+        <th align="right">d</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr>
+        <td>1</td>
+        <td align="left">2</td>
+        <td align="center">3</td>
+        <td align="right">4</td>
+        </tr>
+        <tr>
+        <td>5</td>
+        <td align="left"></td>
+        <td align="center"></td>
+        <td align="right"></td>
+        </tr>
+        </tbody>
+        </table>
+
+        """
+        let parsed = MarkdownContent("| a | b | c | d |\n| - | :- | :-: | -: |\n| 1 | 2 | 3 | 4 | 5 |\n| 5 |")
+        let built = MarkdownContent {
+            TextTable([["1", "2", "3", "4"], ["5", "", "", ""]]) {
+                TextTableColumn<[String]>(title: "a", value: \.[0])
+                TextTableColumn(alignment: .leading, title: "b", value: \.[1])
+                TextTableColumn(alignment: .center, title: "c", value: \.[2])
+                TextTableColumn(alignment: .trailing, title: "d", value: \.[3])
+            }
+        }
+        XCTAssertEqual(parsed.renderHTML(), html)
+        XCTAssertEqual(built.renderHTML(), html)
+    }
+
+    func testHTMLTableCellsKeepStylesAndStaySafe() throws {
+        let parsed = MarkdownContent(
+            "| h |\n| - |\n| ***a*** ~~b *c*~~ `<d>` [e](https://e.com/?a&b \"\\\"t\\\"\") |\n| \\<script> <b>f</b> [g](javascript:h) |"
+        )
+        let cells = """
+        <td><em><strong>a</strong></em> <del>b <em>c</em></del> <code>&lt;d&gt;</code> \
+        <a href="https://e.com/?a&amp;b" title="&quot;t&quot;">e</a></td>
+        </tr>
+        <tr>
+        <td>&lt;script&gt; <!-- raw HTML omitted -->f<!-- raw HTML omitted --> <a href="">g</a></td>
+        """
+        XCTAssertTrue(parsed.renderHTML().contains(cells), parsed.renderHTML())
+
+        let script = try XCTUnwrap(URL(string: "javascript:h"))
+        let built = MarkdownContent {
+            TextTable(["</td><script>"]) {
+                TextTableColumn(title: "<h>", value: \.self)
+                TextTableColumn<String>(title: "i") { _ in InlineLink("g", destination: script) }
+            }
+        }
+        XCTAssertTrue(built.renderHTML().contains("<th>&lt;h&gt;</th>"), built.renderHTML())
+        XCTAssertTrue(built.renderHTML().contains("<td>&lt;/td&gt;&lt;script&gt;</td>\n<td><a href=\"\">g</a></td>"), built.renderHTML())
+    }
+
+    func testHTMLTablesInsideOtherBlocksHaveCells() {
+        XCTAssertTrue(
+            MarkdownContent("- [x] | a |\n  | - |").renderHTML().contains("disabled=\"\" /> \n<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>")
+        )
+        XCTAssertEqual(MarkdownContent("> 1. b\n>\n>    | a |\n>    | -: |").renderHTML(), """
+        <blockquote>
+        <ol>
+        <li>
+        <p>b</p>
+        <table>
+        <thead>
+        <tr>
+        <th align="right">a</th>
+        </tr>
+        </thead>
+        </table>
+        </li>
+        </ol>
+        </blockquote>
+
+        """)
+    }
+
+    func testPlainTextHasNoTableSyntax() {
+        let text = "before\n\na\tb\n1|2\tc d e\n3\t\n\nafter"
+        let parsed = MarkdownContent("before\n\n| a | b |\n| :- | -: |\n| 1\\|2 | *c* ~~d **e**~~ | f |\n| 3 |\n\nafter")
+        let built = MarkdownContent {
+            "before"
+            TextTable([["1|2", "c", "d ", "e"], ["3", "", "", ""]]) {
+                TextTableColumn<[String]>(alignment: .leading, title: "a", value: \.[0])
+                TextTableColumn(alignment: .trailing, title: "b") { row in
+                    if row[1].isEmpty {
+                        ""
+                    } else {
+                        Emphasis(row[1])
+                        " "
+                        Strikethrough { row[2]; Strong(row[3]) }
+                    }
+                }
+            }
+            "after"
+        }
+        XCTAssertEqual(parsed.renderPlainText(), text)
+        XCTAssertEqual(built.renderPlainText(), text)
+    }
+
+    func testPlainTextKeepsALineForTableRowsWithoutText() {
+        for cell in ["", "<i></i>", "![](a.png)", "**![](a.png)**<!-- b -->"] {
+            XCTAssertEqual(MarkdownContent("| a |\n| - |\n| \(cell) |\n| \(cell) |\n| b |").renderPlainText(), "a\n \n \nb", cell)
+            XCTAssertEqual(MarkdownContent("| \(cell) |\n| - |\n| 1 |").renderPlainText(), " \n1", cell)
+        }
+        let built = MarkdownContent {
+            "before"
+            TextTable([""]) { TextTableColumn(title: "", value: \.self) }
+            "after"
+        }
+        XCTAssertEqual(built.renderPlainText(), "before\n\n \n \n\nafter")
+        XCTAssertEqual(MarkdownContent(built.renderMarkdown()).renderPlainText(), built.renderPlainText())
+    }
+
+    func testPlainTextTableRowsFollowTheIndentOfTheirList() {
+        XCTAssertEqual(
+            MarkdownContent("1. [x] done\n2. | a | b |\n   | - | - |\n   | c | d |\n3. e").renderPlainText(),
+            "1.  [x] done\n2.  a\tb\n    c\td\n3.  e"
+        )
+        XCTAssertEqual(
+            MarkdownContent { TaskList { TaskListItem { TextTable(["c"]) { TextTableColumn(title: "a", value: \.self) } } } }.renderPlainText(),
+            "- [ ] a\n  c"
+        )
+    }
+
+    func testPlainTextKeepsLineBreaksInTableCellsAsSpaces() {
+        for tag in ["<br />", "<br>", "<BR/>"] {
+            XCTAssertEqual(MarkdownContent("| h |\n| - |\n| a\(tag)**b\(tag)c** <i>d</i> |").renderPlainText(), "h\na b c d", tag)
+        }
+        let built = MarkdownContent {
+            TextTable(["a"]) { TextTableColumn<String>(title: "h") { $0; LineBreak(); Strong { "b"; SoftBreak(); "c" }; " d" } }
+        }
+        XCTAssertEqual(built.renderPlainText(), "h\na b c d")
+    }
+
+    func testPlainTextHasNoStrikethroughSyntax() {
+        XCTAssertEqual(MarkdownContent("a ~~b~~ *c*").renderPlainText(), "a b c")
+        XCTAssertEqual(
+            MarkdownContent("# ~~a *b*~~\n\n- **c ~~d `e`~~**\n- [ ] [~~f~~](g)\n\n> ~~h~~ i ~ j").renderPlainText(),
+            "a b\n\n  - c d e\n- [ ] f\n\nh i ~ j"
+        )
+        let built = MarkdownContent { Paragraph { "a "; Strikethrough { "b "; Emphasis { Strikethrough("c") } }; Code("~~d~~") } }
+        XCTAssertEqual(built.renderPlainText(), "a b c~~d~~")
+    }
+
     func testListWithATableWithoutRowsIsLoose() {
         assertRoundTrips(MarkdownContent {
             BulletedList {
