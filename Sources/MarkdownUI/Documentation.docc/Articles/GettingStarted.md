@@ -242,6 +242,26 @@ Downloads use a dedicated URL session with its own HTTP cache, limited to 20 MB 
 and 200 MB on disk. A download fails when it takes longer than 22 seconds, or when no data
 arrives for 15 seconds. The time it waits for its turn doesn't count.
 
+### Showing wide tables
+
+Table columns shrink to fit the available width until their text would disappear. A table
+that needs more space continues past the trailing edge of the Markdown view. To let people
+reach every column, scroll the table in your table style:
+
+```swift
+MarkdownView(markdownString)
+  .markdownBlockStyle(\.table) { configuration in
+    ScrollView(.horizontal) {
+      configuration.label
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+```
+
+Inside a horizontal scroll view, cells keep their text on one line. The `fixedSize` modifier
+keeps the last rows from being cut off. To export every column of a very wide table with
+`ImageRenderer`, leave the width of its `proposedSize` unspecified, which is the default.
+
 ### Rendering long or streaming documents
 
 ``MarkdownView`` renders blocks eagerly by default, so every update lays out the whole

@@ -1,6 +1,11 @@
 import CoreGraphics
 import SwiftUI
 import XCTest
+#if os(macOS)
+    import AppKit
+#elseif os(iOS)
+    import UIKit
+#endif
 
 /// Renders SwiftUI views to bitmaps so tests can assert on size and pixels on every platform.
 @MainActor enum RenderedImage {
@@ -89,3 +94,83 @@ extension RenderedImage {
         return image.width == 0 || image.height == 0
     }
 }
+
+/// The pixels of an image, for tests that look for what was drawn where.
+struct Bitmap {
+    let width: Int
+    let height: Int
+    private let bytes: [UInt8]
+
+    @MainActor init(_ image: CGImage) throws {
+        self.width = image.width
+        self.height = image.height
+        self.bytes = try RenderedImage.bytes(of: image)
+    }
+
+    func rgb(_ x: Int, _ y: Int) -> [UInt8] {
+        let offset = (y * self.width + x) * 4
+        return Array(self.bytes[offset ..< offset + 3])
+    }
+
+    /// The columns of `x` with a dark pixel in the rows `y`.
+    func ink(_ x: Range<Int>, _ y: Range<Int>) -> [Int] {
+        x.filter { column in y.contains { self.rgb(column, $0)[0] < 128 } }
+    }
+
+    /// The number of dark pixels.
+    var inkCount: Int {
+        (0 ..< self.width * self.height).count { self.bytes[$0 * 4] < 128 && self.bytes[$0 * 4 + 3] > 128 }
+    }
+}
+
+#if os(macOS) || os(iOS)
+    extension RenderedImage {
+        /// Hosts a view in a window on a white background, lets it settle, and draws it at scale 1.
+        static func hosted(_ view: some View, width: CGFloat, height: CGFloat) async throws -> Bitmap {
+            let size = CGSize(width: width, height: height)
+            let root = view
+                .frame(width: width, height: height, alignment: .topLeading)
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+            #if os(macOS)
+                let host = NSHostingView(rootView: root)
+                let window = NSWindow(
+                    contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false
+                )
+                window.contentView = host
+                defer { window.contentView = nil }
+                for _ in 0 ..< 5 {
+                    host.layoutSubtreeIfNeeded()
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                let representation = try XCTUnwrap(NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: Int(width), pixelsHigh: Int(height), bitsPerSample: 8,
+                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+                ))
+                representation.size = size
+                host.cacheDisplay(in: host.bounds, to: representation)
+                return try Bitmap(XCTUnwrap(representation.cgImage))
+            #else
+                let controller = UIHostingController(rootView: root.ignoresSafeArea())
+                let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+                window.rootViewController = controller
+                window.isHidden = false
+                defer {
+                    window.isHidden = true
+                    window.rootViewController = nil
+                }
+                for _ in 0 ..< 5 {
+                    controller.view.layoutIfNeeded()
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                    // Drawing the view hierarchy needs a host app, which the test bundle doesn't have.
+                    window.layer.render(in: context.cgContext)
+                }
+                return try Bitmap(XCTUnwrap(image.cgImage))
+            #endif
+        }
+    }
+#endif

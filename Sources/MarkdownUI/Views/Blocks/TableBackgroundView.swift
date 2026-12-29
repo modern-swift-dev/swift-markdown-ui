@@ -16,13 +16,16 @@ struct TableBackgroundView: View {
                     ForEach(0 ..< self.tableBounds.columnCount, id: \.self) { column in
                         let bounds = self.tableBounds.bounds(forRow: row, column: column)
 
-                        Rectangle()
-                            .fill(background(row, column))
-                            .offset(x: bounds.minX, y: bounds.minY)
-                            .frame(width: bounds.width, height: bounds.height)
+                        if !bounds.isNull {
+                            Rectangle()
+                                .fill(background(row, column))
+                                .offset(x: bounds.minX, y: bounds.minY)
+                                .frame(width: bounds.width, height: bounds.height)
+                        }
                     }
                 }
             }
+            .tableDecorationFrame()
         } else {
             // Keep a concrete view so tableDecoration can publish its resolved bounds
             // preference for border rendering, even without cell backgrounds.

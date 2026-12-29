@@ -11,10 +11,12 @@ struct TableBounds: Sendable {
 
     let bounds: CGRect
 
-    private let rows: [(minY: CGFloat, height: CGFloat)]
-    private let columns: [(minX: CGFloat, width: CGFloat)]
-    private let columnExtent: (minX: CGFloat, maxX: CGFloat)
-    private let rowExtent: (minY: CGFloat, maxY: CGFloat)
+    /// The vertical extent of each row, or `nil` for a row without cells.
+    private let rows: [Extent?]
+    /// The horizontal extent of each column, or `nil` for a column without cells.
+    private let columns: [Extent?]
+    private let rowsExtent: Extent?
+    private let columnsExtent: Extent?
 
     fileprivate init(
         rowCount: Int,
@@ -33,14 +35,8 @@ struct TableBounds: Sendable {
         bounds: CGRect,
         cellBounds: (_ row: Int, _ column: Int) -> CGRect?
     ) {
-        var rows = Array(
-            repeating: (minY: CGFloat.greatestFiniteMagnitude, height: CGFloat(0)),
-            count: rowCount
-        )
-        var columns = Array(
-            repeating: (minX: CGFloat.greatestFiniteMagnitude, width: CGFloat(0)),
-            count: columnCount
-        )
+        var rows = [Extent?](repeating: nil, count: rowCount)
+        var columns = [Extent?](repeating: nil, count: columnCount)
 
         for row in 0 ..< rowCount {
             for column in 0 ..< columnCount {
@@ -48,54 +44,64 @@ struct TableBounds: Sendable {
                     continue
                 }
 
-                rows[row].minY = min(rows[row].minY, bounds.minY)
-                rows[row].height = max(rows[row].height, bounds.height)
+                let vertical = Extent(min: bounds.minY, length: bounds.height)
+                rows[row] = rows[row]?.fitting(vertical) ?? vertical
 
-                columns[column].minX = min(columns[column].minX, bounds.minX)
-                columns[column].width = max(columns[column].width, bounds.width)
+                let horizontal = Extent(min: bounds.minX, length: bounds.width)
+                columns[column] = columns[column]?.fitting(horizontal) ?? horizontal
             }
         }
 
         self.bounds = bounds
         self.rows = rows
         self.columns = columns
-        self.columnExtent = columns.reduce((minX: CGFloat.greatestFiniteMagnitude, maxX: -CGFloat.greatestFiniteMagnitude)) {
-            (min($0.minX, $1.minX), max($0.maxX, $1.minX + $1.width))
-        }
-        self.rowExtent = rows.reduce((minY: CGFloat.greatestFiniteMagnitude, maxY: -CGFloat.greatestFiniteMagnitude)) {
-            (min($0.minY, $1.minY), max($0.maxY, $1.minY + $1.height))
-        }
+        self.rowsExtent = Extent(containing: rows.compactMap(\.self))
+        self.columnsExtent = Extent(containing: columns.compactMap(\.self))
     }
 
+    /// The bounds of a cell, or `CGRect.null` if its row or column has no cells.
     func bounds(forRow row: Int, column: Int) -> CGRect {
-        CGRect(
-            origin: .init(x: self.columns[column].minX, y: self.rows[row].minY),
-            size: .init(width: self.columns[column].width, height: self.rows[row].height)
-        )
+        CGRect(horizontal: self.columns[column], vertical: self.rows[row])
     }
 
+    /// The bounds of a row, or `CGRect.null` if it has no cells.
     func bounds(forRow row: Int) -> CGRect {
-        guard !self.columns.isEmpty else {
-            return .null
-        }
-        return CGRect(
-            x: self.columnExtent.minX,
-            y: self.rows[row].minY,
-            width: self.columnExtent.maxX - self.columnExtent.minX,
-            height: self.rows[row].height
-        )
+        CGRect(horizontal: self.columnsExtent, vertical: self.rows[row])
     }
 
+    /// The bounds of a column, or `CGRect.null` if it has no cells.
     func bounds(forColumn column: Int) -> CGRect {
-        guard !self.rows.isEmpty else {
-            return .null
+        CGRect(horizontal: self.columns[column], vertical: self.rowsExtent)
+    }
+}
+
+/// The range that a row or column covers along one axis.
+private struct Extent {
+    var min: CGFloat
+    var length: CGFloat
+
+    /// The extent of a row or column that also has a cell with another extent.
+    func fitting(_ other: Extent) -> Extent {
+        Extent(min: Swift.min(self.min, other.min), length: Swift.max(self.length, other.length))
+    }
+}
+
+private extension Extent {
+    init?(containing extents: [Extent]) {
+        guard let min = extents.map(\.min).min(), let max = extents.map({ $0.min + $0.length }).max() else {
+            return nil
         }
-        return CGRect(
-            x: self.columns[column].minX,
-            y: self.rowExtent.minY,
-            width: self.columns[column].width,
-            height: self.rowExtent.maxY - self.rowExtent.minY
-        )
+        self.init(min: min, length: max - min)
+    }
+}
+
+private extension CGRect {
+    init(horizontal: Extent?, vertical: Extent?) {
+        if let horizontal, let vertical {
+            self.init(x: horizontal.min, y: vertical.min, width: horizontal.length, height: vertical.length)
+        } else {
+            self = .null
+        }
     }
 }
 
@@ -134,6 +140,15 @@ extension View {
             }
             // Resolved coordinates belong to this table, not an enclosing decoration.
             .transformPreference(ResolvedTableBoundsPreference.self) { $0 = nil }
+    }
+
+    /// Fills the table so that offsets place views at resolved bounds.
+    ///
+    /// Resolved bounds are measured from the left edge in every layout direction.
+    func tableDecorationFrame() -> some View {
+        self
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.layoutDirection, .leftToRight)
     }
 }
 

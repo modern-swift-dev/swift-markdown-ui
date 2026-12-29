@@ -44,14 +44,11 @@ public extension TableBorderSelector {
     /// A table border selector that selects the inside horizontal borders of a table.
     static var insideHorizontalBorders: TableBorderSelector {
         TableBorderSelector(components: [.insideHorizontal]) { tableBounds, borderWidth in
-            guard tableBounds.rowCount > 1, tableBounds.columnCount > 0 else {
-                return []
-            }
-            return (0 ..< tableBounds.rowCount - 1)
-                .map {
-                    tableBounds.bounds(forRow: $0)
-                        .insetBy(dx: -borderWidth, dy: -borderWidth)
-                }
+            (0 ..< tableBounds.rowCount)
+                .map { tableBounds.bounds(forRow: $0) }
+                .filter { !$0.isNull }
+                .dropLast()
+                .map { $0.insetBy(dx: -borderWidth, dy: -borderWidth) }
                 .map {
                     CGRect(
                         origin: .init(x: $0.minX, y: $0.maxY - borderWidth),
@@ -64,14 +61,13 @@ public extension TableBorderSelector {
     /// A table border selector that selects the inside vertical borders of a table.
     static var insideVerticalBorders: TableBorderSelector {
         TableBorderSelector(components: [.insideVertical]) { tableBounds, borderWidth in
-            guard tableBounds.columnCount > 1, tableBounds.rowCount > 0 else {
-                return []
-            }
-            return (0 ..< tableBounds.columnCount - 1)
-                .map {
-                    tableBounds.bounds(forColumn: $0)
-                        .insetBy(dx: -borderWidth, dy: -borderWidth)
-                }
+            (0 ..< tableBounds.columnCount)
+                .map { tableBounds.bounds(forColumn: $0) }
+                .filter { !$0.isNull }
+                // In right-to-left layouts the first column is the rightmost one.
+                .sorted { $0.minX < $1.minX }
+                .dropLast()
+                .map { $0.insetBy(dx: -borderWidth, dy: -borderWidth) }
                 .map {
                     CGRect(
                         origin: .init(x: $0.maxX - borderWidth, y: $0.minY),

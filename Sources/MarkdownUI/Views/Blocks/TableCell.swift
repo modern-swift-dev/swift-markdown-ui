@@ -7,12 +7,12 @@ import SwiftUI
     private let column: Int
     private let cell: RawTableCell
     private let width: CGFloat?
-    private let alignment: HorizontalAlignment
+    private let alignment: RawTableColumnAlignment
     private let boundsRow: Int
 
     init(
         row: Int, column: Int, cell: RawTableCell,
-        width: CGFloat? = nil, alignment: HorizontalAlignment = .center, boundsRow: Int? = nil
+        width: CGFloat? = nil, alignment: RawTableColumnAlignment, boundsRow: Int? = nil
     ) {
         self.row = row
         self.column = column
@@ -23,16 +23,25 @@ import SwiftUI
     }
 
     var body: some View {
-        self.tableCell.makeBody(
+        self.alignedCell
+            .frame(width: self.width, alignment: Alignment(horizontal: .init(self.alignment), vertical: .center))
+            .tableCellBounds(forRow: self.boundsRow, column: self.column)
+    }
+
+    @ViewBuilder private var alignedCell: some View {
+        let cell = self.tableCell.makeBody(
             configuration: .init(
                 row: self.row,
                 column: self.column,
                 label: .init(self.label),
-                content: .init(configurationBlock: .paragraph(content: cell.content))
+                content: .init(configurationBlock: .paragraph(content: self.cell.content))
             )
         )
-        .frame(width: self.width, alignment: Alignment(horizontal: self.alignment, vertical: .center))
-        .tableCellBounds(forRow: self.boundsRow, column: self.column)
+        if let textAlignment = TextAlignment(self.alignment) {
+            cell.multilineTextAlignment(textAlignment)
+        } else {
+            cell
+        }
     }
 
     @ViewBuilder private var label: some View {

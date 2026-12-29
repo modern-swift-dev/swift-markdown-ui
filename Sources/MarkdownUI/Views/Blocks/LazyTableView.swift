@@ -22,7 +22,8 @@ struct LazyTableView: View {
         .overlayPreferenceValue(LazyTableRowGeometryPreference.self) { geometries in
             GeometryReader { proxy in
                 let resolved = geometries.compactMapValues { geometry -> ResolvedLazyTableRowGeometry? in
-                    guard let anchor = geometry.anchor else {
+                    // A theme can remove every cell of a row.
+                    guard let anchor = geometry.anchor, !geometry.bounds.bounds(forRow: 0).isNull else {
                         return nil
                     }
                     return .init(bounds: geometry.bounds, origin: proxy[anchor].origin)
@@ -40,7 +41,7 @@ struct LazyTableView: View {
                 ForEach(self.columnWidths.indices, id: \.self) { column in
                     TableCell(
                         row: row, column: column, cell: self.rows[row].cells[column],
-                        width: self.columnWidths[column], alignment: .init(self.columnAlignments[column]),
+                        width: self.columnWidths[column], alignment: self.columnAlignments[column],
                         boundsRow: 0
                     )
                     .gridColumnAlignment(.init(self.columnAlignments[column]))
@@ -116,6 +117,10 @@ struct LazyTableView: View {
             offset += width + self.borderWidth
             let columnBounds = sample.map {
                 $0.bounds.bounds(forColumn: column).offsetBy(dx: $0.origin.x, dy: $0.origin.y)
+            }
+            // A theme can remove every cell of a column.
+            if columnBounds?.isNull == true {
+                return nil
             }
             return CGRect(
                 x: columnBounds?.minX ?? estimatedX,
