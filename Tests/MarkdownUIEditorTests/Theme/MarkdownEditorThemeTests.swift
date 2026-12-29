@@ -64,6 +64,54 @@ import XCTest
             theme.linkAttributes[.foregroundColor] as? PlatformColor
         )
     }
+
+    func testSourceAttributesStyleHTML() {
+        let theme = theme(sourceAttributes: [.foregroundColor: PlatformColor.orange])
+        for markdown in ["<div>", "a <b>", "# a <b>"] {
+            let text = MarkdownProjectionBuilder().build(document: MarkdownDocument(markdown: markdown), theme: theme).attributedString
+            let location = (text.string as NSString).range(of: "<").location
+            XCTAssertEqual(text.attribute(.foregroundColor, at: location, effectiveRange: nil) as? PlatformColor, .orange, markdown)
+        }
+    }
+
+    func testBoldTextAndHeadingsKeepTheFontFamily() throws {
+        for (name, bold, boldItalic) in [("Georgia", "Georgia-Bold", "Georgia-BoldItalic"), ("Menlo-Regular", "Menlo-Bold", "Menlo-BoldItalic")] {
+            let theme = try theme(bodyAttributes: [.font: XCTUnwrap(PlatformFont(name: name, size: 17))])
+            for (markdown, expected) in [("**a**", bold), ("***a***", boldItalic), ("# a", bold)] {
+                let text = MarkdownProjectionBuilder().build(document: MarkdownDocument(markdown: markdown), theme: theme).attributedString
+                XCTAssertEqual((text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont)?.fontName, expected, markdown)
+            }
+        }
+    }
+
+    #if canImport(UIKit)
+        func testBoldSystemFontsAreBoldInsteadOfSemibold() {
+            for (font, expected) in [
+                (UIFont.systemFont(ofSize: 17), UIFont.systemFont(ofSize: 17, weight: .bold)),
+                (.monospacedSystemFont(ofSize: 17, weight: .regular), .monospacedSystemFont(ofSize: 17, weight: .bold))
+            ] {
+                let text = MarkdownProjectionBuilder().build(
+                    document: MarkdownDocument(markdown: "**a**"),
+                    theme: theme(bodyAttributes: [.font: font])
+                ).attributedString
+                XCTAssertEqual((text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.fontName, expected.fontName)
+            }
+        }
+    #endif
+
+    private func theme(
+        bodyAttributes: [NSAttributedString.Key: Any] = [:],
+        sourceAttributes: [NSAttributedString.Key: Any] = [:]
+    ) -> MarkdownEditorTheme {
+        MarkdownEditorTheme(
+            bodyAttributes: bodyAttributes,
+            headingAttributes: [:],
+            codeAttributes: [:],
+            sourceAttributes: sourceAttributes,
+            linkAttributes: [:],
+            objectPlaceholderAttributes: [:]
+        )
+    }
 }
 
 /// The WCAG 2 contrast ratio between two sRGB colors.

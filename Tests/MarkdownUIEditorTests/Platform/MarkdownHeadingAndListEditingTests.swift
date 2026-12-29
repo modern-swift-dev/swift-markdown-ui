@@ -346,6 +346,25 @@
             }
         }
 
+        func testTextTypedIntoAnEmptyBlockHasItsStyleAtOnce() {
+            let styles: [MarkdownBlockStyle] = MarkdownHeadingLevel.allCases.map { .heading($0) } + [.code(info: nil), .paragraph]
+            for theme in [MarkdownEditorTheme.basic, .docC] {
+                for style in styles {
+                    let editor = MarkdownTextView.editing("", in: self)
+                    editor.editorTheme = theme
+                    editor.perform(.convertBlock(style))
+                    editor.type("Title")
+                    for key in [NSAttributedString.Key.font, .foregroundColor] {
+                        XCTAssertEqual(
+                            editor.markdownTextStorage.attribute(key, at: 0, effectiveRange: nil) as? NSObject,
+                            projection(of: editor).attribute(key, at: 0, effectiveRange: nil) as? NSObject,
+                            "\(style) \(key.rawValue)"
+                        )
+                    }
+                }
+            }
+        }
+
         func testTabIndentsAnItemVisibly() throws {
             for source in ["- a\n- b", "1. a\n2. b", "- [ ] a\n- [ ] b"] {
                 let editor = MarkdownTextView.editing(source, in: self)

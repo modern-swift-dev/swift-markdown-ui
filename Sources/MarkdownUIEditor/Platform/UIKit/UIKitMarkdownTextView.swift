@@ -231,10 +231,7 @@
 
         override public func insertText(_ text: String) {
             guard isHandlingNativeInput || markedTextRange == nil else {
-                // Inserting committed text over marked text would lose attributes that only the editor
-                // knows, such as a link's destination. Marked text keeps them.
-                super.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
-                unmarkText()
+                commitMarkedText(as: text)
                 return
             }
             applyEdit(replacing: selectedRange, with: text) {
@@ -547,6 +544,17 @@
         }
     }
 
+    extension UITextView {
+        /// Ends a composition with the text its input method commits.
+        ///
+        /// Inserting that text instead would replace the marked text without the editor's own attributes,
+        /// such as those of links and bold text.
+        func commitMarkedText(as text: String) {
+            setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+            unmarkText()
+        }
+    }
+
     /// Everything that positions task checkboxes in content coordinates.
     private struct TaskCheckboxPlacement: Equatable {
         var visibleRange: ProjectionUTF16Range
@@ -629,6 +637,7 @@
                 return
             }
             super.delegate = coordinator
+            linkTextAttributes = MarkdownEditorTheme.linkTextAttributes
             coordinator.observeUndoManager()
             NotificationCenter.default.addObserver(
                 self, selector: #selector(textStorageDidProcessEditing),

@@ -15,9 +15,9 @@ import Foundation
         public let headingAttributes: [MarkdownHeadingLevel: [NSAttributedString.Key: Any]]
         /// Attributes for rendered code content.
         public let codeAttributes: [NSAttributedString.Key: Any]
-        /// Attributes for source-like content, such as HTML and code markers.
+        /// Attributes for HTML blocks and inline HTML, which the editor shows as source.
         public let sourceAttributes: [NSAttributedString.Key: Any]
-        /// Attributes applied to linked text.
+        /// Attributes applied to linked text. macOS underlines links unless these include `underlineStyle`.
         public let linkAttributes: [NSAttributedString.Key: Any]
         /// Attributes for table and image placeholders when their native view is unavailable.
         public let objectPlaceholderAttributes: [NSAttributedString.Key: Any]

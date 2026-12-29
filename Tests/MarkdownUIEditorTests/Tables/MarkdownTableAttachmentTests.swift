@@ -745,6 +745,219 @@ import XCTest
         XCTAssertEqual(editor.document, typed)
     }
 
+    func testTypingNextToALinkInACell() throws {
+        let cases: [(source: String, location: Int, expected: String)] = [
+            ("[ab](/u) c", 0, "xy[ab](/u) c"),
+            ("[ab](/u) c", 1, "[axyb](/u) c"),
+            ("[ab](/u) c", 2, "[ab](/u)xy c"),
+            ("z[ab](/u)", 1, "zxy[ab](/u)"),
+            ("z[ab](/u)", 3, "z[ab](/u)xy"),
+            ("[a<br />b](/u) c [](/v)", 5, "[a<br />b](/u) cxy [](/v)")
+        ]
+        for (source, location, expected) in cases {
+            for (table, label) in [("| \(source) |\n| - |\n| z |", "Table header, column 1"), ("| z |\n| - |\n| \(source) |", "Table row 1, column 1")] {
+                let editor = MarkdownTextView(usingTextLayoutManager: true)
+                editor.document = MarkdownDocument(markdown: table)
+                let window = show(editor)
+                defer { hide(window) }
+                layout(editor)
+                let cell = try XCTUnwrap(cellView(label, in: editor))
+                focus(cell, selecting: NSRange(location: location, length: 0))
+                typeText("x", into: cell)
+                typeText("y", into: cell)
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: table.replacingOccurrences(of: source, with: expected)), table)
+            }
+        }
+    }
+
+    func testTypingOverALinkInACellKeepsTheLink() throws {
+        let editor = MarkdownTextView(usingTextLayoutManager: true)
+        editor.document = MarkdownDocument(markdown: "| z |\n| - |\n| x[ab](/u)y |")
+        let window = show(editor)
+        defer { hide(window) }
+        layout(editor)
+        let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+        focus(cell, selecting: NSRange(location: 1, length: 2))
+        typeText("c", into: cell)
+        typeText("d", into: cell)
+        XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| z |\n| - |\n| x[cd](/u)y |"))
+    }
+
+    func testLinkSetAtTheCaretInACellCoversEverythingTypedNext() throws {
+        let editor = MarkdownTextView(usingTextLayoutManager: true)
+        editor.document = MarkdownDocument(markdown: "| z |\n| - |\n| a |")
+        let window = show(editor)
+        defer { hide(window) }
+        layout(editor)
+        let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+        focus(cell, selecting: NSRange(location: 1, length: 0))
+        editor.perform(.setLink(destination: "/u", title: nil))
+        "bcd".forEach { typeText(String($0), into: cell) }
+        XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| z |\n| - |\n| a[bcd](/u) |"))
+
+        focus(cell, selecting: NSRange(location: 0, length: 0))
+        focus(cell, selecting: NSRange(location: 4, length: 0))
+        typeText("e", into: cell)
+        XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| z |\n| - |\n| a[bcd](/u)e |"))
+    }
+
+    func testUndoingTextTypedInACellKeepsTheLinkSetAtItsCaret() throws {
+        for (location, expected) in [(0, "[de](/u)zw"), (1, "z[de](/u)w"), (2, "zw[de](/u)")] {
+            for (label, table) in [("Table header, column 1", "| # |\n| - |\n| a |"), ("Table row 1, column 1", "| a |\n| - |\n| # |")] {
+                try closingWindows {
+                    let source = MarkdownDocument(markdown: table.replacingOccurrences(of: "#", with: "zw"))
+                    let editor = showEditor(source)
+                    focus(try XCTUnwrap(cellView(label, in: editor)), selecting: NSRange(location: location, length: 0))
+                    editor.perform(.setLink(destination: "/u", title: nil))
+                    "bc".forEach { character in cellView(label, in: editor).map { typeText(String(character), into: $0) } }
+                    RunLoop.current.run(until: Date())
+
+                    try XCTUnwrap(editor.undoManager).undo()
+                    layout(editor)
+                    XCTAssertEqual(editor.document, source)
+                    "de".forEach { character in cellView(label, in: editor).map { typeText(String(character), into: $0) } }
+                    XCTAssertEqual(editor.document, MarkdownDocument(markdown: table.replacingOccurrences(of: "#", with: expected)), "\(label) \(location)")
+                }
+            }
+        }
+    }
+
+    func testUndoAndRedoInACellRestoreItsSelection() throws {
+        let cases: [(name: String, selection: NSRange, edit: @MainActor (CellTextView) -> Void, caret: Int)] = [
+            ("typing", NSRange(location: 1, length: 0), { cell in "xy".forEach { cell.typeInCell(String($0)) } }, 3),
+            ("typing over text", NSRange(location: 1, length: 2), { $0.typeInCell("xy") }, 3),
+            ("deleting", NSRange(location: 1, length: 2), { $0.deleteInCell() }, 1),
+            ("Backspace", NSRange(location: 2, length: 0), { $0.deleteInCell() }, 1),
+            ("a composition", NSRange(location: 1, length: 0), { cell in
+                cell.composeInCell("k")
+                cell.composeInCell("ka")
+                cell.unmarkText()
+            }, 3)
+        ]
+        for (name, selection, edit, caret) in cases {
+            for label in ["Table header, column 1", "Table row 1, column 1"] {
+                try closingWindows {
+                    let editor = showEditor("| abcd |\n| - |\n| abcd |")
+                    let undoManager = try XCTUnwrap(editor.undoManager)
+                    let cell = try XCTUnwrap(cellView(label, in: editor))
+                    focus(cell, selecting: selection)
+                    edit(cell)
+                    RunLoop.current.run(until: Date())
+                    let edited = editor.document
+
+                    for pass in 1 ... 2 {
+                        undoManager.undo()
+                        layout(editor)
+                        XCTAssertEqual(cellView(label, in: editor)?.selectedRange, selection, "undo \(pass) \(name) \(label)")
+                        undoManager.redo()
+                        layout(editor)
+                        XCTAssertEqual(editor.document, edited, name)
+                        XCTAssertEqual(cellView(label, in: editor)?.selectedRange, NSRange(location: caret, length: 0), "redo \(pass) \(name) \(label)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testOpenLinkInACellFollowsTheRulesOfTheDocument() throws {
+        let link = MarkdownEditorCommand.setLink(destination: "/u", title: nil)
+        let relink = MarkdownEditorCommand.setLink(destination: "/v", title: nil)
+        typealias Steps = @MainActor (_ editor: MarkdownTextView, _ cell: () throws -> CellTextView) throws -> Void
+        let cases: [(name: String, content: String, steps: Steps, expected: String)] = [
+            ("another link", "[abc](/w)", { editor, cell in
+                try cell().selectedRange = NSRange(location: 1, length: 1)
+                try cell().typeInCell("x")
+                editor.perform(relink)
+                try cell().typeInCell("y")
+            }, "[axyc](/v)"),
+            ("removed link", "[abc](/w)", { editor, cell in
+                try cell().selectedRange = NSRange(location: 1, length: 1)
+                try cell().typeInCell("x")
+                editor.perform(.removeLink)
+                try cell().typeInCell("y")
+            }, "axyc"),
+            ("theme change", "a", { editor, cell in
+                editor.perform(link)
+                try cell().typeInCell("b")
+                editor.editorTheme = .docC
+                try cell().typeInCell("c")
+            }, "a[bc](/u)"),
+            ("removed after Undo and a theme change", "a", { editor, cell in
+                editor.perform(link)
+                try cell().typeInCell("b")
+                RunLoop.current.run(until: Date())
+                try XCTUnwrap(editor.undoManager).undo()
+                editor.editorTheme = .docC
+                XCTAssertTrue(editor.canPerform(.removeLink))
+                editor.perform(.removeLink)
+                try cell().typeInCell("c")
+            }, "ac"),
+            ("composition", "a", { editor, cell in
+                editor.perform(link)
+                try cell().composeInCell("\u{306B}")
+                try cell().unmarkText()
+                try cell().typeInCell("c")
+            }, "a[\u{306B}c](/u)"),
+            ("typing over a link", "[a](/w)", { _, cell in
+                try cell().selectedRange = NSRange(location: 0, length: 1)
+                try cell().typeInCell("b")
+                try cell().typeInCell("c")
+            }, "[bc](/w)"),
+            ("composing over a link", "[a](/w)", { _, cell in
+                try cell().selectedRange = NSRange(location: 0, length: 1)
+                try cell().composeInCell("\u{306B}")
+                try cell().unmarkText()
+                try cell().typeInCell("c")
+            }, "[\u{306B}c](/w)"),
+            ("pasting over a link", "[a](/w)", { _, cell in
+                try cell().selectedRange = NSRange(location: 0, length: 1)
+                try self.paste(MarkdownClipboardPayload(markdown: "**b**", plainText: "b"), into: cell())
+                try cell().typeInCell("c")
+            }, "**bc**"),
+            ("pasting where a link was set", "a", { editor, cell in
+                editor.perform(link)
+                try self.paste(MarkdownClipboardPayload(markdown: "b", plainText: "b"), into: cell())
+                try cell().typeInCell("c")
+            }, "abc")
+        ]
+        for (name, content, steps, expected) in cases {
+            for (label, table) in [("Table header, column 1", "| # |\n| - |\n| z |"), ("Table row 1, column 1", "| z |\n| - |\n| # |")] {
+                try closingWindows {
+                    let editor = showEditor(table.replacingOccurrences(of: "#", with: content))
+                    let cell = {
+                        self.layout(editor)
+                        return try XCTUnwrap(self.cellView(label, in: editor))
+                    }
+                    focus(try cell(), selecting: NSRange(location: 1, length: 0))
+                    try steps(editor, cell)
+                    XCTAssertEqual(editor.document, MarkdownDocument(markdown: table.replacingOccurrences(of: "#", with: expected)), "\(name), \(label)")
+                }
+            }
+        }
+    }
+
+    func testTextWithALinkSetInAHeaderCellIsBold() throws {
+        for composes in [false, true] {
+            try closingWindows {
+                let editor = showEditor("| a |\n| - |\n| z |")
+                let cell = try XCTUnwrap(cellView("Table header, column 1", in: editor))
+                focus(cell, selecting: NSRange(location: 1, length: 0))
+                editor.perform(.setLink(destination: "/u", title: nil))
+                if composes {
+                    cell.composeInCell("bc")
+                } else {
+                    cell.typeInCell("b")
+                    cell.typeInCell("c")
+                }
+                let text = try XCTUnwrap(cell.cellStorage)
+                let fonts = (0 ..< 3).map { text.attribute(.font, at: $0, effectiveRange: nil) as? NSObject }
+                XCTAssertEqual(text.string, "abc")
+                XCTAssertEqual(fonts, Array(repeating: fonts[0], count: 3), "\(composes)")
+                cell.unmarkText()
+            }
+        }
+    }
+
     func testImagesInCellsLoadThroughTheEditorProviderAndBaseURL() throws {
         let provider = RecordingImageProvider()
         let editor = MarkdownTextView(usingTextLayoutManager: true)

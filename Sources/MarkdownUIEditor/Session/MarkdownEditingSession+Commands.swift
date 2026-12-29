@@ -64,10 +64,7 @@ import Foundation
             } else {
                 bridge.markdownTypingAttributes
             }
-            guard let destination = attributes[.markdownEditorLinkDestination] as? String else {
-                return nil
-            }
-            return MarkdownEditorLink(destination: destination, title: attributes[.markdownEditorLinkTitle] as? String)
+            return MarkdownEditorLink(attributes)
         }
 
         func isActive(_ command: MarkdownEditorCommand) -> Bool {

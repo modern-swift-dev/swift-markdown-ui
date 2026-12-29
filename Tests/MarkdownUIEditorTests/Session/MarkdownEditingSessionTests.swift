@@ -4,8 +4,14 @@ import XCTest
 
 #if canImport(AppKit)
     import AppKit
+
+    private typealias PlatformColor = NSColor
+    private typealias PlatformFont = NSFont
 #elseif canImport(UIKit)
     import UIKit
+
+    private typealias PlatformColor = UIColor
+    private typealias PlatformFont = UIFont
 #endif
 
 @MainActor final class MarkdownEditingSessionTests: XCTestCase {
@@ -178,6 +184,295 @@ import XCTest
         ])
         XCTAssertEqual(bridge.markdownTextStorage.string, "link\n")
     }
+
+    #if os(macOS) || os(iOS)
+        func testLinkSetAtTheCaretCoversEverythingTypedNext() {
+            let editor = MarkdownTextView.editing("see ", in: self)
+            editor.selectedRange = NSRange(location: 3, length: 0)
+            editor.type(" ")
+            editor.perform(.setLink(destination: "/u", title: "Title"))
+            // Focus coming back from a link dialog reports the same caret again.
+            editor.editingSession.selectionDidChange()
+            "abcd".forEach { editor.type(String($0)) }
+            editor.pressBackspace()
+            XCTAssertEqual(editor.document.markdown, "see [abc](/u \"Title\")\n")
+
+            // Moving the caret away ends the link, as at the edge of any other link.
+            editor.selectedRange = NSRange(location: 6, length: 0)
+            editor.selectedRange = NSRange(location: 7, length: 0)
+            editor.type("x")
+            XCTAssertEqual(editor.document.markdown, "see [abc](/u \"Title\")x\n")
+        }
+
+        func testTextTypedAfterTogglingAStyleLooksAsItDoesInItsDocument() {
+            func look(of text: NSAttributedString) -> [[NSObject?]] {
+                (0 ..< text.length).map { index in
+                    [.font, .strikethroughStyle, .backgroundColor, .foregroundColor].map {
+                        text.attribute($0, at: index, effectiveRange: nil) as? NSObject
+                    }
+                }
+            }
+            for source in ["a", "# a", "- [x] a", "**a**", "# **a**", "~~a~~", "`a`", "***a***", "[a](/u)", "a\n\n> b"] {
+                for style in [MarkdownInlineStyle.strong, .emphasis, .strikethrough, .code] {
+                    let editor = MarkdownTextView.editing(source, in: self)
+                    editor.selectedRange = NSRange(location: 1, length: 0)
+                    editor.perform(.toggleInline(style))
+                    editor.type("b")
+                    let projection = MarkdownProjectionBuilder().build(document: editor.document, theme: editor.editorTheme).attributedString
+                    XCTAssertEqual(look(of: editor.markdownTextStorage), look(of: projection), "\(source) \(style)")
+                }
+            }
+        }
+
+        func testTypingInALinkKeepsTheTraitsOfItsFont() throws {
+            #if canImport(UIKit)
+                let courier = try XCTUnwrap(UIFont(name: "Courier", size: 17))
+            #else
+                let courier = try XCTUnwrap(NSFont(name: "Courier", size: 17))
+            #endif
+            let basic = MarkdownEditorTheme.basic
+            let theme = MarkdownEditorTheme(
+                bodyAttributes: basic.bodyAttributes,
+                headingAttributes: basic.headingAttributes,
+                codeAttributes: basic.codeAttributes,
+                sourceAttributes: basic.sourceAttributes,
+                linkAttributes: [.font: courier],
+                objectPlaceholderAttributes: basic.objectPlaceholderAttributes
+            )
+            func fonts(_ text: NSAttributedString) -> [NSObject?] {
+                (0 ..< text.length).map { text.attribute(.font, at: $0, effectiveRange: nil) as? NSObject }
+            }
+            let cases: [(source: String, selection: NSRange, command: MarkdownEditorCommand?, expected: String)] = [
+                ("# He **b** [l](/u)", NSRange(location: 5, length: 1), nil, "# He **b** [xy](/u)"),
+                ("a [**l**](/u)", NSRange(location: 2, length: 1), nil, "a [**xy**](/u)"),
+                ("a [*l*](/u)", NSRange(location: 2, length: 1), nil, "a [*xy*](/u)"),
+                ("# a", NSRange(location: 1, length: 0), .setLink(destination: "/u", title: nil), "# a[xy](/u)"),
+                ("**a**", NSRange(location: 1, length: 0), .setLink(destination: "/u", title: nil), "**a**[**xy**](/u)")
+            ]
+            for (source, selection, command, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.editorTheme = theme
+                editor.selectedRange = selection
+                if let command {
+                    editor.perform(command)
+                }
+                editor.type("x")
+                editor.type("y")
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+                let projection = MarkdownProjectionBuilder().build(document: editor.document, theme: theme).attributedString
+                XCTAssertEqual(fonts(editor.markdownTextStorage), fonts(projection), source)
+            }
+        }
+
+        func testPastedTextEndsTheLinkItReplacesOrIsPastedInto() {
+            for (source, selection, pasted, expected) in [
+                ("[a](/w)", NSRange(location: 0, length: 1), "**b**", "**bc**"),
+                ("[a](/w) x", NSRange(location: 0, length: 1), "b", "bc x"),
+                ("a", NSRange(location: 1, length: 0), "b", "abc")
+            ] {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = selection
+                if selection.length == 0 {
+                    editor.perform(.setLink(destination: "/u", title: nil))
+                }
+                XCTAssertTrue(editor.editingSession.paste(MarkdownClipboardPayload(markdown: pasted, plainText: nil)))
+                editor.type("c")
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+            }
+        }
+
+        func testLinkSetAtTheCaretStaysWhenBackspaceEmptiesItsLine() {
+            for prefix in ["", "- ", "- [ ] ", "- y\n- ", "> ", "# "] {
+                for typesFirst in [false, true] {
+                    let editor = MarkdownTextView.editing(prefix + "a", in: self)
+                    let end = editor.projectedText.utf16.count - 1
+                    editor.selectedRange = NSRange(location: end, length: 0)
+                    if typesFirst {
+                        editor.perform(.setLink(destination: "/u", title: nil))
+                        editor.type("x")
+                        editor.pressBackspace()
+                    } else {
+                        editor.perform(.setLink(destination: "/u", title: nil))
+                    }
+                    editor.pressBackspace()
+                    editor.type("b")
+                    editor.type("c")
+                    XCTAssertEqual(editor.document, MarkdownDocument(markdown: prefix + "[bc](/u)"), "\(prefix) \(typesFirst)")
+                }
+            }
+        }
+
+        func testLinkSetAtTheCaretContinuesAfterAHardLineBreak() {
+            for (source, expected) in [("a", "a[b\\\nc](/u)"), ("- a", "- a[b\\\n  c](/u)")] {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = NSRange(location: 1, length: 0)
+                editor.perform(.setLink(destination: "/u", title: nil))
+                editor.type("b")
+                XCTAssertTrue(editor.editingSession.insertHardLineBreak())
+                editor.type("c")
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+            }
+        }
+
+        func testLinkSetAtTheCaretEndsWithItsParagraphAndDocument() {
+            let editor = MarkdownTextView.editing("", in: self)
+            editor.perform(.setLink(destination: "/u", title: nil))
+            editor.type("a")
+            editor.pressReturn()
+            editor.type("b")
+            XCTAssertEqual(editor.document.markdown, "[a](/u)\n\nb\n")
+
+            editor.selectedRange = NSRange(location: 3, length: 0)
+            editor.perform(.setLink(destination: "/v", title: nil))
+            editor.document = MarkdownDocument(markdown: "a\n\nc")
+            editor.type("d")
+            XCTAssertEqual(editor.document.markdown, "a\n\ncd\n")
+        }
+
+        func testTypingKeepsLinksThatWrapOrHaveNoText() {
+            let cases: [(source: String, location: Int, expected: String)] = [
+                ("See [the long\nlink](/u) here.", 0, "XSee [the long\nlink](/u) here."),
+                ("See [the long\nlink](/u) here.", 6, "See [thXe long\nlink](/u) here."),
+                ("[a\\\nb](/u)", 4, "[a\\\nb](/u)X"),
+                ("**a\nb** *c\nd* ~~e\nf~~ g", 13, "**a\nb** *c\nd* ~~e\nf~~ gX"),
+                ("a [](/u) b", 0, "Xa [](/u) b"),
+                ("a [](/u) b", 3, "a [](/u) Xb"),
+                ("a [](/u \"t\")", 0, "Xa [](/u \"t\")"),
+                ("[](/u) a", 2, "[](/u) aX"),
+                ("[](/u)[](/v)a[](/w)b", 2, "[](/u)[](/v)a[](/w)bX"),
+                ("[](/u)", 0, "[](/u)X"),
+                ("# a [](/u)", 0, "# Xa [](/u)")
+            ]
+            for (source, location, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = NSRange(location: location, length: 0)
+                editor.type("X")
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+                editor.type("Y")
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected.replacingOccurrences(of: "X", with: "XY")), source)
+            }
+        }
+
+        func testTextTypedOverASelectionKeepsItsStyleAndLink() {
+            let cases: [(source: String, selection: NSRange, expected: String)] = [
+                ("x[abc](/u)y", NSRange(location: 2, length: 1), "x[aXYc](/u)y"),
+                ("x[abc](/u)y", NSRange(location: 1, length: 3), "x[XY](/u)y"),
+                ("x[abc](/u)y", NSRange(location: 3, length: 2), "x[abXY](/u)"),
+                ("x[abc](/u)y", NSRange(location: 0, length: 2), "XY[bc](/u)y"),
+                ("**abc**", NSRange(location: 1, length: 1), "**aXYc**"),
+                ("[](/u)a b", NSRange(location: 0, length: 1), "[](/u)XY b")
+            ]
+            for (source, selection, expected) in cases {
+                for composes in [false, true] {
+                    let editor = MarkdownTextView.editing(source, in: self)
+                    editor.selectedRange = selection
+                    if composes {
+                        editor.compose(["x"])
+                        editor.commitComposition("X")
+                    } else {
+                        editor.type("X")
+                    }
+                    editor.type("Y")
+                    XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), "\(source) \(selection) \(composes)")
+                }
+            }
+        }
+
+        func testMovingToTheEndOfASelectedLinkLeavesTheLink() {
+            let editor = MarkdownTextView.editing("[abc](/u)", in: self)
+            editor.selectedRange = NSRange(location: 0, length: 3)
+            editor.selectedRange = NSRange(location: 3, length: 0)
+            editor.type("x")
+            XCTAssertEqual(editor.document.markdown, "[abc](/u)x\n")
+        }
+
+        func testComposedTextGetsTheStyleAtTheCaret() {
+            let cases = [
+                ("[abc](/u)", 2, "[abXc](/u)"),
+                ("[abc](/u)", 3, "[abc](/u)X"),
+                ("**abc**", 3, "**abcX**"),
+                ("a<b>c", 3, "a<bX>c"),
+                ("- [ ] **a**", 1, "- [ ] **aX**")
+            ]
+            for (source, location, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = NSRange(location: location, length: 0)
+                editor.compose(["x", "xy"])
+                editor.commitComposition("X")
+                XCTAssertNil(editor.composedRange, source)
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+                XCTAssertEqual(editor.selectedRange, NSRange(location: location + 1, length: 0), source)
+            }
+        }
+
+        func testSplittingAParagraphKeepsLinksWithNoText() {
+            let editor = MarkdownTextView.editing("a [](/u) b", in: self)
+            editor.selectedRange = NSRange(location: 1, length: 0)
+            editor.pressReturn()
+            XCTAssertEqual(editor.document.blocks, [
+                .paragraph([.text("a")]),
+                .paragraph([.text(" "), .link(destination: "/u", title: nil, children: []), .text(" b")])
+            ])
+        }
+
+        func testTextTypedBeforeALinkOrInlineHTMLAtTheStartOfABlockIsPlain() {
+            for (source, expected) in [("[b](/u)", "q[b](/u)"), ("# [b](/u)", "# q[b](/u)"), ("- **[b](/u)**", "- **q**[**b**](/u)"), ("<b>x</b>", "q<b>x</b>")] {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = NSRange(location: 0, length: 0)
+                editor.type("q")
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+                editor.assertProjectsDocument(source)
+            }
+        }
+
+        func testTextTypedNextToALinkHasNoLinkAttributes() {
+            let theme = MarkdownEditorTheme(
+                bodyAttributes: MarkdownEditorTheme.basic.bodyAttributes,
+                headingAttributes: MarkdownEditorTheme.basic.headingAttributes,
+                codeAttributes: MarkdownEditorTheme.basic.codeAttributes,
+                sourceAttributes: MarkdownEditorTheme.basic.sourceAttributes,
+                linkAttributes: [
+                    .foregroundColor: PlatformColor.red,
+                    .backgroundColor: PlatformColor.yellow,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    .font: PlatformFont.systemFont(ofSize: 30)
+                ],
+                objectPlaceholderAttributes: [:]
+            )
+            for source in ["[l](/u)", "# [l](/u)"] {
+                for location in 0 ... 1 {
+                    let editor = MarkdownTextView.editing(source, in: self)
+                    editor.editorTheme = theme
+                    editor.selectedRange = NSRange(location: location, length: 0)
+                    editor.type("x")
+                    let expected = MarkdownProjectionBuilder().build(document: editor.document, theme: theme).attributedString
+                    for key in theme.linkAttributes.keys {
+                        XCTAssertEqual(
+                            editor.markdownTextStorage.attribute(key, at: location, effectiveRange: nil) as? NSObject,
+                            expected.attribute(key, at: location, effectiveRange: nil) as? NSObject,
+                            "\(source) \(location) \(key.rawValue)"
+                        )
+                    }
+                }
+            }
+        }
+
+        func testRemovingALinkSetAtTheCaretRestoresTheTypingStyle() {
+            for source in ["x", "# x"] {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = NSRange(location: 1, length: 0)
+                let before = NSDictionary(dictionary: editor.typingAttributes)
+                editor.perform(.setLink(destination: "/u", title: "t"))
+                XCTAssertNotEqual(NSDictionary(dictionary: editor.typingAttributes), before, source)
+
+                editor.editingSession.perform(.removeLink)
+
+                XCTAssertEqual(NSDictionary(dictionary: editor.typingAttributes), before, source)
+                editor.type("y")
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: source + "y"), source)
+            }
+        }
+    #endif
 
     func testLinkCommandsAtCollapsedCaretEditTheSurroundingLink() {
         let original = MarkdownDocument(markdown: "a [*link*](/old) b")
@@ -737,9 +1032,9 @@ import XCTest
         XCTAssertTrue(session.insertHardLineBreak())
 
         XCTAssertEqual(session.document.blocks, [
-            .paragraph([.text("ab"), .strong([.text("c")]), .lineBreak, .strong([.text("d")]), .text("ef")])
+            .paragraph([.text("ab"), .strong([.text("c"), .lineBreak, .text("d")]), .text("ef")])
         ])
-        XCTAssertEqual(session.document.markdown, "ab**c**\\\n**d**ef\n")
+        XCTAssertEqual(session.document.markdown, "ab**c\\\nd**ef\n")
         XCTAssertEqual(MarkdownDocument(markdown: session.document.markdown), session.document)
         XCTAssertEqual(bridge.markdownTextStorage.string, "abc\ndef\n")
         XCTAssertEqual(bridge.markdownSelectedRanges, [NSRange(location: 4, length: 0)])

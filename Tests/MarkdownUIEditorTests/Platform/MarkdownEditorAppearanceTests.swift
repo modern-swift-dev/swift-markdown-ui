@@ -120,6 +120,50 @@
             }
         #endif
 
+        func testLinksAreDrawnInTheThemeColor() throws {
+            for markdown in ["[link](/u)", "| [link](/u) |\n| - |\n| a |"] {
+                let red = try image(of: markdown, linkColor: .red)
+                XCTAssertEqual(red, try image(of: markdown, linkColor: .red), markdown)
+                XCTAssertNotEqual(red, try image(of: markdown, linkColor: .green), markdown)
+            }
+        }
+
+        /// The pixels of an editor whose theme only sets a link color.
+        private func image(of markdown: String, linkColor: MarkdownPlatformColor) throws -> Data {
+            let editor = MarkdownTextView(usingTextLayoutManager: true)
+            editor.editorTheme = MarkdownEditorTheme(
+                bodyAttributes: [:],
+                headingAttributes: [:],
+                codeAttributes: [:],
+                sourceAttributes: [:],
+                linkAttributes: [.foregroundColor: linkColor],
+                objectPlaceholderAttributes: [:]
+            )
+            editor.document = MarkdownDocument(markdown: markdown)
+            #if canImport(UIKit)
+                let window = makeWindow(style: .light)
+                editor.frame = window.bounds
+                window.rootViewController?.view.addSubview(editor)
+                editor.layoutIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+                let image = UIGraphicsImageRenderer(bounds: editor.bounds).image { editor.layer.render(in: $0.cgContext) }
+                return try XCTUnwrap(image.pngData())
+            #else
+                let window = makeWindow(appearance: .aqua)
+                editor.frame = try XCTUnwrap(window.contentView).bounds
+                window.contentView?.addSubview(editor)
+                window.orderFront(nil)
+                defer { window.orderOut(nil) }
+                try XCTUnwrap(editor.textLayoutManager).ensureLayout(for: XCTUnwrap(editor.textLayoutManager).documentRange)
+                editor.layoutSubtreeIfNeeded()
+                editor.displayIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+                let bitmap = try XCTUnwrap(editor.bitmapImageRepForCachingDisplay(in: editor.bounds))
+                editor.cacheDisplay(in: editor.bounds, to: bitmap)
+                return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            #endif
+        }
+
         private func makeGrid() throws -> MarkdownPlatformView {
             let attachment = MarkdownTableAttachment(table: MarkdownTable(
                 alignments: [.left, .left],
@@ -137,7 +181,9 @@
 
     #if canImport(UIKit)
         private typealias MarkdownPlatformView = UIView
+        private typealias MarkdownPlatformColor = UIColor
     #else
         private typealias MarkdownPlatformView = NSView
+        private typealias MarkdownPlatformColor = NSColor
     #endif
 #endif

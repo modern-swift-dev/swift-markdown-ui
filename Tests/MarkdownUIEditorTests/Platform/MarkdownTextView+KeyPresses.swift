@@ -236,6 +236,10 @@
                 insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
             }
 
+            func deleteInCell() {
+                deleteBackward(nil)
+            }
+
             func composeInCell(_ text: String) {
                 setMarkedText(
                     text,
@@ -258,6 +262,10 @@
 
             func typeInCell(_ text: String) {
                 insertText(text)
+            }
+
+            func deleteInCell() {
+                deleteBackward()
             }
 
             func composeInCell(_ text: String) {

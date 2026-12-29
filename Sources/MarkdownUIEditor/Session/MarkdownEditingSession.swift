@@ -149,6 +149,8 @@ internal import MarkdownUICore
         private(set) var activeTableSelection: ActiveTableSelection?
         /// The last table cell projected to read its inline styles, reused while its content is unchanged.
         private var projectedTableCell: ProjectedTableCell?
+        /// The link set at the caret, until the caret moves away.
+        private(set) var caretLink: CaretLink?
         /// The undo step that the next edit may join, ended by any other undo step, undo or redo of
         /// its undo manager. The manager owns it, so it also ends when the manager drops it.
         private weak var openUndoStep: OpenUndoStep?
@@ -280,6 +282,9 @@ internal import MarkdownUICore
             if range.length > 0, NSMaxRange(range) == unit.projectionRange.upperBound {
                 return replaceProjectedRange(range, with: attributedInsertion(replacement))
             }
+            if !replacement.isEmpty {
+                keepLink(typedOver: range)
+            }
             pendingNativeEdit = NativeEdit(origin: currentSnapshot, range: range, isDeletion: replacement.isEmpty, leaves: [PendingNativeEdit(
                 path: unit.path,
                 unitRange: unit.projectionRange.nsRange,
@@ -328,7 +333,7 @@ internal import MarkdownUICore
             guard let unit = projection.index.unit(atProjectionUTF16Offset: start.location) else {
                 return nil
             }
-            let typingAttributes = typingAttributes(ofTextAt: start.location, in: bridge.markdownTextStorage)
+            let typingAttributes = bridge.markdownTextStorage.typingAttributes(ofTextAt: start.location)
             isUpdatingBridge = true
             bridge.replaceAttributedCharacters(in: NSRange(location: start.location, length: 1), with: NSAttributedString())
             bridge.markdownSelectedRanges = [start]
@@ -355,6 +360,7 @@ internal import MarkdownUICore
             guard !needsCompositionFlush else {
                 return
             }
+            keepLink(typedOver: range)
             needsCompositionFlush = true
             let unit = projection.index.unit(atProjectionUTF16Offset: min(range.location, projection.index.projectionUTF16Length))
             pendingNativeEdit = NativeEdit(
@@ -362,6 +368,20 @@ internal import MarkdownUICore
                 range: range,
                 leaves: unit.map { [PendingNativeEdit(path: $0.path, unitRange: $0.projectionRange.nsRange, projectionDelta: 0)] } ?? []
             )
+        }
+
+        /// Ends the link open at the caret, here or in a table cell, before the document changes around it.
+        private func endCaretLink() {
+            caretLink = nil
+            activeTableController?.caretLink = nil
+        }
+
+        /// Keeps the link of selected text open for the text typed over it. Pasted text brings its own.
+        private func keepLink(typedOver range: NSRange) {
+            guard !isPasting, range.length > 0, let bridge, bridge.markdownSelectedRanges == [range] else {
+                return
+            }
+            caretLink = CaretLink(bridge.markdownTypingAttributes, caret: NSMaxRange(range), in: bridge.markdownTextStorage)
         }
 
         /// Commits text still being composed, here or in a table cell, before another edit.
@@ -498,6 +518,7 @@ internal import MarkdownUICore
                 return true
             }
             discardComposition()
+            endCaretLink()
             let answersEdit = publishedOrigin != nil
             let typed = answersEdit || isStoredInBinding ? caretText : nil
             document = replacement
@@ -550,6 +571,7 @@ internal import MarkdownUICore
         /// Shows the document, selection and typing attributes of another state.
         private func show(_ snapshot: Snapshot) {
             document = snapshot.document
+            caretLink = snapshot.caretLink
             activeTableSelection = validated(snapshot.tableSelection, in: snapshot.document)
             pendingNativeEdit = nil
             refreshProjection(selectedRanges: snapshot.selectedRanges)
@@ -683,10 +705,10 @@ internal import MarkdownUICore
             if bridge.markdownIsFirstResponder {
                 activeTableSelection = nil
             }
-            guard selection.length == 0 else {
-                return
+            if caretLink?.isAt(selection, in: bridge.markdownTextStorage) == false {
+                caretLink = nil
             }
-            bridge.markdownTypingAttributes = typingAttributes(at: selection.location, in: bridge.markdownTextStorage)
+            bridge.markdownTypingAttributes = typingAttributes(replacing: selection, in: bridge.markdownTextStorage)
         }
 
         /// Reconciles a user edit unless the platform is composing marked text.
@@ -750,6 +772,7 @@ internal import MarkdownUICore
                nativeSelection.length == 0,
                !editsLinkAtCaret(command, caret: logicalSelection(for: nativeSelection)),
                updateTypingAttributes(for: command, bridge: bridge) {
+                caretLink = CaretLink(bridge.markdownTypingAttributes, caret: nativeSelection.location, in: bridge.markdownTextStorage)
                 return
             }
             guard let logicalSelection = activeTableSelection.flatMap({ logicalSelection(for: $0) })
@@ -810,27 +833,12 @@ internal import MarkdownUICore
                   let range = bridge.markdownSelectedRanges.first,
                   let unit = projection.index.unit(atProjectionUTF16Offset: range.location),
                   NSMaxRange(range) < unit.projectionRange.upperBound,
-                  case .paragraph? = leafBlock(at: unit.path),
-                  let logical = logicalPath(for: unit.path) else {
+                  case .paragraph? = leafBlock(at: unit.path) else {
                 return false
             }
-            let contentRange = NSRange(location: unit.projectionRange.location, length: unit.projectionRange.length - 1)
-            let content = NSMutableAttributedString(attributedString: bridge.markdownTextStorage.attributedSubstring(from: contentRange))
             var attributes = bridge.markdownTypingAttributes
             attributes[.markdownEditorHardBreak] = true
-            let localLocation = range.location - unit.projectionRange.location
-            content.replaceCharacters(
-                in: NSRange(location: localLocation, length: range.length),
-                with: NSAttributedString(string: "\n", attributes: attributes)
-            )
-            guard let replacement = replacingBlock(
-                at: unit.path,
-                with: .paragraph(MarkdownAttributedInlineDecoder.decode(content))
-            ) else {
-                return false
-            }
-            applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: logical, utf16Offset: localLocation + 1))
-            return true
+            return replaceText(in: range, of: unit, with: NSAttributedString(string: "\n", attributes: attributes))
         }
 
         /// Converts a paragraph when the user completes a Markdown block marker at its start.
@@ -878,6 +886,7 @@ internal import MarkdownUICore
                 selectedRanges: [NSRange(location: literalCaret, length: 0)],
                 typingAttributes: bridge.markdownTypingAttributes,
                 theme: theme,
+                caretLink: caretLink,
                 tableSelection: nil
             )
             if typed != "\n" {
@@ -1046,6 +1055,8 @@ internal import MarkdownUICore
                 in: range,
                 with: insertion
             )
+            // Pasted text brings its own formatting, so a link open at the caret ends.
+            caretLink = nil
             bridge.markdownSelectedRanges = [
                 NSRange(location: range.location + insertion.length, length: 0)
             ]
@@ -1065,6 +1076,8 @@ internal import MarkdownUICore
             var typingAttributes: [NSAttributedString.Key: Any]
             /// The theme that `typingAttributes` were made with.
             var theme: MarkdownEditorTheme
+            /// The link open for the next text typed.
+            var caretLink: CaretLink?
             /// Nested cell focus to restore with the document projection.
             var tableSelection: ActiveTableSelection?
 
@@ -1073,12 +1086,14 @@ internal import MarkdownUICore
                 selectedRanges: [NSRange],
                 typingAttributes: [NSAttributedString.Key: Any],
                 theme: MarkdownEditorTheme,
+                caretLink: CaretLink?,
                 tableSelection: ActiveTableSelection? = nil
             ) {
                 self.document = document
                 self.selectedRanges = selectedRanges
                 self.typingAttributes = typingAttributes
                 self.theme = theme
+                self.caretLink = caretLink
                 self.tableSelection = tableSelection
             }
         }
@@ -1302,30 +1317,19 @@ internal import MarkdownUICore
             guard replacement != document else {
                 return
             }
-            let before = currentSnapshot
+            var before = currentSnapshot
+            if let selection = activeTableController?.selectionBeforeEdit {
+                before.tableSelection?.cell = selection
+            }
             document = replacement
             pendingNativeEdit = nil
             if !projection.reconcileTable(at: path, document: replacement) {
                 refreshProjection(selectedRanges: before.selectedRanges)
             }
-            publishDocumentChange(from: stateBeforeCellEdit(before))
+            publishDocumentChange(from: before)
             let after = currentSnapshot
             let run = editedCell.map { UndoRun.tableCell(path, $0) }
             recordEdit(from: before, to: after, as: run, joining: joinableUndoStep.flatMap { $0.run == run ? $0 : nil })
-        }
-
-        /// The state before a table reported an edit. The caret of the edited cell already moved with
-        /// the edit, so this moves it back.
-        private func stateBeforeCellEdit(_ captured: Snapshot) -> Snapshot {
-            guard let active = captured.tableSelection,
-                  case let .table(previous)? = leafBlock(at: active.path, in: captured.document),
-                  case let .table(edited)? = leafBlock(at: active.path, in: document),
-                  previous.content(at: active.cell.position) != nil else {
-                return captured
-            }
-            var state = captured
-            state.tableSelection?.cell.range = movedRange(active.cell, in: edited, to: active.cell.position, in: previous)
-            return state
         }
 
         /// Brings the document up to date with a native edit and records it as an undo step.
@@ -1346,6 +1350,7 @@ internal import MarkdownUICore
             if let composition, document == composition.started {
                 // Cancelling a composition also takes back the edit that made room for it.
                 document = composition.origin.document
+                caretLink = composition.origin.caretLink
                 refreshProjection(selectedRanges: composition.origin.selectedRanges)
                 bridge?.markdownTypingAttributes = composition.origin.typingAttributes
                 return
@@ -1545,11 +1550,14 @@ internal import MarkdownUICore
 
         /// The state to capture before or after an edit.
         var currentSnapshot: Snapshot {
-            Snapshot(
+            let selectedRanges = bridge?.markdownSelectedRanges ?? []
+            return Snapshot(
                 document: document,
-                selectedRanges: bridge?.markdownSelectedRanges ?? [],
+                selectedRanges: selectedRanges,
                 typingAttributes: bridge?.markdownTypingAttributes ?? [:],
                 theme: theme,
+                // The link of selected text opens when the text is typed over.
+                caretLink: selectedRanges.first?.length == 0 ? caretLink : nil,
                 tableSelection: activeTableSelection
             )
         }
@@ -1559,13 +1567,22 @@ internal import MarkdownUICore
         /// - Parameters:
         ///   - replacement: The edited document.
         ///   - previous: The state that undo restores, or `nil` for the current one.
+        ///   - keepsCaretLink: Whether a link set at the caret stays open, as it does while typing.
         ///   - selectedRanges: The ranges to select, resolved against the refreshed projection.
-        func commit(_ replacement: MarkdownDocument, undoingTo previous: Snapshot? = nil, selectedRanges: @autoclosure () -> [NSRange]) {
+        func commit(
+            _ replacement: MarkdownDocument,
+            undoingTo previous: Snapshot? = nil,
+            keepsCaretLink: Bool = false,
+            selectedRanges: @autoclosure () -> [NSRange]
+        ) {
             let previous = previous ?? currentSnapshot
             // Typing a shortcut's marker is an undo step that the owner never gets.
             let origin = previous.document == document ? previous : currentSnapshot
             document = replacement
             pendingNativeEdit = nil
+            if !keepsCaretLink {
+                endCaretLink()
+            }
             refreshProjection(selectedRanges: selectedRanges())
             publishDocumentChange(from: origin)
             guard document != origin.document else {

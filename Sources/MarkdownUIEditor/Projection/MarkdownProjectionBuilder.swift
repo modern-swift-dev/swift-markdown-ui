@@ -615,7 +615,7 @@ import Foundation
                     render(list: list, path: path, prefix: firstPrefix, presentation: presentation)
                 case let .codeBlock(info, content):
                     renderLeaf(path: path, kind: .codeBlock, presentation: presentation) {
-                        let codeAttributes = attributes(for: InlineStyle().withCode())
+                        let codeAttributes = attributes(for: InlineStyle(leaf: .codeBlock))
                         let fence = Self.codeFence(for: content)
                         appendHidden(firstPrefix + fence + (info.map { " " + $0 } ?? "") + "\n")
                         let lines = content.split(separator: "\n", omittingEmptySubsequences: false)
@@ -638,7 +638,7 @@ import Foundation
                 case let .html(content):
                     renderLeaf(path: path, kind: .htmlBlock, presentation: presentation) {
                         appendHidden(firstPrefix)
-                        appendMapped(source: content, projection: content, attributes: attributes(for: InlineStyle().withCode()))
+                        appendMapped(source: content, projection: content, attributes: attributes(for: InlineStyle(leaf: .htmlBlock)))
                     }
                 case let .paragraph(content):
                     renderLeaf(path: path, kind: .paragraph, presentation: presentation) {
@@ -647,7 +647,7 @@ import Foundation
                             inlines: content,
                             path: path,
                             continuationPrefix: continuationPrefix,
-                            style: InlineStyle()
+                            style: InlineStyle(leaf: .paragraph)
                         )
                     }
                 case let .heading(level, content):
@@ -657,7 +657,7 @@ import Foundation
                             inlines: content,
                             path: path,
                             continuationPrefix: continuationPrefix,
-                            style: InlineStyle(headingLevel: level)
+                            style: InlineStyle(leaf: .heading(level))
                         )
                     }
                 case let .table(table):
@@ -791,7 +791,22 @@ import Foundation
 
             body()
 
-            appendMapped(source: "\n", projection: "\n", attributes: theme.bodyAttributes)
+            var lineBreakAttributes = attributes(for: InlineStyle(leaf: kind))
+            if !pendingEmptyLinks.isEmpty {
+                let links = MarkdownEmptyLinks(pendingEmptyLinks)
+                pendingEmptyLinks = []
+                if projectionLength > projectionStart {
+                    projection.addAttribute(
+                        .markdownEditorEmptyLinksAfter,
+                        value: links,
+                        range: NSRange(location: projection.length - 1, length: 1)
+                    )
+                } else {
+                    // Text typed into the empty leaf takes them over.
+                    lineBreakAttributes[.markdownEditorEmptyLinksBefore] = links
+                }
+            }
+            appendMapped(source: "\n", projection: "\n", attributes: lineBreakAttributes)
 
             let id = identities.id(for: path)
             let projectionRange = ProjectionUTF16Range(
@@ -922,6 +937,8 @@ import Foundation
 
         /// Mapping segments owned by the current leaf until they move into its unit.
         private var pendingSegments: [OffsetMapSegment] = []
+        /// Links without text that the next character of the current leaf holds.
+        private var pendingEmptyLinks: [MarkdownInline] = []
 
         private func render(
             inlines: [MarkdownInline],
@@ -977,6 +994,9 @@ import Foundation
                     render(children: children, path: path, continuationPrefix: continuationPrefix, style: style.withStrikethrough())
                     appendHidden("~~")
                 case let .link(destination, title, children):
+                    if children.isEmpty, output == .nativeText {
+                        pendingEmptyLinks.append(inline)
+                    }
                     appendHidden("[")
                     render(
                         children: children,
@@ -1093,6 +1113,7 @@ import Foundation
             let projectionStart = projectionLength
             if output == .nativeText {
                 projection.append(NSAttributedString(string: projectionValue, attributes: attributes))
+                attachPendingEmptyLinks(at: projection.length - projectionValue.utf16.count)
             }
             let sourceLength = sourceValue.utf16.count
             self.sourceLength += sourceLength
@@ -1108,6 +1129,15 @@ import Foundation
                     kind: kind
                 )
             )
+        }
+
+        private func attachPendingEmptyLinks(at location: Int) {
+            guard !pendingEmptyLinks.isEmpty else {
+                return
+            }
+            let character = projection.mutableString.rangeOfComposedCharacterSequence(at: location)
+            projection.addAttribute(.markdownEditorEmptyLinksBefore, value: MarkdownEmptyLinks(pendingEmptyLinks), range: character)
+            pendingEmptyLinks = []
         }
 
         private func appendAttachment(
@@ -1127,6 +1157,7 @@ import Foundation
                 range: NSRange(location: 0, length: attributedString.length)
             )
             projection.append(attributedString)
+            attachPendingEmptyLinks(at: projection.length - 1)
             projectionLength += 1
             pendingSegments.append(
                 OffsetMapSegment(
@@ -1161,7 +1192,7 @@ import Foundation
     }
 
     /// Rendering attributes inherited while walking nested inline nodes.
-    private struct InlineStyle: Hashable {
+    struct InlineStyle: Hashable {
         var isBold = false
         var isItalic = false
         var isCode = false
@@ -1171,8 +1202,31 @@ import Foundation
         var linkTitle: String?
         var headingLevel: MarkdownHeadingLevel?
 
-        init(headingLevel: MarkdownHeadingLevel? = nil) {
-            self.headingLevel = headingLevel
+        /// The style of a leaf's plain text.
+        init(leaf kind: ProjectionUnit.Kind) {
+            switch kind {
+                case let .heading(level): headingLevel = level
+                case .codeBlock: isCode = true
+                case .htmlBlock: isHTML = true
+                case .paragraph,
+                     .table,
+                     .thematicBreak: break
+            }
+        }
+
+        /// The style that projected attributes stand for in a leaf.
+        init(_ attributes: [NSAttributedString.Key: Any], in leaf: ProjectionUnit.Kind) {
+            func isSet(_ key: NSAttributedString.Key) -> Bool {
+                (attributes[key] as? NSNumber)?.boolValue == true
+            }
+            self.init(leaf: leaf)
+            isBold = isSet(.markdownEditorStrong)
+            isItalic = isSet(.markdownEditorEmphasis)
+            isStrikethrough = isSet(.markdownEditorStrikethrough)
+            isCode = isCode || isSet(.markdownEditorCode)
+            isHTML = isHTML || isSet(.markdownEditorInlineHTML)
+            linkDestination = attributes[.markdownEditorLinkDestination] as? String
+            linkTitle = attributes[.markdownEditorLinkTitle] as? String
         }
 
         func withBold() -> Self {
@@ -1217,86 +1271,9 @@ import Foundation
             if let attributes = attributesByStyle[style] {
                 return attributes
             }
-            let attributes = makeAttributes(for: style)
+            let attributes = output == .nativeText ? theme.attributes(for: style) : [:]
             attributesByStyle[style] = attributes
             return attributes
-        }
-
-        private func makeAttributes(for style: InlineStyle) -> [NSAttributedString.Key: Any] {
-            guard output == .nativeText else {
-                return [:]
-            }
-            var result: [NSAttributedString.Key: Any] = if style.isCode {
-                theme.codeAttributes
-            } else if let headingLevel = style.headingLevel {
-                theme.headingAttributes[headingLevel] ?? theme.bodyAttributes
-            } else {
-                theme.bodyAttributes
-            }
-            if style.linkDestination != nil {
-                result.merge(theme.linkAttributes) { _, replacement in replacement }
-            }
-            if style.isBold {
-                result[.markdownEditorStrong] = true
-            }
-            if style.isItalic {
-                result[.markdownEditorEmphasis] = true
-            }
-            if style.isCode {
-                result[.markdownEditorCode] = true
-            }
-            if style.isHTML {
-                result[.markdownEditorInlineHTML] = true
-            }
-            if style.isStrikethrough {
-                result[.markdownEditorStrikethrough] = true
-            }
-            if let destination = style.linkDestination {
-                result[.markdownEditorLinkDestination] = destination
-                result[.link] = destination.encodingInvalidURLCharacters
-            }
-            if let title = style.linkTitle {
-                result[.markdownEditorLinkTitle] = title
-            }
-
-            #if os(iOS) || os(visionOS)
-                guard let font = result[.font] as? UIFont else {
-                    return result
-                }
-                var descriptor = font.fontDescriptor
-                if style.isItalic, let italic = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitItalic)) {
-                    descriptor = italic
-                }
-                let traits = descriptor.symbolicTraits
-                let hasBoldTrait = traits.contains(.traitBold)
-                let wantsBold = style.isBold || style.headingLevel != nil
-                if wantsBold, !hasBoldTrait {
-                    descriptor = UIFont.systemFont(ofSize: font.pointSize, weight: .bold).fontDescriptor.withSymbolicTraits(
-                        descriptor.symbolicTraits.union(.traitBold)
-                    ) ?? descriptor
-                }
-                result[.font] = UIFont(descriptor: descriptor, size: font.pointSize)
-                if style.isStrikethrough {
-                    result[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                }
-                return result
-            #elseif canImport(AppKit)
-                guard var font = result[.font] as? NSFont else {
-                    return result
-                }
-                let wantsBold = style.isBold || style.headingLevel != nil
-                if wantsBold {
-                    font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
-                }
-                if style.isItalic {
-                    font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
-                }
-                result[.font] = font
-                if style.isStrikethrough {
-                    result[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                }
-                return result
-            #endif
         }
 
         static func inlineCodeDelimiter(for value: String) -> String {

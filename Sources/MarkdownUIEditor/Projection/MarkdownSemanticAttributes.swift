@@ -16,6 +16,21 @@ import Foundation
         static let markdownEditorLinkDestination = NSAttributedString.Key("MarkdownUIEditor.LinkDestination")
         static let markdownEditorLinkTitle = NSAttributedString.Key("MarkdownUIEditor.LinkTitle")
         static let markdownEditorHardBreak = NSAttributedString.Key("MarkdownUIEditor.HardBreak")
+        /// The `MarkdownEmptyLinks` in front of a character.
+        static let markdownEditorEmptyLinksBefore = NSAttributedString.Key("MarkdownUIEditor.EmptyLinksBefore")
+        /// The `MarkdownEmptyLinks` behind the last character of a paragraph or heading.
+        static let markdownEditorEmptyLinksAfter = NSAttributedString.Key("MarkdownUIEditor.EmptyLinksAfter")
+    }
+
+    /// Links without text, which have no character of their own, so the character next to them holds them.
+    ///
+    /// A class, so that TextKit never joins neighboring characters that hold equal links.
+    final class MarkdownEmptyLinks {
+        let links: [MarkdownInline]
+
+        init(_ links: [MarkdownInline]) {
+            self.links = links
+        }
     }
 
     /// Converts one rich TextKit leaf back into typed inline nodes.
@@ -34,6 +49,8 @@ import Foundation
                 in: NSRange(location: 0, length: attributedString.length),
                 options: []
             ) { attributes, range, _ in
+                result += (attributes[.markdownEditorEmptyLinksBefore] as? MarkdownEmptyLinks)?.links ?? []
+                defer { result += (attributes[.markdownEditorEmptyLinksAfter] as? MarkdownEmptyLinks)?.links ?? [] }
                 let value = (attributedString.string as NSString).substring(with: range)
                 if let attachment = attributes[.attachment] as? MarkdownImageAttachment {
                     let metadata = attachment.metadata
@@ -57,7 +74,7 @@ import Foundation
                         append(styledText(String(value[textStart ..< index]), attributes: attributes), to: &result)
                     }
                     let hardBreak = (attributes[.markdownEditorHardBreak] as? NSNumber)?.boolValue == true
-                    append(hardBreak ? .lineBreak : .softBreak, to: &result)
+                    append(styledInline(hardBreak ? .lineBreak : .softBreak, attributes: attributes), to: &result)
                     textStart = value.index(after: index)
                 }
                 if textStart < value.endIndex {
@@ -131,7 +148,7 @@ import Foundation
                     .link(firstDestination, firstTitle, firstChildren),
                     .link(secondDestination, secondTitle, secondChildren)
                 )
-                    where firstDestination == secondDestination && firstTitle == secondTitle:
+                    where firstDestination == secondDestination && firstTitle == secondTitle && !firstChildren.isEmpty:
                     .link(
                         destination: firstDestination,
                         title: firstTitle,

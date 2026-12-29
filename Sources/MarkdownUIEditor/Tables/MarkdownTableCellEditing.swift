@@ -31,6 +31,19 @@ extension MarkdownTableCellSourceCodec {
     }
 }
 
+/// A cell's text as its table stores it, with the last selection in that text.
+struct MarkdownTableStoredCell {
+    let text: String
+    private(set) var selection: NSRange
+
+    /// Records a selection that the user made. An edit also moves the selection, but changes the text first.
+    mutating func selectionDidChange(to selection: NSRange, in text: String) {
+        if text == self.text {
+            self.selection = selection
+        }
+    }
+}
+
 #if os(iOS) || os(visionOS) || canImport(AppKit)
     @MainActor extension MarkdownTableController {
         /// Makes an edited cell's text look as it does when the table is loaded again, because a paste, or a
@@ -96,8 +109,7 @@ extension MarkdownTableCellSourceCodec {
             )
         }
 
-        /// Attributes for text typed over a selection in a cell: those of its first character or, at a
-        /// caret, of the character before it, except for a link or inline HTML that ends or starts there.
+        /// Attributes for text typed at a cell's selection, by the same rule as in the rest of the document.
         ///
         /// Native typing attributes don't do: UIKit's leave out the editor's own attributes.
         func typingAttributes(
@@ -106,27 +118,19 @@ extension MarkdownTableCellSourceCodec {
             at position: MarkdownTableCellPosition,
             defaultTheme: MarkdownEditorTheme
         ) -> [NSAttributedString.Key: Any] {
-            let index = selection.length > 0 ? selection.location : max(0, selection.location - 1)
-            let base = cachedRichText([.text("x")], at: position, defaultTheme: defaultTheme).attributes(at: 0, effectiveRange: nil)
-            var attributes = index < text.length ? text.attributes(at: index, effectiveRange: nil) : base
-            attributes.removeValue(forKey: .attachment)
-            attributes.removeValue(forKey: .markdownEditorNodeID)
-            attributes.removeValue(forKey: .markdownEditorObjectKind)
-            guard selection.length == 0 else {
-                return attributes
+            let theme = cellConfiguration.theme ?? defaultTheme
+            let openLink = caretLink.flatMap { $0.position == position ? $0.link : nil }
+            var attributes: [NSAttributedString.Key: Any]
+            if text.length > 0 {
+                attributes = theme.typingAttributes(replacing: selection, in: text, leafStart: 0, leaf: .paragraph, caretLink: openLink)
+            } else {
+                attributes = cachedRichText([.text("x")], at: position, defaultTheme: defaultTheme).typingAttributes(ofTextAt: 0)
+                if let openLink {
+                    theme.setLink(openLink.link, in: &attributes, leaf: .paragraph)
+                }
             }
-            let isInside = selection.location > 0 && selection.location < text.length
-            let next = isInside ? text.attributes(at: selection.location, effectiveRange: nil) : [:]
-            if let destination = attributes[.markdownEditorLinkDestination] as? String,
-               next[.markdownEditorLinkDestination] as? String != destination {
-                attributes.removeValue(forKey: .markdownEditorLinkDestination)
-                attributes.removeValue(forKey: .markdownEditorLinkTitle)
-                attributes.removeValue(forKey: .link)
-                let isCode = (attributes[.markdownEditorCode] as? NSNumber)?.boolValue == true
-                attributes[.foregroundColor] = (isCode ? (cellConfiguration.theme ?? defaultTheme).codeAttributes : base)[.foregroundColor]
-            }
-            if (next[.markdownEditorInlineHTML] as? NSNumber)?.boolValue != true {
-                attributes.removeValue(forKey: .markdownEditorInlineHTML)
+            if position.section == .header {
+                attributes[.font] = Self.headerFont(attributes[.font])
             }
             return attributes
         }

@@ -680,6 +680,7 @@
             }
 
             allowsUndo = true
+            linkTextAttributes = MarkdownEditorTheme.linkTextAttributes
             isAutomaticSpellingCorrectionEnabled = true
             isAutomaticTextCompletionEnabled = true
             isAutomaticQuoteSubstitutionEnabled = true

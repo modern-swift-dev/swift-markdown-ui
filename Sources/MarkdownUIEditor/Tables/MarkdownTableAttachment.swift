@@ -234,12 +234,11 @@ func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     #if os(iOS) || os(visionOS) || canImport(AppKit)
         /// The editor theme and image loading that cell text is projected with.
         fileprivate(set) var cellConfiguration = MarkdownTableCellConfiguration()
+        /// The link set at a cell's caret, until the caret moves away.
+        var caretLink: (position: MarkdownTableCellPosition, link: CaretLink)?
+        /// The selection that undoing the cell edit being stored restores. The cell's selection has already moved by then.
+        private(set) var selectionBeforeEdit: MarkdownTableCellSelection?
     #endif
-
-    func setTypingAttributes(_ attributes: [NSAttributedString.Key: Any]) {
-        onTypingAttributesChange?(attributes)
-        activeTypingAttributes = attributes
-    }
 
     /// Creates a controller with an optional change callback.
     public init(table: MarkdownTable, onChange: ((MarkdownTable) -> Void)? = nil) {
@@ -697,6 +696,16 @@ enum MarkdownTableCellSourceCodec {
                 presentCells()
             }
         }
+
+        /// Sets the attributes of the next text typed in the active cell.
+        func setTypingAttributes(_ attributes: [NSAttributedString.Key: Any]) {
+            var attributes = attributes
+            if activeSelection?.position.section == .header {
+                attributes[.font] = Self.headerFont(attributes[.font])
+            }
+            onTypingAttributesChange?(attributes)
+            activeTypingAttributes = attributes
+        }
     }
 
     @MainActor extension MarkdownTableController {
@@ -747,6 +756,30 @@ enum MarkdownTableCellSourceCodec {
             )
         }
 
+        /// Ends the link set at a cell's caret once the user moves the caret away.
+        func caretDidMove(to selection: NSRange, in text: NSAttributedString, of position: MarkdownTableCellPosition) {
+            if !isPresenting, let caretLink, caretLink.position != position || !caretLink.link.isAt(selection, in: text) {
+                self.caretLink = nil
+            }
+        }
+
+        /// Keeps the link that `attributes` set open for the text typed at a cell's caret.
+        func caretLinkDidChange(_ attributes: [NSAttributedString.Key: Any], caret: Int, in text: NSAttributedString, of position: MarkdownTableCellPosition) {
+            caretLink = CaretLink(attributes, caret: caret, in: text).map { (position, $0) }
+        }
+
+        #if os(iOS) || os(visionOS)
+            static func headerFont(_ value: Any?) -> UIFont {
+                let font = value as? UIFont ?? .preferredFont(forTextStyle: .body)
+                return font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitBold))
+                    .map { UIFont(descriptor: $0, size: font.pointSize) } ?? font
+            }
+        #elseif canImport(AppKit)
+            static func headerFont(_ value: Any?) -> NSFont {
+                NSFontManager.shared.convert(value as? NSFont ?? .preferredFont(forTextStyle: .body), toHaveTrait: .boldFontMask)
+            }
+        #endif
+
         private static func projectRichText(
             _ content: [MarkdownInline],
             isHeader: Bool,
@@ -771,15 +804,7 @@ enum MarkdownTableCellSourceCodec {
             }
             if isHeader {
                 result.enumerateAttribute(.font, in: NSRange(location: 0, length: result.length)) { value, range, _ in
-                    #if os(iOS) || os(visionOS)
-                        let font = value as? UIFont ?? .preferredFont(forTextStyle: .body)
-                        if let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitBold)) {
-                            result.addAttribute(.font, value: UIFont(descriptor: descriptor, size: font.pointSize), range: range)
-                        }
-                    #elseif canImport(AppKit)
-                        let font = value as? NSFont ?? .preferredFont(forTextStyle: .body)
-                        result.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: range)
-                    #endif
+                    result.addAttribute(.font, value: headerFont(value), range: range)
                 }
             }
             let paragraph = NSMutableParagraphStyle()
@@ -797,7 +822,10 @@ enum MarkdownTableCellSourceCodec {
             }
         }
 
-        func updateRichCell(at position: MarkdownTableCellPosition, text: NSAttributedString) {
+        /// Stores an edited cell's text. `previousSelection` is the selection before the edit.
+        func updateRichCell(at position: MarkdownTableCellPosition, text: NSAttributedString, previousSelection: NSRange) {
+            selectionBeforeEdit = MarkdownTableCellSelection(position: position, range: previousSelection)
+            defer { selectionBeforeEdit = nil }
             let text = NSMutableAttributedString(attributedString: text)
             for lineEnding in ["\r\n", "\r", "\u{2028}", "\u{2029}"] {
                 let range = NSRange(location: 0, length: text.length)
@@ -1295,6 +1323,7 @@ enum MarkdownTableCellSourceCodec {
                 field.selectedRange = clamped(selection.range, toUTF16Length: field.textStorage.length)
                 field.becomeFirstResponder()
                 field.typingAttributes = attributes
+                self.controller?.caretLinkDidChange(attributes, caret: field.selectedRange.location, in: field.textStorage, of: field.position)
             }
         }
 
@@ -1329,8 +1358,9 @@ enum MarkdownTableCellSourceCodec {
             selectionDidChange(in: field)
             if field.markedTextRange == nil {
                 isEditingCell = true
-                controller.updateRichCell(at: field.position, text: field.textStorage)
+                controller.updateRichCell(at: field.position, text: field.textStorage, previousSelection: field.stored.selection)
                 isEditingCell = false
+                field.stored = MarkdownTableStoredCell(text: field.text, selection: field.selectedRange)
                 // The owner may have replaced the table, and this cell with it, during the edit.
                 if fields[field.position] === field, controller.showStoredStyle(in: field.textStorage, at: field.position, defaultTheme: cellTheme) {
                     selectionDidChange(in: field)
@@ -1362,7 +1392,9 @@ enum MarkdownTableCellSourceCodec {
             guard let controller else {
                 return
             }
+            field.stored.selectionDidChange(to: field.selectedRange, in: field.text)
             if field.markedTextRange == nil {
+                controller.caretDidMove(to: field.selectedRange, in: field.textStorage, of: field.position)
                 field.typingAttributes = controller.typingAttributes(for: field.selectedRange, in: field.textStorage, at: field.position, defaultTheme: cellTheme)
             }
             controller.activeTypingAttributes = field.typingAttributes
@@ -1536,6 +1568,7 @@ enum MarkdownTableCellSourceCodec {
             let field = MarkdownTableCellTextView(position: position)
             configureText(of: field, reusing: images)
             field.delegate = self
+            field.linkTextAttributes = MarkdownEditorTheme.linkTextAttributes
             field.updateBorderColor()
             field.layer.borderWidth = 1 / max(field.traitCollection.displayScale, 1)
             field.backgroundColor = position.section == .header ? .secondarySystemBackground : .systemBackground
@@ -1545,6 +1578,17 @@ enum MarkdownTableCellSourceCodec {
             field.accessibilityLabel = markdownTableAccessibilityLabel(for: position)
             field.isEditable = controller?.isEditable ?? false
             field.grid = self
+            field.onTypeOverSelection = { [weak self, weak field] in
+                guard let field else {
+                    return
+                }
+                self?.controller?.caretLinkDidChange(
+                    field.typingAttributes,
+                    caret: NSMaxRange(field.selectedRange),
+                    in: field.textStorage,
+                    of: field.position
+                )
+            }
             field.onTab = { [weak self, weak field] backwards in
                 // Tabbing from the last cell appends a row.
                 guard let self, let field, field.isEditable, let controller = self.controller else {
@@ -1578,6 +1622,7 @@ enum MarkdownTableCellSourceCodec {
                 return
             }
             field.attributedText = controller.richText(at: field.position, defaultTheme: cellTheme, reusing: images)
+            field.stored = MarkdownTableStoredCell(text: field.text, selection: field.selectedRange)
             field.textAlignment = controller.alignment(at: field.position)
             field.typingAttributes = controller.typingAttributes(for: field.selectedRange, in: field.textStorage, at: field.position, defaultTheme: cellTheme)
         }
@@ -1652,9 +1697,11 @@ enum MarkdownTableCellSourceCodec {
             }
         }
 
-        /// The text that pasting a pasteboard's contents adds to a cell.
-        func insertion(for payload: MarkdownClipboardPayload, at position: MarkdownTableCellPosition) -> NSAttributedString? {
-            controller?.insertion(for: payload, at: position, defaultTheme: cellTheme)
+        /// Ends a link open at the caret, since pasted text brings its own formatting, and returns the text
+        /// that pasting a pasteboard's contents adds to a cell.
+        func beginPaste(of payload: MarkdownClipboardPayload, at position: MarkdownTableCellPosition) -> NSAttributedString? {
+            controller?.caretLink = nil
+            return controller?.insertion(for: payload, at: position, defaultTheme: cellTheme)
         }
 
         private func rebuildIfNeededAndFocus(_ position: MarkdownTableCellPosition) {
@@ -1689,6 +1736,10 @@ enum MarkdownTableCellSourceCodec {
         var position: MarkdownTableCellPosition
         var onTab: ((Bool) -> Void)?
         weak var grid: UIKitMarkdownTableGridView?
+        /// Called before typed text replaces selected text.
+        var onTypeOverSelection: (() -> Void)?
+        /// The text that the table stores for this cell.
+        var stored = MarkdownTableStoredCell(text: "", selection: NSRange())
         var layoutWidth: CGFloat = MarkdownTableColumnLayout.minimumColumnWidth
 
         init(position: MarkdownTableCellPosition) {
@@ -1715,9 +1766,15 @@ enum MarkdownTableCellSourceCodec {
 
         /// UIKit applies text input to a text view that is not editable.
         override func insertText(_ text: String) {
-            if isEditable {
-                super.insertText(text)
+            guard isEditable else {
+                return
             }
+            guard markedTextRange == nil else {
+                commitMarkedText(as: text)
+                return
+            }
+            typeOverSelection()
+            super.insertText(text)
         }
 
         override func deleteBackward() {
@@ -1751,14 +1808,22 @@ enum MarkdownTableCellSourceCodec {
 
         override func remove(_ textPlaceholder: UITextPlaceholder) {}
 
+        private func typeOverSelection() {
+            if markedTextRange == nil, selectedRange.length > 0 {
+                onTypeOverSelection?()
+            }
+        }
+
         override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
             if isEditable {
+                typeOverSelection()
                 super.setMarkedText(markedText, selectedRange: selectedRange)
             }
         }
 
         override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
             if isEditable {
+                typeOverSelection()
                 super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
             }
         }
@@ -1799,7 +1864,7 @@ enum MarkdownTableCellSourceCodec {
 
         override func paste(_ sender: Any?) {
             guard isEditable, let grid, let payload = MarkdownEditorClipboard.read(from: grid.pasteboard),
-                  let insertion = grid.insertion(for: payload, at: position) else {
+                  let insertion = grid.beginPaste(of: payload, at: position) else {
                 return
             }
             replaceSelection(with: insertion)
@@ -1984,6 +2049,7 @@ enum MarkdownTableCellSourceCodec {
                 field.setSelectedRange(clamped(selection.range, toUTF16Length: field.string.utf16.count))
                 self.window?.makeFirstResponder(field)
                 field.typingAttributes = attributes
+                self.controller?.caretLinkDidChange(attributes, caret: field.selectedRange().location, in: field.attributedString(), of: field.position)
             }
             controller.onCellEntry = { [weak self] position, direction in
                 self?.enterCell(at: position, moving: direction)
@@ -2025,8 +2091,9 @@ enum MarkdownTableCellSourceCodec {
             selectionDidChange(in: field)
             if !field.hasMarkedText() {
                 isEditingCell = true
-                controller.updateRichCell(at: field.position, text: field.attributedString())
+                controller.updateRichCell(at: field.position, text: field.attributedString(), previousSelection: field.stored.selection)
                 isEditingCell = false
+                field.stored = MarkdownTableStoredCell(text: field.string, selection: field.selectedRange())
                 // The owner may have replaced the table, and this cell with it, during the edit.
                 if fields[field.position] === field, let textStorage = field.textStorage, controller.showStoredStyle(in: textStorage, at: field.position, defaultTheme: .basic) {
                     selectionDidChange(in: field)
@@ -2054,7 +2121,9 @@ enum MarkdownTableCellSourceCodec {
             guard let controller else {
                 return
             }
+            field.stored.selectionDidChange(to: field.selectedRange(), in: field.string)
             if !field.hasMarkedText() {
+                controller.caretDidMove(to: field.selectedRange(), in: field.attributedString(), of: field.position)
                 field.typingAttributes = controller.typingAttributes(for: field.selectedRange(), in: field.attributedString(), at: field.position, defaultTheme: .basic)
             }
             controller.activeTypingAttributes = field.typingAttributes
@@ -2271,8 +2340,21 @@ enum MarkdownTableCellSourceCodec {
                     self?.moveCaret(from: field, past: edge)
                 }
             }
+            field.onTypeOverSelection = { [weak controller, weak field] in
+                guard let field else {
+                    return
+                }
+                controller?.caretLinkDidChange(
+                    field.typingAttributes,
+                    caret: NSMaxRange(field.selectedRange()),
+                    in: field.attributedString(),
+                    of: field.position
+                )
+            }
             field.insertionForPaste = { [weak controller, weak field] payload in
-                field.flatMap { controller?.insertion(for: payload, at: $0.position, defaultTheme: .basic) }
+                // Pasted text brings its own formatting, so a link open at the caret ends.
+                controller?.caretLink = nil
+                return field.flatMap { controller?.insertion(for: payload, at: $0.position, defaultTheme: .basic) }
             }
             field.onContextSelection = { [weak controller, weak field] range in
                 guard let field else {
@@ -2286,6 +2368,7 @@ enum MarkdownTableCellSourceCodec {
             field.backgroundColor = position.section == .header ? .controlBackgroundColor : .textBackgroundColor
             field.drawsBackground = true
             field.isRichText = true
+            field.linkTextAttributes = MarkdownEditorTheme.linkTextAttributes
             field.allowsUndo = false
             field.isHorizontallyResizable = false
             field.isVerticallyResizable = false
@@ -2305,6 +2388,7 @@ enum MarkdownTableCellSourceCodec {
                 return
             }
             field.textStorage?.setAttributedString(controller.richText(at: field.position, defaultTheme: .basic, reusing: images))
+            field.stored = MarkdownTableStoredCell(text: field.string, selection: field.selectedRange())
             field.alignment = controller.alignment(at: field.position)
             field.typingAttributes = controller.typingAttributes(for: field.selectedRange(), in: field.attributedString(), at: field.position, defaultTheme: .basic)
         }
@@ -2412,11 +2496,15 @@ enum MarkdownTableCellSourceCodec {
         var position: MarkdownTableCellPosition
         /// Called when an arrow key can't move the caret any further inside the cell.
         var onCaretPastEdge: ((MarkdownTableCellEdge) -> Void)?
+        /// Called before typed text replaces selected text.
+        var onTypeOverSelection: (() -> Void)?
         /// The text that pasting or dropping a pasteboard's contents adds to the cell.
         var insertionForPaste: ((MarkdownClipboardPayload) -> NSAttributedString?)?
         var onContextSelection: ((NSRange) -> Void)?
         /// Whether AppKit is committing marked text, which it first replaces with empty marked text.
         private var isUnmarkingText = false
+        /// The text that the table stores for this cell.
+        var stored = MarkdownTableStoredCell(text: "", selection: NSRange())
         var layoutWidth: CGFloat = MarkdownTableColumnLayout.minimumColumnWidth
         private let cellContentStorage: NSTextContentStorage
 
@@ -2473,9 +2561,21 @@ enum MarkdownTableCellSourceCodec {
             }
         }
 
+        override func insertText(_ string: Any, replacementRange: NSRange) {
+            typeOverSelection()
+            super.insertText(string, replacementRange: replacementRange)
+        }
+
+        private func typeOverSelection() {
+            if !hasMarkedText(), selectedRange().length > 0 {
+                onTypeOverSelection?()
+            }
+        }
+
         /// Deleting all of its marked text cancels a composition. AppKit reports that text change while
         /// the cell still counts as composing.
         override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            typeOverSelection()
             super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
             if !isUnmarkingText, !hasMarkedText() {
                 didChangeText()

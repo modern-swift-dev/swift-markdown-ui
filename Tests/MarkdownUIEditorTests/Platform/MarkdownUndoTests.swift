@@ -91,6 +91,30 @@
             XCTAssertEqual(font?.pointSize, 40)
         }
 
+        func testUndoingTextTypedAtTheCaretKeepsTheLinkSetThere() throws {
+            for changesTheme in [false, true] {
+                let (editor, undoManager) = try makeEditor("x")
+                editor.selectedRange = NSRange(location: 1, length: 0)
+                editor.perform(.setLink(destination: "/u", title: nil))
+                event(undoManager) { "abc".forEach { editor.type(String($0)) } }
+                if changesTheme {
+                    editor.editorTheme = .docC
+                }
+
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, "x\n")
+                event(undoManager) { "def".forEach { editor.type(String($0)) } }
+                XCTAssertEqual(editor.document.markdown, "x[def](/u)\n", "\(changesTheme)")
+
+                // Moving the caret away still ends the link.
+                undoManager.undo()
+                editor.selectedRange = NSRange(location: 0, length: 0)
+                editor.selectedRange = NSRange(location: 1, length: 0)
+                event(undoManager) { editor.type("g") }
+                XCTAssertEqual(editor.document.markdown, "xg\n", "\(changesTheme)")
+            }
+        }
+
         func testACommandKeepsEarlierUndoSteps() throws {
             let commands: [MarkdownEditorCommand] = [.toggleInline(.strong), .convertBlock(.heading(.one)), .convertList(.unordered)]
             for command in commands {

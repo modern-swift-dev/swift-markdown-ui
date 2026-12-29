@@ -292,9 +292,7 @@ import Foundation
             guard let edited = replacingRichContent(in: block, with: content), let replacement = replacingBlock(at: unit.path, with: edited) else {
                 return false
             }
-            applyStructuralReplacement(replacement) {
-                NSRange(location: range.location + insertion.length, length: 0)
-            }
+            commit(replacement, keepsCaretLink: true, selectedRanges: [NSRange(location: range.location + insertion.length, length: 0)])
             return true
         }
 
