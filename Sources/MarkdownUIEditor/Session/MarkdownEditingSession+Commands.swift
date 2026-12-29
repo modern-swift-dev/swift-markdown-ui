@@ -26,6 +26,10 @@ import Foundation
                 return false
             }
             switch command {
+                case .convertBlock(.code):
+                    // Tables and rules have no text to show as code.
+                    return activeTableSelection == nil
+                        && selectedUnits(in: range).contains { $0.kind != .table && $0.kind != .thematicBreak }
                 case .convertBlock,
                      .convertList,
                      .insertImage,
@@ -193,6 +197,10 @@ import Foundation
             guard let bridge else {
                 return false
             }
+            if case let .convertBlock(.code(info)) = command {
+                replaceWithCodeBlocks(units, info: info, selection: selection)
+                return true
+            }
             var replacement = document
             if case let .convertList(style) = command, units.allSatisfy({ $0.path.components.count == 1 }),
                case let .block(firstIndex) = units[0].path.components[0], case let .block(lastIndex) = units[units.count - 1].path.components[0] {
@@ -231,6 +239,71 @@ import Foundation
             }
             commit(replacement, selectedRanges: bridge.markdownSelectedRanges)
             return true
+        }
+
+        /// Turns the text blocks among `units` into code blocks, keeping the same text selected.
+        ///
+        /// Neighbours in one container become one block with a line for each. Existing code blocks stay
+        /// separate and take at most a new language, and tables and rules stay as they are.
+        private func replaceWithCodeBlocks(_ units: [ProjectionUnit], info: String?, selection: NSRange) {
+            var replacements: [EditorNodePath: [MarkdownBlock]] = [:]
+            var run: (first: EditorNodePath, last: MarkdownLogicalPath, contents: [String])?
+            // How far the converted text before the current unit moved, and the moved selection ends.
+            var shift = 0
+            let ends = [selection.location, NSMaxRange(selection)]
+            var movedEnds = ends
+
+            func finishRun() {
+                guard let finished = run else {
+                    return
+                }
+                var content = finished.contents.joined(separator: "\n")
+                // Several lines end with a line break, as in a code block read from Markdown.
+                if finished.contents.count > 1, !content.hasSuffix("\n") {
+                    content += "\n"
+                    shift += 1
+                }
+                replacements[finished.first] = [.codeBlock(info: info, content: content)]
+                run = nil
+            }
+
+            for unit in units {
+                guard let block = leafBlock(at: unit.path), let path = logicalPath(for: unit.path) else {
+                    continue
+                }
+                let converted = MarkdownEditingEngine.codeBlock(from: block, info: info)
+                let joins = unit.kind != .codeBlock && converted != nil && run.map { siblingPath($0.last, offset: 1) == path } == true
+                if !joins {
+                    finishRun()
+                }
+                let start = unit.projectionRange.location
+                let length = unit.projectionRange.length - 1
+                for index in ends.indices where ends[index] >= start {
+                    let local = min(ends[index] - start, length)
+                    movedEnds[index] = ends[index] + shift + MarkdownEditingEngine.codeOffset(local, in: block) - local
+                }
+                guard let converted, case let .codeBlock(_, content) = converted else {
+                    continue
+                }
+                if unit.kind == .codeBlock {
+                    replacements[unit.path] = [converted]
+                    continue
+                }
+                if joins {
+                    run?.contents.append(content)
+                    run?.last = path
+                    replacements[unit.path] = []
+                } else {
+                    run = (unit.path, path, [content])
+                }
+                shift += content.utf16.count - length
+            }
+            finishRun()
+            let replacement = rewritingDocument(replacements)
+            guard replacement != document else {
+                return
+            }
+            commit(replacement, selectedRanges: [NSRange(location: movedEnds[0], length: movedEnds[1] - movedEnds[0])])
         }
     }
 #endif

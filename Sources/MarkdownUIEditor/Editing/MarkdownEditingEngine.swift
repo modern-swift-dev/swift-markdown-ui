@@ -360,6 +360,42 @@ private extension MarkdownEditingEngine {
 }
 
 extension MarkdownEditingEngine {
+    /// The code block that shows a block's text, or nil for a block without text, such as a table or rule.
+    ///
+    /// A code block keeps its content, and its info string unless there is a new one. Images become their
+    /// Markdown source, because code can't hold them.
+    static func codeBlock(from block: MarkdownBlock, info: String?) -> MarkdownBlock? {
+        switch block {
+            case let .codeBlock(current, content):
+                .codeBlock(info: info ?? current, content: content)
+            case let .html(content):
+                .codeBlock(info: info, content: content)
+            default:
+                inlineContent(of: block).map { .codeBlock(info: info, content: codeText($0)) }
+        }
+    }
+
+    /// Where an offset in a block's text is in the content of its ``codeBlock(from:info:)``.
+    static func codeOffset(_ offset: Int, in block: MarkdownBlock) -> Int {
+        guard let content = inlineContent(of: block), let parts = split(content, at: offset) else {
+            return offset
+        }
+        return codeText(parts.left).utf16.count
+    }
+
+    private static func codeText(_ inlines: [MarkdownInline]) -> String {
+        inlines.map { inline in
+            switch inline {
+                case .image: MarkdownDocument(blocks: [.paragraph([inline])]).markdown.trimmingCharacters(in: .newlines)
+                case let .emphasis(children),
+                     let .strong(children),
+                     let .strikethrough(children),
+                     let .link(_, _, children): codeText(children)
+                default: plainText([inline])
+            }
+        }.joined()
+    }
+
     /// Returns false when the command's own guards leave any document unchanged
     /// for this selection, so callers can skip a trial application.
     static func mayChange(_ command: MarkdownEditorCommand, selection: MarkdownLogicalSelection) -> Bool {
@@ -694,14 +730,16 @@ private extension MarkdownEditingEngine {
             }
             return convertBlock(.paragraph, document, selection)
         }
-        if case .paragraph = style {
-            switch block(at: selection.path, in: document.blocks) {
-                case let .codeBlock(_, content)?,
-                     let .html(content)?:
-                    return convertLinesToParagraphs(content, document, selection)
-                default:
-                    break
-            }
+        let original = block(at: selection.path, in: document.blocks)
+        switch (style, original) {
+            case let (.paragraph, .codeBlock(_, content)?),
+                 let (.paragraph, .html(content)?):
+                return convertLinesToParagraphs(content, document, selection)
+            case let (.heading(level), .codeBlock(_, content)?),
+                 let (.heading(level), .html(content)?):
+                return convertLinesToHeading(level, content, document, selection)
+            default:
+                break
         }
         var copy = document
         var changed = false
@@ -717,7 +755,7 @@ private extension MarkdownEditingEngine {
                 case .blockquote:
                     .blockquote([block])
                 case let .code(info):
-                    .codeBlock(info: info, content: blockText(block))
+                    codeBlock(from: block, info: info)
             }
             if let converted, converted != block {
                 block = converted
@@ -730,6 +768,11 @@ private extension MarkdownEditingEngine {
         var restored = selection
         if case .blockquote = style {
             restored.path = .blockquote(parent: selection.path, child: 0)
+        }
+        if case .code = style, let original {
+            let end = codeOffset(selection.utf16Offset + selection.utf16Length, in: original)
+            restored.utf16Offset = codeOffset(selection.utf16Offset, in: original)
+            restored.utf16Length = end - restored.utf16Offset
         }
         return MarkdownEditingResult(document: copy, selection: restored)
     }
@@ -750,6 +793,44 @@ private extension MarkdownEditingEngine {
         _ document: MarkdownDocument,
         _ selection: MarkdownLogicalSelection
     ) -> MarkdownEditingResult {
+        let (paragraphs, caret) = paragraphs(fromLinesOf: content, caretOffset: selection.utf16Offset)
+        var copy = document
+        guard replaceBlock(at: selection.path, with: paragraphs.map(MarkdownBlock.paragraph), in: &copy.blocks) else {
+            return unchanged(document, selection)
+        }
+        return MarkdownEditingResult(
+            document: copy,
+            selection: MarkdownLogicalSelection(path: offsetting(selection.path, by: caret.paragraph), utf16Offset: caret.offset)
+        )
+    }
+
+    /// Replaces a code or HTML block with one heading holding its non-blank lines, joined with spaces.
+    ///
+    /// The caret stays next to the same text, as in ``convertLinesToParagraphs(_:_:_:)``.
+    static func convertLinesToHeading(
+        _ level: MarkdownHeadingLevel,
+        _ content: String,
+        _ document: MarkdownDocument,
+        _ selection: MarkdownLogicalSelection
+    ) -> MarkdownEditingResult {
+        let (paragraphs, caret) = paragraphs(fromLinesOf: content, caretOffset: selection.utf16Offset)
+        let heading = MarkdownBlock.heading(level: level, content: normalized(joiningLines(Array(paragraphs.joined(separator: [.lineBreak])))))
+        var copy = document
+        guard replaceBlock(at: selection.path, with: [heading], in: &copy.blocks) else {
+            return unchanged(document, selection)
+        }
+        let preceding = paragraphs[..<caret.paragraph].reduce(0) { $0 + plainText($1).utf16.count + 1 }
+        return MarkdownEditingResult(
+            document: copy,
+            selection: MarkdownLogicalSelection(path: selection.path, utf16Offset: preceding + caret.offset)
+        )
+    }
+
+    /// The paragraphs that ``convertLinesToParagraphs(_:_:_:)`` makes from source lines, and the caret's place in them.
+    static func paragraphs(
+        fromLinesOf content: String,
+        caretOffset: Int
+    ) -> (paragraphs: [[MarkdownInline]], caret: (paragraph: Int, offset: Int)) {
         var paragraphs: [[MarkdownInline]] = []
         var lengths: [Int] = []
         var isInRun = false
@@ -760,7 +841,7 @@ private extension MarkdownEditingEngine {
         for line in content.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             let holdsCaret = caret == nil && !caretIsOnBlankLine
-                && (lineStart ... lineStart + line.utf16.count).contains(selection.utf16Offset)
+                && (lineStart ... lineStart + line.utf16.count).contains(caretOffset)
             if trimmed.isEmpty {
                 isInRun = false
                 caretIsOnBlankLine = caretIsOnBlankLine || holdsCaret
@@ -779,7 +860,7 @@ private extension MarkdownEditingEngine {
                 } else if holdsCaret {
                     let leading = String(line.unicodeScalars.prefix { CharacterSet.whitespaces.contains($0) }).utf16.count
                     // A caret in leading whitespace stays before the line's text.
-                    let column = max(0, selection.utf16Offset - lineStart - leading)
+                    let column = max(0, caretOffset - lineStart - leading)
                     caret = (index, (0 ... trimmed.utf16.count).contains(column) ? lengths[index] + column : nil)
                 }
                 paragraphs[index].append(.text(trimmed))
@@ -792,40 +873,15 @@ private extension MarkdownEditingEngine {
             lengths = [0]
         }
         let target = caret ?? (paragraphs.count - 1, nil)
-        var copy = document
-        guard replaceBlock(at: selection.path, with: paragraphs.map(MarkdownBlock.paragraph), in: &copy.blocks) else {
-            return unchanged(document, selection)
-        }
-        return MarkdownEditingResult(
-            document: copy,
-            selection: MarkdownLogicalSelection(
-                path: offsetting(selection.path, by: target.paragraph),
-                utf16Offset: target.offset ?? lengths[target.paragraph]
-            )
-        )
+        return (paragraphs, (target.paragraph, target.offset ?? lengths[target.paragraph]))
     }
 
     static func inlineContent(of block: MarkdownBlock) -> [MarkdownInline]? {
         switch block {
             case let .paragraph(content),
                  let .heading(_, content): content
-            case let .codeBlock(_, content),
-                 let .html(content):
-                // Source lines become hard breaks. A paragraph cannot keep blank
-                // lines or edge whitespace through save and reload.
-                Array(content.split(separator: "\n").compactMap { line -> [MarkdownInline]? in
-                    let trimmed = line.trimmingCharacters(in: .whitespaces)
-                    return trimmed.isEmpty ? nil : [.text(trimmed)]
-                }.joined(separator: [.lineBreak]))
             default: nil
         }
-    }
-
-    static func blockText(_ block: MarkdownBlock) -> String {
-        if let content = inlineContent(of: block) {
-            return plainText(content)
-        }
-        return ""
     }
 
     static func convertList(_ style: MarkdownListStyle, _ document: MarkdownDocument, _ selection: MarkdownLogicalSelection) -> MarkdownEditingResult {

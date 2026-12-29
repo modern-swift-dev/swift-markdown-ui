@@ -117,5 +117,124 @@
             XCTAssertEqual(editor.document.blocks, [.paragraph([.text("teX")]), .codeBlock(info: nil, content: "de\n")])
             editor.assertProjectsDocument("selection across code edge")
         }
+
+        func testCodeBlockCommandIsUnavailableAtTablesAndRules() {
+            let command = MarkdownEditorCommand.convertBlock(.code(info: nil))
+            for source in ["a\n\n| h1 | h2 |\n|---|---|\n| c1 | c2 |\n\nb", "a\n\n---\n\nb"] {
+                let editor = MarkdownTextView.editing(source, in: self)
+                let original = editor.document
+                editor.selectedRange = NSRange(location: 2, length: 0)
+
+                XCTAssertFalse(editor.canPerform(command), source)
+                editor.perform(command)
+                XCTAssertEqual(editor.document, original, source)
+                let path = MarkdownLogicalSelection(path: .block(1))
+                XCTAssertEqual(MarkdownEditingEngine.apply(command, to: original, selection: path).document, original, source)
+
+                editor.selectedRange = NSRange(location: 0, length: 0)
+                XCTAssertTrue(editor.canPerform(command), source)
+            }
+        }
+
+        func testCodeBlockCommandOnACodeBlockChangesOnlyItsLanguage() {
+            let source = "def f():\n    if x:\n        return 1\n\n    return 2\n"
+            let cases: [(info: String?, command: String?, expected: String?)] = [
+                (nil, "python", "python"),
+                ("swift", "python", "python"),
+                ("python", nil, "python"),
+                (nil, nil, nil)
+            ]
+            for (info, language, expected) in cases {
+                let editor = MarkdownTextView.editing("", in: self)
+                editor.document = MarkdownDocument(blocks: [.codeBlock(info: info, content: source)])
+                editor.selectedRange = NSRange(location: 14, length: 0)
+                let command = MarkdownEditorCommand.convertBlock(.code(info: language))
+                let message = "\(info ?? "none") to \(language ?? "none")"
+                XCTAssertTrue(editor.editingSession.isActive(command), message)
+
+                editor.perform(command)
+
+                XCTAssertEqual(editor.document.blocks, [.codeBlock(info: expected, content: source)], message)
+                XCTAssertEqual(editor.selectedRange, NSRange(location: 14, length: 0), message)
+            }
+        }
+
+        func testCodeBlockCommandKeepsTheSourceOfAnHTMLBlock() {
+            let source = "<div>\n  <p>\n\n    a</p>\n</div>\n"
+            let editor = MarkdownTextView.editing("", in: self)
+            editor.document = MarkdownDocument(blocks: [.html(source)])
+            editor.selectedRange = NSRange(location: 8, length: 0)
+
+            editor.perform(.convertBlock(.code(info: "html")))
+
+            XCTAssertEqual(editor.document.blocks, [.codeBlock(info: "html", content: source)])
+            XCTAssertEqual(editor.selectedRange, NSRange(location: 8, length: 0))
+        }
+
+        func testCodeBlockCommandWritesImagesAsMarkdown() {
+            let editor = MarkdownTextView.editing("see **![alt](pic.png \"title\")** end", in: self)
+            editor.selectedRange = NSRange(location: 9, length: 0)
+
+            editor.perform(.convertBlock(.code(info: nil)))
+
+            let content = "see ![alt](pic.png \"title\") end"
+            XCTAssertEqual(editor.document.blocks, [.codeBlock(info: nil, content: content)])
+            XCTAssertEqual(editor.selectedRange, NSRange(location: content.utf16.count, length: 0))
+            editor.assertProjectsDocument("image in code")
+        }
+
+        func testCodeBlockCommandJoinsSelectedParagraphsIntoOneBlock() {
+            let editor = MarkdownTextView.editing("# one\n\n![a](b.png)\n\ntwo\n\nafter", in: self)
+            editor.selectedRange = NSRange(location: 1, length: 7)
+
+            editor.perform(.convertBlock(.code(info: nil)))
+
+            XCTAssertEqual(editor.document.blocks, [
+                .codeBlock(info: nil, content: "one\n![a](b.png)\ntwo\n"), .paragraph([.text("after")])
+            ])
+            XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown), editor.document)
+            XCTAssertEqual(editor.selectedRange, NSRange(location: 1, length: 17), "The same text stays selected")
+            editor.assertProjectsDocument("joined paragraphs")
+        }
+
+        /// Blocks join only with their neighbours in the same container, and never across a table, rule or code block.
+        func testCodeBlockCommandOnAMixedSelectionKeepsOtherBlocks() {
+            let table = "| h |\n|---|\n| c |"
+            let cases: [(source: String, info: String?, expected: String)] = [
+                ("a\n\nb\n\n\(table)\n\nc\n\nd", "x", "```x\na\nb\n```\n\n\(table)\n\n```x\nc\nd\n```"),
+                ("a\n\nb\n\n---\n\nc\n\nd", "x", "```x\na\nb\n```\n\n---\n\n```x\nc\nd\n```"),
+                ("```swift\nlet a = 1\n```\n\na\n\nb", nil, "```swift\nlet a = 1\n```\n\n```\na\nb\n```"),
+                ("> a\n>\n> b\n\nc\n\nd", "x", "> ```x\n> a\n> b\n> ```\n\n```x\nc\nd\n```")
+            ]
+            for (source, info, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = NSRange(location: 0, length: editor.projectedText.utf16.count - 1)
+
+                editor.perform(.convertBlock(.code(info: info)))
+
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+            }
+
+            let list = MarkdownTextView.editing("- a\n- b", in: self)
+            list.selectedRange = NSRange(location: 0, length: 3)
+            list.perform(.convertBlock(.code(info: "x")))
+            XCTAssertEqual(list.document.blocks, [.list(MarkdownList(kind: .unordered, isTight: true, items: ["a", "b"].map {
+                MarkdownListItem(blocks: [.codeBlock(info: "x", content: $0)])
+            }))])
+        }
+
+        func testHeadingFromACodeBlockKeepsTheCaretInTheHeading() {
+            // Lines: "      x" at 0, "" at 8, "  yz  " at 9, then the empty line after the final newline at 16.
+            let cases: [(caret: Int, expected: Int)] = [(0, 0), (7, 1), (8, 2), (12, 3), (16, 4)]
+            for (caret, expected) in cases {
+                let editor = MarkdownTextView.editing("```\n      x\n\n  yz  \n```\n\nafter", in: self)
+                editor.selectedRange = NSRange(location: caret, length: 0)
+
+                editor.perform(.convertBlock(.heading(.one)))
+
+                XCTAssertEqual(editor.projectedText, "x yz\nafter\n")
+                XCTAssertEqual(editor.selectedRange, NSRange(location: expected, length: 0), "caret \(caret)")
+            }
+        }
     }
 #endif
