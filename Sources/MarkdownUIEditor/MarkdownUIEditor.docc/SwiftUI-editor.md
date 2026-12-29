@@ -22,6 +22,9 @@ Assign a new value to the binding to replace the document, such as when opening
 another note or restoring a saved version. Use a document binding when you also
 need to retain empty paragraphs during editing; Markdown source normalizes them.
 
+Replacing the document removes the editor's undo and redo steps, so Undo never
+changes another note. Assigning the value the editor just wrote keeps them.
+
 ```swift
 import MarkdownUIEditor
 import SwiftUI

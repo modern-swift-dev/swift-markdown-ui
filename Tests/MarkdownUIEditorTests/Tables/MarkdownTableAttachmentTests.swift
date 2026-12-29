@@ -570,6 +570,52 @@ import XCTest
         XCTAssertFalse(undoManager.canRedo)
     }
 
+    func testTypingInACellAfterAnExternalChangeIsItsOwnUndoStep() throws {
+        let editor = MarkdownTextView(usingTextLayoutManager: true)
+        editor.document = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| a | b |")
+        let window = show(editor)
+        defer { hide(window) }
+        layout(editor)
+        let undoManager = try XCTUnwrap(editor.undoManager)
+        focus(try XCTUnwrap(cellView("Table row 1, column 1", in: editor)), selecting: NSRange(location: 1, length: 0))
+        typeText("1", into: try XCTUnwrap(cellView("Table row 1, column 1", in: editor)))
+        RunLoop.current.run(until: Date())
+
+        let external = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| a1 | b |\n\nexternal")
+        editor.document = external
+        layout(editor)
+        XCTAssertFalse(undoManager.canUndo)
+        typeText("2", into: try XCTUnwrap(cellView("Table row 1, column 1", in: editor)))
+        RunLoop.current.run(until: Date())
+        XCTAssertNotEqual(editor.document, external)
+
+        undoManager.undo()
+        XCTAssertEqual(editor.document, external)
+    }
+
+    func testTypingInACellAfterTheHostClearsTheHistoryCanBeUndone() throws {
+        let editor = MarkdownTextView(usingTextLayoutManager: true)
+        editor.document = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| a | b |")
+        let window = show(editor)
+        defer { hide(window) }
+        layout(editor)
+        let undoManager = try XCTUnwrap(editor.undoManager)
+        let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+        focus(cell, selecting: NSRange(location: 1, length: 0))
+        typeText("1", into: cell)
+        RunLoop.current.run(until: Date())
+        let typed = editor.document
+
+        undoManager.removeAllActions()
+        typeText("2", into: cell)
+        RunLoop.current.run(until: Date())
+        XCTAssertNotEqual(editor.document, typed)
+
+        XCTAssertTrue(undoManager.canUndo)
+        undoManager.undo()
+        XCTAssertEqual(editor.document, typed)
+    }
+
     func testImagesInCellsLoadThroughTheEditorProviderAndBaseURL() throws {
         let provider = RecordingImageProvider()
         let editor = MarkdownTextView(usingTextLayoutManager: true)

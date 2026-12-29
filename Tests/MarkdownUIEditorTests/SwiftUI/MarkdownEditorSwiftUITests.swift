@@ -287,6 +287,81 @@
             XCTAssertEqual(document.markdown, "**hello**\n")
         }
 
+        func testUndoAfterOpeningAnotherNoteLeavesItUnchanged() async throws {
+            let notes = Notes()
+            let (editor, window) = try show(NotesView(notes: notes))
+            defer { window.orderOut(nil) }
+            editor.selectedRange = NSRange(location: 0, length: 4)
+            editor.perform(.toggleInline(.strong))
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(notes.texts[0], "**Note** A text\n")
+            let undoManager = try XCTUnwrap(editor.undoManager)
+            XCTAssertTrue(undoManager.canUndo, "The value read back from the binding keeps the history")
+
+            notes.selected = 1
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(editor.string, "Note B is a separate and longer note\n")
+
+            undoManager.undo()
+            XCTAssertEqual(notes.texts, ["**Note** A text\n", "Note B is a separate and longer note"])
+            XCTAssertEqual(editor.string, "Note B is a separate and longer note\n")
+        }
+
+        func testRemovingTheEditorRemovesItsUndoStepsFromTheWindow() async throws {
+            let notes = Notes()
+            let (editor, window) = try show(NotesView(notes: notes))
+            defer { window.orderOut(nil) }
+            editor.selectedRange = NSRange(location: 0, length: 4)
+            editor.perform(.toggleInline(.strong))
+            let undoManager = try XCTUnwrap(window.undoManager)
+            // The command's undo group closes with its run loop event.
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertTrue(undoManager.canUndo)
+
+            notes.showsEditor = false
+            try await Task.sleep(for: .milliseconds(100))
+
+            XCTAssertNil(findTextView(in: try XCTUnwrap(window.contentView)))
+            XCTAssertFalse(undoManager.canUndo)
+        }
+
+        func testRemovingTheEditorMidCompositionLeavesNoUndoSteps() async throws {
+            for shown in [0, 1] {
+                let notes = Notes()
+                notes.texts[1] = "---"
+                notes.selected = shown
+                let (editor, window) = try show(NotesView(notes: notes))
+                defer { window.orderOut(nil) }
+                editor.selectedRange = NSRange(location: 1, length: 0)
+                editor.setMarkedText(
+                    "n", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0)
+                )
+                try await Task.sleep(for: .milliseconds(100))
+                let undoManager = try XCTUnwrap(window.undoManager)
+
+                notes.showsEditor = false
+                try await Task.sleep(for: .milliseconds(100))
+
+                XCTAssertFalse(undoManager.canUndo, notes.texts[shown])
+                XCTAssertTrue(undoManager.isUndoRegistrationEnabled, notes.texts[shown])
+            }
+        }
+
+        private func show(_ rootView: some View) throws -> (MarkdownTextView, NSWindow) {
+            let host = NSHostingView(rootView: rootView)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
+                styleMask: [.titled], backing: .buffered, defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFront(nil)
+            host.layoutSubtreeIfNeeded()
+            let editor = try XCTUnwrap(findTextView(in: host))
+            window.makeFirstResponder(editor)
+            return (editor, window)
+        }
+
         func testCommandKOpensTheLinkDialogEvenWithoutTheToolbar() async throws {
             let hostingView = NSHostingView(
                 rootView: MarkdownEditor(document: .constant(MarkdownDocument(markdown: "hello")))
@@ -530,6 +605,22 @@
                 return
             }
             replacements[ObjectIdentifier(storage), default: 0] += 1
+        }
+    }
+
+    @MainActor private final class Notes: ObservableObject {
+        @Published var texts = ["Note A text", "Note B is a separate and longer note"]
+        @Published var selected = 0
+        @Published var showsEditor = true
+    }
+
+    private struct NotesView: View {
+        @ObservedObject var notes: Notes
+
+        var body: some View {
+            if notes.showsEditor {
+                MarkdownEditor(markdown: $notes.texts[notes.selected])
+            }
         }
     }
 #endif

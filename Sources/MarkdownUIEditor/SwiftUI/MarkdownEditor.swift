@@ -432,8 +432,12 @@
             }
 
             static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
-                (scrollView.documentView as? MarkdownTextView)?.markdownDelegate = nil
-                (scrollView.documentView as? MarkdownTextView)?.presentLinkEditor = nil
+                let textView = scrollView.documentView as? MarkdownTextView
+                textView?.markdownDelegate = nil
+                textView?.presentLinkEditor = nil
+                // The window keeps its undo manager, whose steps for this editor would do nothing.
+                // Leaving the window would commit marked text as another step.
+                textView?.discardUndoSteps()
                 coordinator.context.setTextView(nil)
             }
 

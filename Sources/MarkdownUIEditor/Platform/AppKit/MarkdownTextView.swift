@@ -465,6 +465,17 @@
             super.viewWillMove(toWindow: newWindow)
         }
 
+        /// Removes the undo steps of an editor that goes away, after committing marked text without a step.
+        func discardUndoSteps() {
+            if hasMarkedText() {
+                let undoManager = undoManager
+                undoManager?.disableUndoRegistration()
+                unmarkText()
+                undoManager?.enableUndoRegistration()
+            }
+            editingSession.removeUndoSteps()
+        }
+
         /// Copies the selection to the general pasteboard as Markdown and plain text. Without a selection to
         /// convert, it keeps the standard behavior.
         override public func copy(_ sender: Any?) {

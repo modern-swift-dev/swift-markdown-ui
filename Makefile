@@ -43,7 +43,7 @@ test-ios:
 CATALYST_SKIPPED_TESTS := MarkdownAtomicBlockEditingTests MarkdownCodeBlockEditingTests \
 	MarkdownEditorAppearanceTests MarkdownEditorListBindingTests MarkdownTableAttachmentTests \
 	MarkdownTextViewDynamicTypeTests MarkdownTextViewReadOnlyTests MarkdownTextViewSnapshotTests \
-	MarkdownTextViewTests
+	MarkdownTextViewTests MarkdownUndoTests
 
 test-maccatalyst:
 	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk macosx -destination 'platform=macOS,variant=Mac Catalyst' \

@@ -118,8 +118,11 @@ internal import MarkdownUICore
         /// Where a native undo or redo the platform didn't report as a pending edit first changed
         /// the text, which is the same offset in the projection it is reconciled against.
         private var nativeUndoEditLocation: Int?
-        /// The open undo step of typing in a table cell, ended by any other undo step.
-        private var tableCellUndoStep: TableCellUndoStep?
+        /// The open undo step of typing in a table cell, ended by any other undo step. Its undo
+        /// manager owns it, so it also ends when the manager drops it.
+        private weak var tableCellUndoStep: TableCellUndoStep?
+        /// The undo managers that got steps of this session: its window's, and those of windows it was in before.
+        private let undoManagers = NSHashTable<UndoManager>.weakObjects()
 
         var onCommandStateChange: (() -> Void)?
         /// Whether typing a Markdown block marker at the start of a paragraph converts it.
@@ -370,6 +373,19 @@ internal import MarkdownUICore
             return false
         }
 
+        /// Removes the undo and redo steps of this editor, which belong to a document it no longer
+        /// shows. The host's own steps stay.
+        func removeUndoSteps() {
+            tableCellUndoStep = nil
+            if let bridge {
+                // The text view registers its native typing steps with its storage.
+                bridge.undoManager?.removeAllActions(withTarget: bridge.markdownTextStorage)
+            }
+            for undoManager in undoManagers.allObjects {
+                undoManager.removeAllActions(withTarget: self)
+            }
+        }
+
         /// Synchronizes a binding without letting delayed echoes overwrite newer edits.
         @discardableResult func replaceDocumentFromBinding(_ replacement: MarkdownDocument) -> Bool {
             guard !acknowledgeBindingDocument(replacement) else {
@@ -391,6 +407,7 @@ internal import MarkdownUICore
             refreshProjection(selectedRanges: restoredRanges(bridge?.markdownSelectedRanges ?? [], in: projection))
             needsCompositionFlush = false
             discardCompositionParagraph()
+            removeUndoSteps()
             return true
         }
 
@@ -693,6 +710,7 @@ internal import MarkdownUICore
                 document: literalDocument,
                 selectedRanges: [NSRange(location: literalCaret, length: 0)],
                 typingAttributes: bridge.markdownTypingAttributes,
+                theme: theme,
                 tableSelection: nil
             )
             commit(result.document, undoingTo: before, selectedRanges: [projectionRange(for: result.selection) ?? NSRange(location: start, length: 0)])
@@ -861,6 +879,8 @@ internal import MarkdownUICore
             var selectedRanges: [NSRange]
             /// Collapsed-caret semantic and visual typing state.
             var typingAttributes: [NSAttributedString.Key: Any]
+            /// The theme that `typingAttributes` were made with.
+            var theme: MarkdownEditorTheme
             /// Nested cell focus to restore with the document projection.
             var tableSelection: ActiveTableSelection?
 
@@ -868,11 +888,13 @@ internal import MarkdownUICore
                 document: MarkdownDocument,
                 selectedRanges: [NSRange],
                 typingAttributes: [NSAttributedString.Key: Any],
+                theme: MarkdownEditorTheme,
                 tableSelection: ActiveTableSelection? = nil
             ) {
                 self.document = document
                 self.selectedRanges = selectedRanges
                 self.typingAttributes = typingAttributes
+                self.theme = theme
                 self.tableSelection = tableSelection
             }
         }
@@ -1291,6 +1313,7 @@ internal import MarkdownUICore
                 document: document,
                 selectedRanges: bridge?.markdownSelectedRanges ?? [],
                 typingAttributes: bridge?.markdownTypingAttributes ?? [:],
+                theme: theme,
                 tableSelection: activeTableSelection
             )
         }
@@ -1321,6 +1344,7 @@ internal import MarkdownUICore
             guard let manager = undoManager ?? bridge?.undoManager else {
                 return
             }
+            undoManagers.add(manager)
             manager.registerUndo(withTarget: self) { [weak manager] session in
                 MainActor.assumeIsolated {
                     session.restore(previous, inverse: current(), undoManager: manager)
@@ -1336,7 +1360,10 @@ internal import MarkdownUICore
             refreshProjection(selectedRanges: snapshot.selectedRanges)
             needsCompositionFlush = false
             discardCompositionParagraph()
-            bridge?.markdownTypingAttributes = snapshot.typingAttributes
+            // After a theme change, the caret keeps the attributes of the text around it.
+            if snapshot.theme === theme {
+                bridge?.markdownTypingAttributes = snapshot.typingAttributes
+            }
             publishDocumentChange()
             registerUndo(from: snapshot, to: inverse, using: undoManager)
         }
