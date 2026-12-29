@@ -70,13 +70,8 @@ public struct BulletedList: MarkdownContentProtocol {
     private let items: [RawListItem]
 
     init(tight: Bool, items: [ListItem]) {
-        // Force loose spacing if any of the items contains more than one paragraph
-        let hasItemsWithMultipleParagraphs = items.contains { item in
-            item.children.filter(\.isParagraph).count > 1
-        }
-
-        self.tight = hasItemsWithMultipleParagraphs ? false : tight
         self.items = items.map { RawListItem(children: $0.children) }
+        self.tight = tight && self.items.canBeTight
     }
 
     /// Creates a bulleted list with the specified items.

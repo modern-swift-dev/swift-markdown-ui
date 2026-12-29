@@ -741,6 +741,19 @@
             XCTAssertEqual(textView.document.blocks, [.paragraph([.text("```swift")]), .paragraph([])])
         }
 
+        func testEmptyNestedItemSurvivesReload() {
+            let (indented, _) = makeFocusedTextView("- a")
+            indented.selectedRange = NSRange(location: 1, length: 0)
+            indented.insertNewline(nil)
+            indented.insertTab(nil)
+            XCTAssertEqual(MarkdownDocument(markdown: indented.document.markdown), indented.document, indented.document.markdown)
+
+            let (emptied, _) = makeFocusedTextView("- y\n  - z")
+            emptied.selectedRange = NSRange(location: 3, length: 0)
+            emptied.deleteBackward(nil)
+            XCTAssertEqual(MarkdownDocument(markdown: emptied.document.markdown), emptied.document, emptied.document.markdown)
+        }
+
         private func makeFocusedTextView(_ markdown: String) -> (MarkdownTextView, NSWindow) {
             let textView = MarkdownTextView(usingTextLayoutManager: true)
             textView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)

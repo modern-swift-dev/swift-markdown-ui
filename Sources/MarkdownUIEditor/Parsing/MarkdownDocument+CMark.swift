@@ -17,8 +17,6 @@ public extension MarkdownDocument {
     }
 }
 
-private typealias CMarkNode = UnsafeMutablePointer<cmark_node>
-
 /// Thin ownership wrapper around cmark-gfm parsing and rendering calls.
 private enum CMarkDocument {
     /// Parses source with the editor's enabled GFM extensions.
@@ -28,7 +26,7 @@ private enum CMarkDocument {
         }
     }
 
-    /// Renders the model through cmark-gfm's CommonMark/GFM renderer.
+    /// Builds a cmark tree from the model and writes it as Markdown.
     static func render(_ document: MarkdownDocument) -> String? {
         cmark_gfm_core_extensions_ensure_registered()
 
@@ -45,14 +43,7 @@ private enum CMarkDocument {
         }
 
         root.protectEmphasisBoundaries()
-        guard let buffer = cmark_render_commonmark(root, CMARK_OPT_DEFAULT, 0) else {
-            return nil
-        }
-        defer {
-            let allocator = cmark_get_default_mem_allocator()
-            allocator?.pointee.free(buffer)
-        }
-        return String(cString: buffer)
+        return MarkdownWriter.markdown(from: root, style: .init(hardBreak: .backslash, taskBulletIndent: 2))
     }
 }
 
@@ -111,7 +102,12 @@ private extension MarkdownListItem {
             default:
                 nil
         }
-        self.init(taskState: taskState, blocks: node.children.editableBlocks)
+        let blocks = node.children.editableBlocks
+        self.init(
+            taskState: taskState,
+            // An empty item that directly follows a paragraph is written with a space as its text.
+            blocks: blocks == [.paragraph([.text(" ")])] ? [.paragraph([])] : blocks
+        )
     }
 }
 
@@ -342,26 +338,19 @@ private extension CMarkNode {
     }
 
     static func make(_ item: MarkdownListItem) -> CMarkNode? {
-        guard let node = cmark_node_new(CMARK_NODE_ITEM) else {
+        let node: CMarkNode?
+        if let taskState = item.taskState {
+            node = cmark_node_new_with_ext(CMARK_NODE_ITEM, cmark_find_syntax_extension("tasklist"))
+            if let node {
+                cmark_gfm_extensions_set_tasklist_item_checked(node, taskState == .checked)
+            }
+        } else {
+            node = cmark_node_new(CMARK_NODE_ITEM)
+        }
+        guard let node else {
             return nil
         }
-        let blocks = item.blocks.compactMap(make)
-        append(blocks, to: node)
-
-        // The task-list extension's CommonMark renderer indents an ordinary item
-        // that follows a task item as a child of that task. Building an ordinary
-        // item with the GFM marker in its first paragraph avoids that lossy output.
-        if let taskState = item.taskState {
-            let marker = taskState == .checked ? "[x] " : "[ ] "
-            if let firstBlock = blocks.first, firstBlock.type == .paragraph,
-               let markerNode = literalNode(CMARK_NODE_HTML_INLINE, content: marker) {
-                cmark_node_prepend_child(firstBlock, markerNode)
-            } else if let paragraph = cmark_node_new(CMARK_NODE_PARAGRAPH),
-                      let markerNode = literalNode(CMARK_NODE_HTML_INLINE, content: marker) {
-                cmark_node_append_child(paragraph, markerNode)
-                cmark_node_prepend_child(node, paragraph)
-            }
-        }
+        append(item.blocks.compactMap(make), to: node)
         return node
     }
 
@@ -408,9 +397,7 @@ private extension CMarkNode {
             case .softBreak:
                 return cmark_node_new(CMARK_NODE_SOFTBREAK)
             case .lineBreak:
-                // cmark writes a hard break as two trailing spaces, which whitespace
-                // trimming removes. A trailing backslash is the equivalent form that survives.
-                return literalNode(CMARK_NODE_HTML_INLINE, content: "\\\n")
+                return cmark_node_new(CMARK_NODE_LINEBREAK)
             case let .code(content):
                 return literalNode(CMARK_NODE_CODE, content: content)
             case let .html(content):

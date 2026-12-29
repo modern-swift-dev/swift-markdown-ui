@@ -46,9 +46,12 @@ public struct MarkdownList: Hashable, Sendable {
     public var items: [MarkdownListItem]
 
     /// Creates a list with the given layout and items.
+    ///
+    /// Markdown separates paragraphs with blank lines, so the list isn't tight if an item holds
+    /// neighbouring paragraphs, whatever the value of `isTight`.
     public init(kind: MarkdownListKind, isTight: Bool, items: [MarkdownListItem]) {
         self.kind = kind
-        self.isTight = isTight
+        self.isTight = isTight && !items.contains { $0.hasNeighbouringParagraphs }
         self.items = items
     }
 }
@@ -72,6 +75,15 @@ public struct MarkdownListItem: Hashable, Sendable {
     public init(taskState: MarkdownTaskState? = nil, blocks: [MarkdownBlock]) {
         self.taskState = taskState
         self.blocks = blocks
+    }
+
+    fileprivate var hasNeighbouringParagraphs: Bool {
+        zip(blocks, blocks.dropFirst()).contains { previous, next in
+            guard case let .paragraph(first) = previous, case let .paragraph(second) = next else {
+                return false
+            }
+            return !first.isEmpty && !second.isEmpty
+        }
     }
 }
 

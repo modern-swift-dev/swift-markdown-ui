@@ -13,6 +13,24 @@ enum ParseCheckpoint: Equatable {
     case beforeImageScan
 }
 
+extension [RawListItem] {
+    /// Whether these items can be in a tight list.
+    ///
+    /// They can't if an item has more than one paragraph, or if Markdown needs a blank line between
+    /// other blocks to keep them apart.
+    var canBeTight: Bool {
+        guard self.allSatisfy({ $0.children.filter(\.isParagraph).count <= 1 }) else {
+            return false
+        }
+        guard self.contains(where: { $0.children.count > 1 }) else {
+            return true
+        }
+        return UnsafeNode.makeDocument([.bulletedList(isTight: true, items: self)]) { document in
+            document.children.allSatisfy { MarkdownWriter.canBeTight($0.children) }
+        } ?? false
+    }
+}
+
 extension [BlockNode] {
     init(markdown: String) {
         self.init(markdown: markdown) { _ in }
@@ -80,18 +98,13 @@ extension [BlockNode] {
 
     func renderMarkdown() -> String {
         UnsafeNode.makeDocument(self) { document in
-            document.prepareForTextRendering(.markdown)
-            guard let buffer = cmark_render_commonmark(document, CMARK_OPT_DEFAULT, 0) else {
-                return ""
-            }
-            defer { cmark_get_default_mem_allocator().pointee.free(buffer) }
-            return String(cString: buffer)
+            MarkdownWriter.markdown(from: document, style: .init(hardBreak: .spaces, taskBulletIndent: 0))
         } ?? ""
     }
 
     func renderPlainText() -> String {
         UnsafeNode.makeDocument(self) { document in
-            document.prepareForTextRendering(.plainText)
+            document.prepareForPlainTextRendering()
             guard let buffer = cmark_render_plaintext(document, CMARK_OPT_DEFAULT, 0) else {
                 return ""
             }
@@ -245,15 +258,12 @@ private extension InlineNode {
     }
 }
 
-private typealias UnsafeNode = UnsafeMutablePointer<cmark_node>
-
-private enum TextRenderingFormat {
-    case markdown
-    case plainText
-}
+private typealias UnsafeNode = CMarkNode
 
 private extension UnsafeNode {
-    func prepareForTextRendering(_ format: TextRenderingFormat) {
+    /// cmark's plain text renderer writes task items as bullets even inside ordered lists, so this
+    /// turns them into ordinary numbered items with a literal checkbox prefix instead.
+    func prepareForPlainTextRendering() {
         switch cmark_node_get_type(self) {
             case CMARK_NODE_DOCUMENT,
                  CMARK_NODE_BLOCK_QUOTE,
@@ -261,12 +271,8 @@ private extension UnsafeNode {
                 break
             case CMARK_NODE_ITEM:
                 // Only task items receive a syntax extension when constructing this tree.
-                // cmark renders them as bullets even inside ordered lists, so use an
-                // ordinary numbered item with a literal checkbox prefix instead.
                 if cmark_node_get_syntax_extension(self) != nil,
                    let parent = cmark_node_parent(self), parent.listType == CMARK_ORDERED_LIST {
-                    let prefix = self.isTaskListItemChecked ? "[x] " : "[ ] "
-                    let type = format == .markdown ? CMARK_NODE_CUSTOM_INLINE : CMARK_NODE_TEXT
                     // An item that does not start with a paragraph (for example an empty one)
                     // gets a new paragraph to hold the checkbox.
                     let paragraph: UnsafeNode?
@@ -278,41 +284,18 @@ private extension UnsafeNode {
                     } else {
                         paragraph = nil
                     }
-                    if let paragraph, let marker = cmark_node_new(type) {
-                        switch format {
-                            case .markdown:
-                                cmark_node_set_on_enter(marker, prefix)
-                            case .plainText:
-                                cmark_node_set_literal(marker, prefix)
-                        }
+                    if let paragraph, let marker = cmark_node_new(CMARK_NODE_TEXT) {
+                        cmark_node_set_literal(marker, self.isTaskListItemChecked ? "[x] " : "[ ] ")
                         cmark_node_prepend_child(paragraph, marker)
                         cmark_node_set_syntax_extension(self, nil)
                     }
                 }
-            case CMARK_NODE_HEADING:
-                if format == .markdown {
-                    self.replaceLineBreaksWithSoftBreaks()
-                }
-                return
             default:
-                // Paragraphs and tables cannot contain nested list blocks.
+                // Other blocks cannot contain nested list blocks.
                 return
         }
         for child in self.children {
-            child.prepareForTextRendering(format)
-        }
-    }
-
-    /// cmark writes an ATX heading, which ends at the first line break, and writes soft breaks in it as spaces.
-    func replaceLineBreaksWithSoftBreaks() {
-        for child in Array(self.children) {
-            if cmark_node_get_type(child) == CMARK_NODE_LINEBREAK {
-                if let softBreak = cmark_node_new(CMARK_NODE_SOFTBREAK), cmark_node_replace(child, softBreak) != 0 {
-                    cmark_node_free(child)
-                }
-            } else {
-                child.replaceLineBreaksWithSoftBreaks()
-            }
+            child.prepareForPlainTextRendering()
         }
     }
 

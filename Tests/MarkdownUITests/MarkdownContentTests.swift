@@ -17,8 +17,8 @@ final class MarkdownContentTests: XCTestCase {
         XCTAssertEqual(content.renderHTML(), "<h1>a <strong>b<br />\nc</strong> d<br />\ne</h1>\n", "HTML headings keep their breaks")
     }
 
-    func testNumberedListStartBeyondWhatCMarkSupportsDoesNotCrash() {
-        for (start, marker) in [(Int.max, "2147483647."), (Int.min, "0. ")] {
+    func testNumberedListStartIsLimitedToWhatMarkdownSupports() {
+        for (start, marker) in [(Int.max, "999999999."), (Int.min, "0. ")] {
             let content = MarkdownContent {
                 NumberedList(start: start) { "one" }
             }
@@ -188,7 +188,7 @@ final class MarkdownContentTests: XCTestCase {
         for markdown in ["```\nx\n```", "    x"] {
             let content = MarkdownContent(markdown)
             XCTAssertEqual(content, MarkdownContent { CodeBlock(content: "x\n") }, markdown)
-            XCTAssertEqual(content.renderMarkdown(), "``` \nx\n```")
+            XCTAssertEqual(content.renderMarkdown(), "```\nx\n```")
             XCTAssertEqual(content.renderHTML(), "<pre><code>x\n</code></pre>\n")
         }
     }

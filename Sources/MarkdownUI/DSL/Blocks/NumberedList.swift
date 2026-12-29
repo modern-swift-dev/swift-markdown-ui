@@ -1,4 +1,5 @@
 import Foundation
+internal import MarkdownUICore
 
 /// A Markdown numbered list element.
 ///
@@ -65,20 +66,16 @@ public struct NumberedList: MarkdownContentProtocol {
     private let items: [RawListItem]
 
     init(tight: Bool, start: Int, items: [ListItem]) {
-        // Force loose spacing if any of the items contains more than one paragraph
-        let hasItemsWithMultipleParagraphs = items.contains { item in
-            item.children.filter(\.isParagraph).count > 1
-        }
-        self.tight = hasItemsWithMultipleParagraphs ? false : tight
-        self.start = start
+        self.start = min(max(start, 0), MarkdownWriter.maximumListNumber)
         self.items = items.map { RawListItem(children: $0.children) }
+        self.tight = tight && self.items.canBeTight
     }
 
     /// Creates a numbered list with the specified items.
     /// - Parameters:
     ///   - tight: A `Boolean` value that indicates if the list is tight or loose. This parameter is ignored if
     ///            any of the list items contain more than one paragraph.
-    ///   - start: The start number for this list.
+    ///   - start: The start number for this list. Markdown allows numbers from 0 to 999,999,999; other values are limited to that range.
     ///   - items: A list content builder that returns the items included in the list.
     public init(tight: Bool = true, start: Int = 1, @ListContentBuilder items: () -> [ListItem]) {
         self.init(tight: tight, start: start, items: items())
@@ -89,7 +86,7 @@ public struct NumberedList: MarkdownContentProtocol {
     ///   - sequence: The sequence of elements.
     ///   - tight: A `Boolean` value that indicates if the list is tight or loose. This parameter is ignored if
     ///            any of the list items contain more than one paragraph.
-    ///   - start: The start number for this list.
+    ///   - start: The start number for this list. Markdown allows numbers from 0 to 999,999,999; other values are limited to that range.
     ///   - items: A list content builder that returns the items for each element in the sequence.
     public init<S: Sequence>(
         of sequence: S,
@@ -105,7 +102,7 @@ public struct NumberedList: MarkdownContentProtocol {
     ///   - sequence: The sequence of strings.
     ///   - tight: A `Boolean` value that indicates if the list is tight or loose. This parameter is ignored if
     ///            any of the list items contain more than one paragraph.
-    ///   - start: The start number for this list.
+    ///   - start: The start number for this list. Markdown allows numbers from 0 to 999,999,999; other values are limited to that range.
     public init(
         of sequence: some Sequence<String>,
         tight: Bool = true,

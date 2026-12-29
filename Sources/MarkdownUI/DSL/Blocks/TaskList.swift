@@ -69,15 +69,10 @@ public struct TaskList: MarkdownContentProtocol {
     private let items: [RawTaskListItem]
 
     init(tight: Bool, items: [TaskListItem]) {
-        // Force loose spacing if any of the items contains more than one paragraph
-        let hasItemsWithMultipleParagraphs = items.contains { item in
-            item.children.filter(\.isParagraph).count > 1
-        }
-
-        self.tight = hasItemsWithMultipleParagraphs ? false : tight
         self.items = items.map {
             RawTaskListItem(isCompleted: $0.isCompleted, children: $0.children)
         }
+        self.tight = tight && items.map { RawListItem(children: $0.children) }.canBeTight
     }
 
     /// Creates a task list with the given items.
