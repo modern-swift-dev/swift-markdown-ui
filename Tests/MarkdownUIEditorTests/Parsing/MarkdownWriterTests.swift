@@ -213,6 +213,47 @@ final class MarkdownWriterTests: XCTestCase {
         assertRoundTrips([.paragraph([.link(destination: " a b\\*(<c>)", title: nil, children: [.text("x")])])])
     }
 
+    func testTableCellThatEndsWithABackslashStaysSeparate() {
+        assertKeepsHTML("| Dir | OS |\n| - | - |\n| C:\\\\Temp\\\\ | Windows |\n")
+        assertKeepsHTML("| Dir\\\\ | OS |\n| - | - |\n| a | b |\n")
+    }
+
+    func testLineBreaksInTableCellsStayInTheirRow() {
+        let contents: [([MarkdownInline], [MarkdownInline])] = [
+            ([.text("a"), .lineBreak, .text("b")], [.text("a"), .html("<br />"), .text("b")]),
+            ([.text("a"), .softBreak, .text("b")], [.text("a b")]),
+            ([.strong([.text("a"), .lineBreak, .text("b")])], [.strong([.text("a"), .html("<br />"), .text("b")])]),
+            ([.code("a\nb")], [.code("a b")]),
+            (
+                [.image(source: "c", title: nil, children: [.text("a"), .lineBreak, .text("b")])],
+                [.image(source: "c", title: nil, children: [.text("a"), .html("<br />"), .text("b")])]
+            )
+        ]
+        for (content, expected) in contents {
+            let markdown = MarkdownDocument(blocks: [table(alignments: [.none, .none], [[content, [.text("z")]]])]).markdown
+            XCTAssertEqual(MarkdownDocument(markdown: markdown).blocks, [table(alignments: [.none, .none], [[expected, [.text("z")]]])], markdown)
+        }
+    }
+
+    func testPipesWithCombiningMarksStayInTheirCell() {
+        for mark in ["\u{338}", "\u{FE0F}", "\u{E31}"] {
+            let text = "|\(mark)"
+            let cells: [[MarkdownInline]] = [[.text(text)], [.code("a" + text)], [.link(destination: "/" + text, title: text, children: [.text("b")])]]
+            let content = [[[.text("a")], [.text("b")], [.text("c")]], cells, [[.text("KEEP")], [.text("d")], [.text("e")]]]
+            assertRoundTrips([table(alignments: [.none, .none, .none], content)])
+        }
+    }
+
+    func testTableRowsOfDifferentLengthsKeepTheirCells() {
+        let long = MarkdownDocument(blocks: [table(alignments: [.left], [[[.text("a")]], [[.text("b")], [.text("c")]]])])
+        XCTAssertEqual(MarkdownDocument(markdown: long.markdown).blocks, [
+            table(alignments: [.left, .none], [[[.text("a")], []], [[.text("b")], [.text("c")]]])
+        ])
+        let unaligned = MarkdownDocument(blocks: [table(alignments: [], [[[.text("a")]]])])
+        XCTAssertEqual(MarkdownDocument(markdown: unaligned.markdown).blocks, [table(alignments: [.none], [[[.text("a")]]])])
+        XCTAssertEqual(MarkdownDocument(blocks: [table(alignments: [], [[]])]).markdown, MarkdownDocument().markdown)
+    }
+
     func testTextAfterANULCharacterIsKept() {
         let blocks: [MarkdownBlock] = [
             .paragraph([.text("a\0b"), .code("c\0d"), .link(destination: "e\0f", title: "g\0h", children: [.text("i")])]),
@@ -299,6 +340,12 @@ final class MarkdownWriterTests: XCTestCase {
         XCTAssertEqual(MarkdownDocument(markdown: document.markdown), document, "saved as \(document.markdown.debugDescription)", line: line)
     }
 
+    /// Makes a table whose first row is the header.
+    private func table(alignments: [MarkdownTableAlignment], _ rows: [[[MarkdownInline]]]) -> MarkdownBlock {
+        let rows = rows.map { MarkdownTableRow(cells: $0.map(MarkdownTableCell.init)) }
+        return .table(.init(alignments: alignments, header: rows[0], rows: Array(rows.dropFirst())))
+    }
+
     private func bullets(_ items: [MarkdownBlock]..., tight: Bool = true) -> MarkdownBlock {
         .list(.init(kind: .unordered, isTight: tight, items: items.map { .init(blocks: $0) }))
     }
@@ -331,16 +378,40 @@ private struct RandomBlocks {
     }
 
     private mutating func block(depth: Int) -> MarkdownBlock {
-        switch number(in: 0 ... (depth > 0 ? 9 : 5)) {
+        switch number(in: 0 ... (depth > 0 ? 10 : 6)) {
             case 0: .codeBlock(info: pick([nil, "swift", "a`b"]), content: pick(["", "x\n", "```\n~~~~\n", "  y\n\n\tz\n", "- a\n"]))
             case 1: .html(pick(["<div>\nx\n</div>\n", "<!-- c\n\nd -->\n", "<img src=\"a\">\n", "  <p>\n", "<!-- e --> f\n"]))
             case 2: .thematicBreak
             case 3: .heading(level: pick(MarkdownHeadingLevel.allCases), content: [.text(pick(["h", "- h", "1. h"]))])
-            case 4,
-                 5: paragraph()
-            case 6: .blockquote(blocks(depth: depth - 1))
+            case 4: paragraph()
+            case 5: paragraphOfInlines()
+            case 6: table()
+            case 7: .blockquote(blocks(depth: depth - 1))
             default: list(depth: depth)
         }
+    }
+
+    private mutating func table() -> MarkdownBlock {
+        let columns = number(in: 1 ... 3)
+        var rows = (0 ..< number(in: 2 ... 3)).map { _ in
+            MarkdownTableRow(cells: (0 ..< columns).map { _ in
+                .init(content: number(in: 0 ... 5) == 0 ? [] : trimmingEnd(inlines(depth: 2, in: .init(isInCell: true))))
+            })
+        }
+        return .table(.init(
+            alignments: (0 ..< columns).map { _ in pick([.none, .left, .center, .right]) },
+            header: rows.removeFirst(),
+            rows: rows
+        ))
+    }
+
+    /// Spaces at the end show nothing, so they aren't written.
+    private func trimmingEnd(_ content: [MarkdownInline]) -> [MarkdownInline] {
+        guard case let .text(text)? = content.last else {
+            return content
+        }
+        let trimmed = text.replacing(/[ \t]+$/, with: "")
+        return content.dropLast() + [.text(trimmed.isEmpty ? "t" : trimmed)]
     }
 
     /// A paragraph or heading whose content is already in the form the editor normalizes to.
@@ -352,12 +423,7 @@ private struct RandomBlocks {
             }
             content += inlines(depth: 3, in: .init(startsParagraph: line == 0))
         }
-        // Spaces at the end show nothing, so they aren't written.
-        if case let .text(text)? = content.last {
-            content.removeLast()
-            let trimmed = text.replacing(/[ \t]+$/, with: "")
-            content.append(.text(trimmed.isEmpty ? "t" : trimmed))
-        }
+        content = trimmingEnd(content)
         guard content.contains(where: { $0 == .softBreak || $0 == .lineBreak }) || number(in: 0 ... 3) > 0 else {
             return .heading(level: pick([.one, .two]), content: content)
         }
@@ -367,6 +433,7 @@ private struct RandomBlocks {
     private struct Enclosing {
         var startsParagraph = false
         var isInLink = false
+        var isInCell = false
         var marks: Set<Int> = []
     }
 
@@ -387,7 +454,7 @@ private struct RandomBlocks {
             switch kind {
                 case 0: result.append(.text(text(trimmed: !enclosing.marks.isEmpty)))
                 case 1: result.append(.code(pick(["x", " ", "`", "a`b", " y ", "z ", "|", "``", "&amp;", "\\"])))
-                case 2: result.append(.html(pick(["<b>", "<br />", "<!-- x -->", "<a\nb>", "</div>"])))
+                case 2: result.append(.html(pick(["<b>", "<br />", "<!-- x -->", "</div>", enclosing.isInCell ? "<i>" : "<a\nb>"])))
                 case 3,
                      4,
                      5:

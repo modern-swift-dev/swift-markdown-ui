@@ -59,7 +59,11 @@ import Foundation
 /// ![](Table-Static)
 public struct TextTable: MarkdownContentProtocol {
     public var _markdownContent: MarkdownContent {
-        .init(configurationBlock: .table(columnAlignments: self.columnAlignments, rows: self.rows))
+        // Markdown has no table without columns.
+        guard !self.columnAlignments.isEmpty else {
+            return .init()
+        }
+        return .init(configurationBlock: .table(columnAlignments: self.columnAlignments, rows: self.rows))
     }
 
     private let columnAlignments: [RawTableColumnAlignment]

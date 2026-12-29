@@ -516,7 +516,8 @@ enum MarkdownTableCellSourceCodec {
             if isEditableLineBreak(inline) {
                 lines.append([])
             } else {
-                lines[lines.count - 1].append(editableInline(inline))
+                // Breaks inside styles stay HTML, because each line is parsed on its own.
+                lines[lines.count - 1].append(inline)
             }
         }
         return lines.map(serializedLine).joined(separator: "\n")
@@ -538,7 +539,7 @@ enum MarkdownTableCellSourceCodec {
             return []
         }
         var inlines: [MarkdownInline] = []
-        for (index, line) in source.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        for (index, line) in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             if index > 0 {
                 inlines.append(.html(lineBreakHTML))
             }
@@ -579,8 +580,7 @@ enum MarkdownTableCellSourceCodec {
                 .strikethrough(children.map(editableInline))
             case let .link(destination, title, children):
                 .link(destination: destination, title: title, children: children.map(editableInline))
-            case let .image(source, title, children):
-                .image(source: source, title: title, children: children.map(editableInline))
+            // An image's alternative text isn't edited in its cell.
             default:
                 inline
         }
@@ -741,6 +741,11 @@ enum MarkdownTableCellSourceCodec {
         }
 
         func updateRichCell(at position: MarkdownTableCellPosition, text: NSAttributedString) {
+            let text = NSMutableAttributedString(attributedString: text)
+            for lineEnding in ["\r\n", "\r", "\u{2028}", "\u{2029}"] {
+                let range = NSRange(location: 0, length: text.length)
+                text.mutableString.replaceOccurrences(of: lineEnding, with: "\n", options: .literal, range: range)
+            }
             let content = MarkdownAttributedInlineDecoder.decode(text)
             updateCell(at: position, content: content.flatMap(MarkdownTableCellSourceCodec.storedInlines))
         }

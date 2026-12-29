@@ -128,6 +128,67 @@ final class MarkdownWriterTests: XCTestCase {
         ])
     }
 
+    func testTableCellsKeepTheirContent() {
+        for source in [
+            "| dir | use |\n| - | - |\n| C:\\\\ | root |",
+            "| dir\\\\ | use |\n| - | - |\n| a | b |",
+            "| a | b |\n| - | - |\n| ~~x\\|y~~ | z |",
+            "| a | b |\n| - | - |\n| [x\\|y](a\\|b \"c\\|d\") `e\\|f` | z |"
+        ] {
+            assertRoundTrips(source)
+        }
+    }
+
+    func testPipesAndBackticksWithCombiningMarksAreKept() {
+        for mark in ["\u{338}", "\u{FE0F}", "\u{E31}"] {
+            assertRoundTrips("| a | b |\n| - | - |\n| \\|\(mark) | KEEP |")
+            assertRoundTrips(MarkdownContent { TextTable(["|\(mark)"]) { TextTableColumn(title: "h", value: \.self); TextTableColumn(title: "i") { Code($0) } } })
+        }
+    }
+
+    func testLineBreaksInTableCellsSeparateWords() {
+        let content = MarkdownContent {
+            TextTable(["x"]) {
+                TextTableColumn<String>(title: "h") { _ in
+                    "a"
+                    LineBreak()
+                    "b"
+                    SoftBreak()
+                    Strong {
+                        "c"
+                        LineBreak()
+                        "d"
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(content.renderMarkdown(), "|h|\n| --- |\n|a<br />b **c<br />d**|")
+        XCTAssertTrue(content.renderPlainText().contains("a b c d"), content.renderPlainText())
+        XCTAssertTrue(content.renderHTML().contains("a b <strong>c d</strong>"), content.renderHTML())
+    }
+
+    func testListWithATableWithoutRowsIsLoose() {
+        assertRoundTrips(MarkdownContent {
+            BulletedList {
+                ListItem { TextTable([Int]()) { TextTableColumn(title: "h") { "\($0)" } } }
+                ListItem { "b" }
+            }
+        })
+    }
+
+    func testTableWithoutColumnsWritesNothing() {
+        let content = MarkdownContent {
+            TextTable([1, 2]) {
+                if false {
+                    TextTableColumn(title: "n") { "\($0)" }
+                }
+            }
+        }
+        XCTAssertEqual(content.renderMarkdown(), "")
+        XCTAssertEqual(content.renderPlainText(), "")
+        XCTAssertEqual(content.renderHTML(), "")
+    }
+
     func testTextAfterANULCharacterIsKept() {
         let content = MarkdownContent { Paragraph { "a\0b" }; CodeBlock(content: "c\0d\n") }
         XCTAssertEqual(content.renderPlainText(), "a\u{FFFD}b\n\nc\u{FFFD}d")
@@ -248,16 +309,38 @@ private struct RandomBlocks {
     }
 
     private mutating func block(depth: Int) -> BlockNode {
-        switch number(in: 0 ... (depth > 0 ? 9 : 5)) {
+        switch number(in: 0 ... (depth > 0 ? 10 : 6)) {
             case 0: .codeBlock(fenceInfo: pick(["", "swift", "a`b"]), content: pick(["", "x\n", "```\n~~~~\n", "  y\n\n\tz\n", "- a\n"]))
             case 1: .htmlBlock(content: pick(["<div>\nx\n</div>\n", "<!-- c\n\nd -->\n", "<img src=\"a\">\n", "  <p>\n", "<!-- e --> f\n"]))
             case 2: .thematicBreak
             case 3: .heading(level: number(in: 1 ... 6), content: [.text(pick(["h", "- h", "1. h"]))])
-            case 4,
-                 5: paragraph()
-            case 6: .blockquote(children: blocks(depth: depth - 1))
+            case 4: paragraph()
+            case 5: paragraphOfInlines()
+            case 6: table()
+            case 7: .blockquote(children: blocks(depth: depth - 1))
             default: list(depth: depth)
         }
+    }
+
+    private mutating func table() -> BlockNode {
+        let columns = number(in: 1 ... 3)
+        return .table(
+            columnAlignments: (0 ..< columns).map { _ in pick([.none, .left, .center, .right]) },
+            rows: (0 ..< number(in: 2 ... 3)).map { _ in
+                .init(cells: (0 ..< columns).map { _ in
+                    .init(content: number(in: 0 ... 5) == 0 ? [] : trimmingEnd(inlines(depth: 2, in: .init(isInCell: true))))
+                })
+            }
+        )
+    }
+
+    /// Spaces at the end show nothing, so they aren't written.
+    private func trimmingEnd(_ content: [InlineNode]) -> [InlineNode] {
+        guard case let .text(text)? = content.last else {
+            return content
+        }
+        let trimmed = text.replacing(/[ \t]+$/, with: "")
+        return content.dropLast() + [.text(trimmed.isEmpty ? "t" : trimmed)]
     }
 
     mutating func paragraphOfInlines() -> BlockNode {
@@ -268,12 +351,7 @@ private struct RandomBlocks {
             }
             content += inlines(depth: 3, in: .init(startsParagraph: line == 0))
         }
-        // Spaces at the end show nothing, so they aren't written.
-        if case let .text(text)? = content.last {
-            content.removeLast()
-            let trimmed = text.replacing(/[ \t]+$/, with: "")
-            content.append(.text(trimmed.isEmpty ? "t" : trimmed))
-        }
+        content = trimmingEnd(content)
         guard content.contains(where: { $0 == .softBreak || $0 == .lineBreak }) || number(in: 0 ... 3) > 0 else {
             return .heading(level: pick([1, 2]), content: content)
         }
@@ -284,6 +362,7 @@ private struct RandomBlocks {
         var startsParagraph = false
         var isInLink = false
         var isStruck = false
+        var isInCell = false
     }
 
     private mutating func inlines(depth: Int, in enclosing: Enclosing) -> [InlineNode] {
@@ -303,7 +382,7 @@ private struct RandomBlocks {
             switch kind {
                 case 0: result.append(.text(text()))
                 case 1: result.append(.code(pick(["x", " ", "`", "a`b", " y ", "z ", "|", "``", "&amp;", "\\"])))
-                case 2: result.append(.html(pick(["<b>", "<br />", "<!-- x -->", "<a\nb>", "</div>"])))
+                case 2: result.append(.html(pick(["<b>", "<br />", "<!-- x -->", "</div>", enclosing.isInCell ? "<i>" : "<a\nb>"])))
                 case 3: result.append(.emphasis(children: inlines(depth: depth - 1, in: inner)))
                 case 4: result.append(.strong(children: inlines(depth: depth - 1, in: inner)))
                 case 5:

@@ -4,6 +4,8 @@ Tables are represented by ``MarkdownTable`` and displayed as native TextKit atta
 
 Copying from a cell offers Markdown and plain text, as in the rest of the document. Pasting Markdown into a cell keeps its inline formatting. Blocks that a cell can't hold, such as lists, are pasted as plain text, and so is formatted text from other apps. Links to headings in the same document work from cells as well.
 
+Every row is a single line of Markdown. A ``MarkdownInline/lineBreak`` in a cell is written as `<br />` and a ``MarkdownInline/softBreak`` as a space. Rows with fewer cells than the longest row are filled with empty cells, because Markdown drops the cells beyond the header's.
+
 Cell changes flow through the table controller to the enclosing editor's document and undo history. Hosts can still use the controller's source API to read or replace a cell as Markdown.
 
 Right-click a cell on macOS, or open a cell's text-editing menu on iOS, and choose **Table** to add, delete, or move rows and columns and change column alignment. Commands target that cell and participate in the editor's undo history. Unavailable operations, such as deleting the header row, are disabled. These contextual controls are available even when the formatting toolbar is hidden.

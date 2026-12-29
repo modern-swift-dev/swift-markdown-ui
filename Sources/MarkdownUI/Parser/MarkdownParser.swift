@@ -22,7 +22,13 @@ extension [RawListItem] {
         guard self.allSatisfy({ $0.children.filter(\.isParagraph).count <= 1 }) else {
             return false
         }
-        guard self.contains(where: { $0.children.count > 1 }) else {
+        let areParagraphs = self.allSatisfy { item in
+            guard case .paragraph? = item.children.first else {
+                return item.children.isEmpty
+            }
+            return item.children.count == 1
+        }
+        guard !areParagraphs else {
             return true
         }
         return UnsafeNode.makeDocument([.bulletedList(isTight: true, items: self)]) { document in
@@ -103,7 +109,7 @@ extension [BlockNode] {
     }
 
     func renderPlainText() -> String {
-        UnsafeNode.makeDocument(self) { document in
+        UnsafeNode.makeDocument(self.replacingBreaksInTables()) { document in
             document.prepareForPlainTextRendering()
             guard let buffer = cmark_render_plaintext(document, CMARK_OPT_DEFAULT, 0) else {
                 return ""
@@ -114,13 +120,37 @@ extension [BlockNode] {
     }
 
     func renderHTML() -> String {
-        UnsafeNode.makeDocument(self) { document in
+        UnsafeNode.makeDocument(self.replacingBreaksInTables()) { document in
             guard let buffer = cmark_render_html(document, CMARK_OPT_DEFAULT, nil) else {
                 return ""
             }
             defer { cmark_get_default_mem_allocator().pointee.free(buffer) }
             return String(cString: buffer)
         } ?? ""
+    }
+}
+
+private extension [BlockNode] {
+    /// Replaces the line breaks in table cells with spaces, because the HTML that stands for them in
+    /// Markdown isn't shown in other formats.
+    func replacingBreaksInTables() -> [BlockNode] {
+        self.rewrite { (block: BlockNode) -> [BlockNode] in
+            guard case let .table(columnAlignments, rows) = block else {
+                return [block]
+            }
+            let newRows = rows.map { row in
+                RawTableRow(cells: row.cells.map { cell in
+                    RawTableCell(content: cell.content.rewrite { inline in
+                        switch inline {
+                            case .softBreak,
+                                 .lineBreak: [.text(" ")]
+                            default: [inline]
+                        }
+                    })
+                })
+            }
+            return [.table(columnAlignments: columnAlignments, rows: newRows)]
+        }
     }
 }
 
@@ -555,7 +585,7 @@ private extension UnsafeNode {
               let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.tableCell, table) else {
             return nil
         }
-        tableCell.content.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
+        tableCell.content.lazy.compactMap(UnsafeNode.make).forEach { node.appendCellContent($0) }
         return node
     }
 

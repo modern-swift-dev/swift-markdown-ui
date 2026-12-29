@@ -235,6 +235,57 @@ import XCTest
         XCTAssertEqual(MarkdownDocument(markdown: markdown).blocks, [.table(controller.table)])
     }
 
+    func testCellSourceRoundTripsBreaksInsideStyles() {
+        let controller = MarkdownTableController(table: makeTable())
+        let position = MarkdownTableCellPosition(section: .body(row: 0), column: 0)
+        for content: MarkdownInline in [
+            .strong([.text("one"), .html("<br />"), .text("two")]),
+            .link(destination: "u", title: nil, children: [.text("a"), .html("<br>"), .text("b")])
+        ] {
+            controller.updateCell(at: position, content: [content, .html("<br />"), .text("c")])
+            let source = controller.source(at: position)
+            controller.updateCell(at: position, source: source ?? "")
+            XCTAssertEqual(controller.table.rows[0].cells[0].content, [content, .html("<br />"), .text("c")], source ?? "")
+        }
+    }
+
+    func testCellSourceAcceptsEveryLineEnding() {
+        let controller = MarkdownTableController(table: makeTable())
+        let position = MarkdownTableCellPosition(section: .body(row: 0), column: 0)
+        controller.updateCell(at: position, source: "a\r\nb\rc\u{2028}d")
+        XCTAssertEqual(controller.table.rows[0].cells[0].content, [
+            .text("a"), .html("<br />"), .text("b"), .html("<br />"), .text("c"), .html("<br />"), .text("d")
+        ])
+    }
+
+    func testLineEndingsTypedIntoACellBecomeLineBreaks() throws {
+        for content in ["ab", "`ab`"] {
+            let editor = MarkdownTextView(usingTextLayoutManager: true)
+            editor.document = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| \(content) | c |")
+            let window = show(editor)
+            defer { hide(window) }
+            layout(editor)
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 1, length: 0))
+            typeText("\r\nx\ry\u{2028}z\r\n", into: cell)
+            // UIKit doesn't style text as code after a line break, so this ignores the code marks.
+            let markdown = editor.document.markdown.replacing("`", with: "")
+            XCTAssertEqual(markdown, "|A|B|\n| --- | --- |\n|a<br />x<br />y<br />z<br />b|c|\n")
+        }
+    }
+
+    func testTypingInACellKeepsALineBreakInAlternativeTextInItsRow() throws {
+        let editor = MarkdownTextView(usingTextLayoutManager: true)
+        editor.document = MarkdownDocument(markdown: "| A |\n| - |\n| x ![p<br>q](x.png) |\n| b |")
+        let window = show(editor)
+        defer { hide(window) }
+        layout(editor)
+        let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+        focus(cell, selecting: NSRange(location: 0, length: 0))
+        typeText("z", into: cell)
+        XCTAssertEqual(editor.document.markdown, "|A|\n| --- |\n|zx ![p<br>q](x.png)|\n|b|\n")
+    }
+
     func testColumnWidthsFollowContentUntilTheyReachAvailableWidth() {
         XCTAssertEqual(
             MarkdownTableColumnLayout.widths(preferredWidths: [60, 180], availableWidth: 300),

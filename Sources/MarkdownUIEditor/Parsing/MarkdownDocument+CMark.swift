@@ -307,30 +307,37 @@ private extension CMarkNode {
     }
 
     static func make(_ table: MarkdownTable) -> CMarkNode? {
-        guard let tableExtension = cmark_find_syntax_extension("table"),
+        // Markdown drops the cells beyond the header's, so every row gets as many as the longest.
+        let columnCount = ([table.alignments.count, table.header.cells.count] + table.rows.map(\.cells.count)).max() ?? 0
+        guard columnCount > 0, let tableExtension = cmark_find_syntax_extension("table"),
               let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.table, tableExtension) else {
             return nil
         }
-        let columnCount = table.alignments.count
         cmark_gfm_extensions_set_table_columns(node, UInt16(clamping: columnCount))
         var alignments = table.alignments.map { $0.rawValue.asciiValue ?? 0 }
+        alignments += Array(repeating: 0, count: columnCount - alignments.count)
         cmark_gfm_extensions_set_table_alignments(node, UInt16(clamping: columnCount), &alignments)
 
-        guard let header = make(table.header, tableExtension: tableExtension) else {
+        guard let header = make(table.header, columnCount: columnCount, tableExtension: tableExtension) else {
             cmark_node_free(node)
             return nil
         }
         cmark_gfm_extensions_set_table_row_is_header(header, 1)
         cmark_node_append_child(node, header)
-        append(table.rows.compactMap { make($0, tableExtension: tableExtension) }, to: node)
+        append(table.rows.compactMap { make($0, columnCount: columnCount, tableExtension: tableExtension) }, to: node)
         return node
     }
 
-    static func make(_ row: MarkdownTableRow, tableExtension: UnsafeMutablePointer<cmark_syntax_extension>) -> CMarkNode? {
+    static func make(
+        _ row: MarkdownTableRow,
+        columnCount: Int,
+        tableExtension: UnsafeMutablePointer<cmark_syntax_extension>
+    ) -> CMarkNode? {
         guard let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.tableRow, tableExtension) else {
             return nil
         }
-        append(row.cells.compactMap { make($0, tableExtension: tableExtension) }, to: node)
+        let missingCells = Array(repeating: MarkdownTableCell(content: []), count: columnCount - row.cells.count)
+        append((row.cells + missingCells).compactMap { make($0, tableExtension: tableExtension) }, to: node)
         return node
     }
 
@@ -338,7 +345,7 @@ private extension CMarkNode {
         guard let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.tableCell, tableExtension) else {
             return nil
         }
-        append(MarkdownEditingEngine.normalized(cell.content).compactMap(make), to: node)
+        MarkdownEditingEngine.normalized(cell.content).compactMap(make).forEach(node.appendCellContent)
         return node
     }
 

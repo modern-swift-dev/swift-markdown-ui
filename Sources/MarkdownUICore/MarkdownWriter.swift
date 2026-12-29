@@ -39,7 +39,11 @@ package struct MarkdownWriter {
     package static func canBeTight(_ items: some Sequence<CMarkNode>) -> Bool {
         items.allSatisfy { item in
             let blocks = item.contentBlocks
-            return !blocks.indices.dropFirst().contains { needsBlankLine(before: $0, in: blocks) }
+            // cmark takes the end of a table that has only a header for a blank line.
+            let endsWithBlankLine = blocks.contains { block in
+                block.endsWithHeaderOnlyTable && (cmark_node_next(block) != nil || cmark_node_next(item) != nil)
+            }
+            return !endsWithBlankLine && !blocks.indices.dropFirst().contains { needsBlankLine(before: $0, in: blocks) }
         }
     }
 
@@ -154,8 +158,10 @@ private extension MarkdownWriter {
             }
             output.write("|")
             for cell in row.childNodes {
-                let content = MarkdownInlineWriter.markdown(from: cell, style: style, lines: .single)
-                output.write(content.replacing("|", with: "\\|") + "|")
+                let content = MarkdownInlineWriter.markdown(from: cell, style: style, lines: .single).escapingPipes
+                output.write(content)
+                // A backslash would escape the pipe that ends the cell.
+                output.write(content.utf8.last == UInt8(ascii: "\\") ? " |" : "|")
             }
             if index == 0 {
                 output.endLine()
@@ -320,6 +326,40 @@ private extension MarkdownWriter {
     }
 }
 
+// MARK: - Table cells
+
+package extension CMarkNode {
+    /// Appends inline content to this table cell, which Markdown keeps on a single line.
+    ///
+    /// HTML stands for hard line breaks, and spaces for soft ones. cmark's cells can't hold breaks.
+    func appendCellContent(_ node: CMarkNode) {
+        cmark_node_append_child(self, node.replacingBreaks())
+    }
+
+    private func replacingBreaks() -> CMarkNode {
+        let replacement: CMarkNode?
+        switch cmark_node_get_type(self) {
+            case CMARK_NODE_SOFTBREAK:
+                replacement = cmark_node_new(CMARK_NODE_TEXT)
+                replacement?.setLiteral(" ")
+            case CMARK_NODE_LINEBREAK:
+                replacement = cmark_node_new(CMARK_NODE_HTML_INLINE)
+                replacement?.setLiteral("<br />")
+            default:
+                for child in Array(childNodes) {
+                    _ = child.replacingBreaks()
+                }
+                return self
+        }
+        guard let replacement else {
+            return self
+        }
+        cmark_node_replace(self, replacement)
+        cmark_node_free(self)
+        return replacement
+    }
+}
+
 // MARK: - Output
 
 private extension MarkdownWriter {
@@ -436,6 +476,18 @@ private extension CMarkNode {
         }
     }
 
+    var endsWithHeaderOnlyTable: Bool {
+        switch cmark_node_get_type(self) {
+            case CMarkExtensionNodeTypes.shared.table:
+                cmark_node_first_child(self).flatMap { cmark_node_next($0) } == nil
+            case CMARK_NODE_LIST,
+                 CMARK_NODE_ITEM:
+                cmark_node_last_child(self)?.endsWithHeaderOnlyTable ?? false
+            default:
+                false
+        }
+    }
+
     var isIndentedHTML: Bool {
         cmark_node_get_type(self) == CMARK_NODE_HTML_BLOCK && literal.unicodeScalars.first?.properties.isWhitespace == true
     }
@@ -474,6 +526,15 @@ private enum ColumnAlignment: UInt8 {
 private extension String {
     var droppingFinalNewline: String {
         last?.isNewline == true ? String(dropLast()) : self
+    }
+
+    /// Escapes the pipes, which would end a table cell.
+    var escapingPipes: String {
+        let pipe = UInt8(ascii: "|")
+        guard utf8.contains(pipe) else {
+            return self
+        }
+        return utf8.split(separator: pipe, omittingEmptySubsequences: false).map { String(Substring($0)) }.joined(separator: "\\|")
     }
 
     func longestRun(of byte: UInt8) -> Int {
