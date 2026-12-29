@@ -353,7 +353,7 @@
                 case ("x", [.command, .shift]) where canPerform(.toggleInline(.strikethrough)):
                     perform(.toggleInline(.strikethrough))
                     return true
-                case ("k", .command) where presentLinkEditor != nil && canPerform(.setLink(destination: "", title: nil)):
+                case ("k", .command) where presentLinkEditor != nil && editingSession.canEditLink:
                     presentLinkEditor?()
                     return true
                 default:

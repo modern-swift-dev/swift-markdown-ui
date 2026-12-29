@@ -433,7 +433,7 @@
                 case #selector(insertHardLineBreak):
                     handlesEditorShortcuts
                 case #selector(presentLinkEditorFromKeyboard):
-                    handlesEditorShortcuts && presentLinkEditor != nil && canPerform(.setLink(destination: "", title: nil))
+                    handlesEditorShortcuts && presentLinkEditor != nil && editingSession.canEditLink
                 default:
                     super.canPerformAction(action, withSender: sender)
             }

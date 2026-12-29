@@ -13,33 +13,41 @@ import Foundation
             guard isEditable, let bridge, let range = bridge.markdownSelectedRanges.first else {
                 return false
             }
-            if case .toggleInline = command {
-                return activeTableSelection != nil || selectedUnits(in: range).contains { $0.kind != .table && $0.kind != .thematicBreak && $0.kind != .codeBlock && $0.kind != .htmlBlock }
+            let isCaret = (activeTableSelection?.cell.range ?? range).length == 0
+            switch command {
+                case let .setLink(destination, title) where isCaret
+                && linkAtSelection == MarkdownEditorLink(destination: destination, title: title):
+                    return false
+                case .toggleInline where isCaret,
+                     .setLink where isCaret:
+                    // The next typed text gets the style.
+                    return activeTableSelection != nil || selectedUnits(in: range).contains(where: \.kind.holdsInlineStyles)
+                case .removeLink where isCaret:
+                    return isActive(command)
+                case .convertBlock where activeTableSelection != nil,
+                     .convertList where activeTableSelection != nil,
+                     .insertTable where activeTableSelection != nil,
+                     .insertThematicBreak where activeTableSelection != nil:
+                    return false
+                default:
+                    break
             }
-            if case .setLink = command {
-                return canPerform(.toggleInline(.strong))
-            }
-            if case .removeLink = command, (activeTableSelection?.cell.range ?? range).length == 0 {
-                return isActive(command)
+            if activeTableSelection == nil, command.spansBlocks, let selections = selectionsAcrossBlocks(in: range) {
+                let removesStyle = isActive(command)
+                return selections.contains {
+                    (removesStyle || !hasStyle(of: command, at: $0, in: document))
+                        && MarkdownEditingEngine.changesDocument(command, in: document, selection: $0)
+                }
             }
             guard let selection = activeTableSelection.flatMap({ logicalSelection(for: $0) }) ?? logicalSelection(for: range) else {
                 return false
             }
-            switch command {
-                case .convertBlock(.code):
-                    // Tables and rules have no text to show as code.
-                    return activeTableSelection == nil
-                        && selectedUnits(in: range).contains { $0.kind != .table && $0.kind != .thematicBreak }
-                case .convertBlock,
-                     .convertList,
-                     .insertImage,
-                     .insertTable,
-                     .insertThematicBreak:
-                    return activeTableSelection == nil
-                default:
-                    return MarkdownEditingEngine.mayChange(command, selection: selection)
-                        && MarkdownEditingEngine.apply(command, to: document, selection: selection).document != document
-            }
+            return MarkdownEditingEngine.changesDocument(command, in: document, selection: selection)
+        }
+
+        /// Whether the selection can become a link or has one, which the link dialog edits.
+        var canEditLink: Bool {
+            canPerform(.setLink(destination: "", title: nil)) || canPerform(.removeLink)
         }
 
         /// The link at the selection, which the link dialog edits. A caret at a link's edge is outside it,
@@ -71,9 +79,8 @@ import Foundation
                     return inlineStyleIsActive(style, range: range)
                 case .setLink,
                      .removeLink:
-                    return (activeTableController?.activeTypingAttributes ?? bridge.markdownTypingAttributes)[.markdownEditorLinkDestination] != nil
-                case .convertBlock(.heading),
-                     .convertBlock(.blockquote),
+                    return linkAtSelection != nil
+                case .convertBlock(.blockquote),
                      .convertList:
                     let selections = logicalSelections(in: range)
                     return !selections.isEmpty && selections.allSatisfy {
@@ -91,15 +98,16 @@ import Foundation
             }
         }
 
+        /// Whether every selected block has a style. Tables and rules can't have one, so they don't count.
         func blockStyleIsActive(_ style: MarkdownBlockStyle, range: NSRange) -> Bool {
-            guard let unit = projection.index.unit(atProjectionUTF16Offset: range.location),
-                  let block = leafBlock(at: unit.path) else {
-                return false
-            }
-            switch (style, block) {
-                case (.paragraph, .paragraph): return true
-                case (.code, .codeBlock): return true
-                default: return false
+            let units = selectedUnits(in: range).filter { $0.kind != .table && $0.kind != .thematicBreak }
+            return !units.isEmpty && units.allSatisfy { unit in
+                switch (style, unit.kind) {
+                    case (.paragraph, .paragraph),
+                         (.code, .codeBlock): true
+                    case let (.heading(level), .heading(current)): level == current
+                    default: false
+                }
             }
         }
 
@@ -132,37 +140,57 @@ import Foundation
                 guard let content = controller.table.content(at: active.cell.position) else {
                     return false
                 }
-                return hasAttribute(key, in: projectedText(of: content.map(MarkdownTableCellSourceCodec.editableInline)), range: active.cell.range)
+                let cellContent = content.map(MarkdownTableCellSourceCodec.editableInline)
+                return hasAttribute(key, in: projectedText(of: cellContent), ranges: [stylableRange(active.cell.range, in: cellContent)])
             }
             guard let bridge else {
                 return false
             }
+            let units = selectedUnits(in: range).filter(\.kind.holdsInlineStyles)
             if range.length == 0 {
-                return (bridge.markdownTypingAttributes[key] as? NSNumber)?.boolValue == true
+                return !units.isEmpty && (bridge.markdownTypingAttributes[key] as? NSNumber)?.boolValue == true
             }
-            let units = selectedUnits(in: range)
-            return !units.isEmpty && units.allSatisfy { unit in
-                let content = NSRange(location: unit.projectionRange.location, length: max(0, unit.projectionRange.length - 1))
-                let intersection = NSIntersectionRange(content, range)
-                return intersection.length == 0 || hasAttribute(key, in: bridge.markdownTextStorage, range: intersection)
-            }
+            return hasAttribute(key, in: bridge.markdownTextStorage, ranges: units.map { unit in
+                let start = unit.projectionRange.location
+                let selected = NSIntersectionRange(NSRange(location: start, length: max(0, unit.projectionRange.length - 1)), range)
+                guard selected.length > 0, let content = leafBlock(at: unit.path).flatMap(MarkdownEditingEngine.inlineContent) else {
+                    return selected
+                }
+                let stylable = stylableRange(NSRange(location: selected.location - start, length: selected.length), in: content)
+                return NSRange(location: start + stylable.location, length: stylable.length)
+            })
         }
 
-        func hasAttribute(_ key: NSAttributedString.Key, in text: NSAttributedString, range: NSRange) -> Bool {
-            guard range.length > 0, NSMaxRange(range) <= text.length else {
-                return false
-            }
+        /// The part of a range in inline content that commands style.
+        private func stylableRange(_ range: NSRange, in content: [MarkdownInline]) -> NSRange {
+            NSRange(MarkdownEditingEngine.withoutPartialHTML(range.location ..< NSMaxRange(range), in: content))
+        }
+
+        /// Whether text in the ranges has an inline style, and all of it that can have the style does.
+        func hasAttribute(_ key: NSAttributedString.Key, in text: NSAttributedString, ranges: [NSRange]) -> Bool {
             let string = text.string as NSString
-            var enabled = true
-            text.enumerateAttribute(key, in: range) { value, run, stop in
-                // Whitespace-only runs do not count. Scan in place instead of copying each run.
-                if (value as? NSNumber)?.boolValue != true,
-                   string.rangeOfCharacter(from: Self.nonWhitespaceCharacters, range: run).location != NSNotFound {
-                    enabled = false
-                    stop.pointee = true
+            // Whitespace does not count, and neither do images for code, which can't hold them.
+            let counted = key == .markdownEditorCode ? Self.nonWhitespaceCharacters.subtracting(["\u{FFFC}"]) : Self.nonWhitespaceCharacters
+            var isFound = false
+            for range in ranges where range.length > 0 {
+                guard NSMaxRange(range) <= text.length else {
+                    return false
+                }
+                var isMissing = false
+                text.enumerateAttribute(key, in: range) { value, run, stop in
+                    if (value as? NSNumber)?.boolValue == true {
+                        isFound = true
+                    } else if string.rangeOfCharacter(from: counted, range: run).location != NSNotFound {
+                        // Scans in place instead of copying each run.
+                        isMissing = true
+                        stop.pointee = true
+                    }
+                }
+                if isMissing {
+                    return false
                 }
             }
-            return enabled
+            return isFound
         }
 
         func selectedUnits(in range: NSRange) -> [ProjectionUnit] {
@@ -172,63 +200,47 @@ import Foundation
             return projection.index.units(intersecting: ProjectionUTF16Range(range))
         }
 
+        /// The selection in each block of a range over several blocks, or nil for a range in one block.
+        private func selectionsAcrossBlocks(in range: NSRange) -> [MarkdownLogicalSelection]? {
+            let selections = logicalSelections(in: range)
+            return selections.count > 1 ? selections : nil
+        }
+
+        /// Whether one block of a selection already has a command's style. A command that adds its style to a
+        /// mixed selection skips such blocks, instead of removing the style there.
+        private func hasStyle(of command: MarkdownEditorCommand, at selection: MarkdownLogicalSelection, in document: MarkdownDocument) -> Bool {
+            if case let .toggleInline(style) = command {
+                return projectionRange(for: selection).map { $0.length > 0 && inlineStyleIsActive(style, range: $0) } ?? false
+            }
+            return MarkdownEditingEngine.styleIsActive(command, in: document, selection: selection)
+        }
+
         func performAcrossBlocks(_ command: MarkdownEditorCommand, selection: NSRange) -> Bool {
-            let units = selectedUnits(in: selection)
-            guard units.count > 1 else {
-                return false
-            }
-            switch command {
-                case .toggleInline,
-                     .setLink,
-                     .removeLink,
-                     .convertBlock,
-                     .convertList: break
-                default: return false
-            }
-            guard let bridge else {
+            guard command.spansBlocks, let bridge, let selections = selectionsAcrossBlocks(in: selection) else {
                 return false
             }
             if case let .convertBlock(.code(info)) = command {
-                replaceWithCodeBlocks(units, info: info, selection: selection)
+                replaceWithCodeBlocks(selectedUnits(in: selection), info: info, selection: selection)
                 return true
             }
+            let removesStyle = isActive(command)
             var replacement = document
-            if case let .convertList(style) = command, units.allSatisfy({ $0.path.components.count == 1 }),
-               case let .block(firstIndex) = units[0].path.components[0], case let .block(lastIndex) = units[units.count - 1].path.components[0] {
-                let items = replacement.blocks[firstIndex ... lastIndex].map { MarkdownListItem(taskState: style == .task ? .unchecked : nil, blocks: [$0]) }
-                let kind: MarkdownListKind = if case let .ordered(start) = style {
-                    .ordered(start: start)
-                } else {
-                    .unordered
-                }
-                replacement.blocks.replaceSubrange(firstIndex ... lastIndex, with: [.list(MarkdownList(kind: kind, isTight: true, items: items))])
+            if case let .convertList(style) = command, !removesStyle {
+                replacement = MarkdownEditingEngine.convertToOneList(style, document, leaves: selections.map(\.path))
             } else {
-                let allStyled = if case let .toggleInline(style) = command {
-                    inlineStyleIsActive(style, range: selection)
-                } else {
-                    logicalSelections(in: selection).allSatisfy { MarkdownEditingEngine.styleIsActive(command, in: document, selection: $0) }
-                }
-                for unit in units.reversed() {
-                    let start = max(selection.location, unit.projectionRange.location)
-                    let end = min(NSMaxRange(selection), unit.projectionRange.upperBound - 1)
-                    guard end >= start, let path = logicalPath(for: unit.path) else {
-                        continue
-                    }
-                    if case let .toggleInline(style) = command, !allStyled, inlineStyleIsActive(style, range: NSRange(location: start, length: end - start)) {
-                        continue
-                    }
-                    let logical = MarkdownLogicalSelection(path: path, utf16Offset: start - unit.projectionRange.location, utf16Length: end - start)
-                    // A mixed selection applies the style only where it is missing, instead of removing it elsewhere.
-                    if !allStyled, MarkdownEditingEngine.styleIsActive(command, in: replacement, selection: logical) {
-                        continue
-                    }
-                    replacement = MarkdownEditingEngine.apply(command, to: replacement, selection: logical).document
+                for selection in selections.reversed() where removesStyle || !hasStyle(of: command, at: selection, in: replacement) {
+                    replacement = MarkdownEditingEngine.apply(command, to: replacement, selection: selection).document
                 }
             }
             guard replacement != document else {
                 return true
             }
-            commit(replacement, selectedRanges: bridge.markdownSelectedRanges)
+            // Converted text can be shorter, so the selection keeps its distance from the end of the document.
+            let trailing = projection.index.projectionUTF16Length - NSMaxRange(selection)
+            commit(replacement, selectedRanges: [NSRange(
+                location: selection.location,
+                length: max(0, projection.index.projectionUTF16Length - trailing - selection.location)
+            )])
             return true
         }
 
@@ -295,6 +307,46 @@ import Foundation
                 return
             }
             commit(replacement, selectedRanges: [NSRange(location: movedEnds[0], length: movedEnds[1] - movedEnds[0])])
+        }
+    }
+
+    private extension MarkdownEditorCommand {
+        /// Whether the command changes every block of a selection over several blocks, not just the first.
+        var spansBlocks: Bool {
+            switch self {
+                case .toggleInline,
+                     .setLink,
+                     .removeLink,
+                     .convertBlock,
+                     .convertList: true
+                case .toggleTask,
+                     .indent,
+                     .outdent,
+                     .insertThematicBreak,
+                     .insertTable,
+                     .insertTableRow,
+                     .deleteTableRow,
+                     .moveTableRow,
+                     .insertTableColumn,
+                     .deleteTableColumn,
+                     .moveTableColumn,
+                     .setTableColumnAlignment,
+                     .insertImage: false
+            }
+        }
+    }
+
+    private extension ProjectionUnit.Kind {
+        /// Paragraphs and headings: the blocks whose text can have inline styles and links.
+        var holdsInlineStyles: Bool {
+            switch self {
+                case .paragraph,
+                     .heading: true
+                case .codeBlock,
+                     .table,
+                     .thematicBreak,
+                     .htmlBlock: false
+            }
         }
     }
 #endif

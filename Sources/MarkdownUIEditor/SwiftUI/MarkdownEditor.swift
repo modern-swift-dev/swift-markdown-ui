@@ -202,7 +202,7 @@
                     } label: { Label(localized("Table"), systemImage: "tablecells") }
                     Menu {
                         Button(localized("Add or edit link"), action: presentLinkEditor)
-                            .disabled(!context.commandState.canPerform(MarkdownEditorCommandState.linkPlaceholder))
+                            .disabled(!context.commandState.canEditLink)
                         commandItem("Remove link", command: .removeLink)
                         Button(localized("Insert image")) { showsImageEditor = true }
                             .disabled(!context.commandState.canPerform(MarkdownEditorCommandState.imagePlaceholder))
@@ -216,12 +216,16 @@
                 TextField(localized("Image URL"), text: $imageSource)
                 TextField(localized("Alternative text"), text: $imageAlt)
                 Button(localized("Insert")) {
-                    context.perform(.insertImage(source: imageSource, title: nil, alt: imageAlt))
+                    context.perform(insertImageCommand)
                     imageSource = ""
                     imageAlt = ""
-                }.disabled(imageSource.isEmpty)
+                }.disabled(imageSource.allSatisfy(\.isWhitespace) || !context.canPerform(insertImageCommand))
                 Button(localized("Cancel"), role: .cancel) {}
             }
+        }
+
+        private var insertImageCommand: MarkdownEditorCommand {
+            .insertImage(source: imageSource, title: nil, alt: imageAlt)
         }
 
         private func commandButton(_ title: String.LocalizationValue, symbol: String, command: MarkdownEditorCommand) -> some View {

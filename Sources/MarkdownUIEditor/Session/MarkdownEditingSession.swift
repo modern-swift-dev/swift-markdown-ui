@@ -653,7 +653,7 @@ internal import MarkdownUICore
         /// Applies a structural command and registers the result as one undo operation.
         func perform(_ command: MarkdownEditorCommand) {
             defer { onCommandStateChange?() }
-            guard isEditable, let bridge, let nativeSelection = bridge.markdownSelectedRanges.first else {
+            guard canPerform(command), let bridge, let nativeSelection = bridge.markdownSelectedRanges.first else {
                 return
             }
             if let active = activeTableSelection, active.cell.range.length == 0,

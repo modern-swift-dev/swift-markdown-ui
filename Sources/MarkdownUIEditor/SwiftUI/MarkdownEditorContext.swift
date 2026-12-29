@@ -124,6 +124,11 @@
             active = Dictionary(uniqueKeysWithValues: commands.map { ($0, isActive($0)) })
         }
 
+        /// Whether the link dialog has something to edit, also a link that is what a new one starts as.
+        var canEditLink: Bool {
+            canPerform(Self.linkPlaceholder) || canPerform(.removeLink)
+        }
+
         func canPerform(_ command: MarkdownEditorCommand) -> Bool {
             assert(available[command] != nil, "The toolbar command state does not include \(command)")
             return available[command] ?? false

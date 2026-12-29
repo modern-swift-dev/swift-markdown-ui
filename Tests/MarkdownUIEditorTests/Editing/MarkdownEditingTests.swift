@@ -563,7 +563,7 @@ final class MarkdownEditingTests: XCTestCase {
         let selection = MarkdownLogicalSelection(path: .block(0), utf16Offset: 1)
         let breakResult = MarkdownEditingEngine.apply(.insertThematicBreak, to: paragraph("a"), selection: selection)
         XCTAssertEqual(breakResult.document.blocks, [.paragraph([.text("a")]), .thematicBreak])
-        XCTAssertEqual(breakResult.selection, MarkdownLogicalSelection(path: .block(1)))
+        XCTAssertEqual(breakResult.selection, MarkdownLogicalSelection(path: .block(1), utf16Offset: 1), "The caret goes after the rule")
 
         let tableResult = MarkdownEditingEngine.apply(.insertTable(columns: 2, bodyRows: 1), to: paragraph("a"), selection: selection)
         guard case let .table(table) = tableResult.document.blocks.last else {

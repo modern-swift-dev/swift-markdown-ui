@@ -52,7 +52,7 @@ enum MarkdownEditingEngine {
             case .outdent:
                 return outdent(document, selection)
             case .insertThematicBreak:
-                return insertBlock(.thematicBreak, in: document, selection: selection)
+                return insertThematicBreak(in: document, selection: selection)
             case let .insertTable(columns, bodyRows):
                 guard columns > 0, bodyRows >= 0 else {
                     return unchanged(document, selection)
@@ -106,6 +106,11 @@ private extension MarkdownEditingEngine {
         in document: MarkdownDocument,
         selection: MarkdownLogicalSelection
     ) -> MarkdownEditingResult {
+        let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Markdown can't hold line breaks and other control characters in an image's source.
+        guard !source.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            return unchanged(document, selection)
+        }
         let result = editInlines(document, selection) { inlines, range in
             replace(range: range, in: &inlines, with: [.image(source: source, title: title, children: [.text(alt)])])
         }
@@ -142,10 +147,11 @@ private extension MarkdownEditingEngine {
                  let .heading(_, content): return plainText(content)
             case let .codeBlock(_, content),
                  let .html(content): return content
+            // These show as one attachment character.
             case .thematicBreak,
-                 .blockquote,
-                 .list,
-                 .table: return ""
+                 .table: return "\u{FFFC}"
+            case .blockquote,
+                 .list: return ""
         }
     }
 
@@ -208,6 +214,7 @@ private extension MarkdownEditingEngine {
     }
 
     static func toggle(_ style: MarkdownInlineStyle, in inlines: inout [MarkdownInline], range: UTF16Range) -> Bool {
+        let range = withoutPartialHTML(range, in: inlines)
         guard !range.isEmpty, let parts = split(inlines, around: range) else {
             return false
         }
@@ -274,6 +281,8 @@ private extension MarkdownEditingEngine {
             case let .text(text): return text.allSatisfy(\.isWhitespace)
             case .softBreak,
                  .lineBreak: return true
+            // An image can't be code, so it doesn't keep the text around it from losing the style.
+            case .image: return style == .code
             default: return false
         }
     }
@@ -306,6 +315,7 @@ private extension MarkdownEditingEngine {
     }
 
     static func wrapLink(destination: String, title: String?, in inlines: inout [MarkdownInline], range: UTF16Range) -> Bool {
+        let range = withoutPartialHTML(range, in: inlines)
         guard !range.isEmpty, let parts = split(inlines, around: range) else {
             return false
         }
@@ -314,6 +324,7 @@ private extension MarkdownEditingEngine {
     }
 
     static func removeLinks(in inlines: inout [MarkdownInline], range: UTF16Range) -> Bool {
+        let range = withoutPartialHTML(range, in: inlines)
         guard !range.isEmpty, let parts = split(inlines, around: range) else {
             return false
         }
@@ -428,6 +439,74 @@ extension MarkdownEditingEngine {
         }
     }
 
+    /// Whether a command changes the document at a selection. Tries it on the selection's top-level block
+    /// alone, so the length of the document doesn't matter.
+    static func changesDocument(_ command: MarkdownEditorCommand, in document: MarkdownDocument, selection: MarkdownLogicalSelection) -> Bool {
+        guard mayChange(command, selection: selection),
+              case let .block(index)? = ancestry(of: selection.path).first, document.blocks.indices.contains(index) else {
+            return false
+        }
+        let block = MarkdownDocument(blocks: [document.blocks[index]])
+        var selection = selection
+        selection.path = relocating(selection.path, from: .block(index), to: .block(0))
+        return apply(command, to: block, selection: selection).document != block
+    }
+
+    /// Converts several selected leaves to one list. Lists that directly hold a leaf take the style. Then the
+    /// sibling blocks from the first leaf to the last become the items of one list, and lists among them
+    /// give it their items.
+    static func convertToOneList(_ style: MarkdownListStyle, _ document: MarkdownDocument, leaves: [MarkdownLogicalPath]) -> MarkdownDocument {
+        let command = MarkdownEditorCommand.convertList(style)
+        var result = document
+        for selection in leaves.map({ MarkdownLogicalSelection(path: $0) })
+            where containingListPath(selection.path) != nil && !styleIsActive(command, in: result, selection: selection) {
+            result = apply(command, to: result, selection: selection).document
+        }
+        guard let first = leaves.first, let last = leaves.last,
+              let (start, end) = zip(ancestry(of: first), ancestry(of: last)).first(where: { $0 != $1 }) else {
+            return result
+        }
+        switch (start, end) {
+            case let (.block(lower), .block(upper)):
+                result.blocks.replaceSubrange(lower ... upper, with: [oneList(style, of: result.blocks[lower ... upper])])
+            case let (.blockquote(quote, lower), .blockquote(_, upper)) where containingListPath(quote) == nil:
+                updateBlock(at: quote, in: &result.blocks) { block in
+                    if case var .blockquote(children) = block {
+                        children.replaceSubrange(lower ... upper, with: [oneList(style, of: children[lower ... upper])])
+                        block = .blockquote(children)
+                    }
+                }
+            default:
+                // The leaves are in the same list already.
+                break
+        }
+        return loosened(result)
+    }
+
+    private static func oneList(_ style: MarkdownListStyle, of blocks: ArraySlice<MarkdownBlock>) -> MarkdownBlock {
+        var list = MarkdownList(kind: .unordered, isTight: true, items: [])
+        for block in blocks {
+            if case let .list(merged) = block {
+                list.items += merged.items
+                list.isTight = list.isTight && merged.isTight
+            } else {
+                list.items.append(MarkdownListItem(blocks: [block]))
+            }
+        }
+        apply(style, to: &list)
+        return .list(list)
+    }
+
+    /// The paths of the blocks around a path, from the top-level block to the path itself.
+    private static func ancestry(of path: MarkdownLogicalPath) -> [MarkdownLogicalPath] {
+        switch path {
+            case .block: [path]
+            case let .blockquote(parent, _): ancestry(of: parent) + [path]
+            case let .listItemBlock(list, _, _): ancestry(of: list) + [path]
+            case let .tableCell(table, _, _): ancestry(of: table) + [path]
+        }
+    }
+
     /// Returns whether a block or list style command would remove its style at
     /// the selection rather than apply it. This is also the command's checkmark state.
     static func styleIsActive(_ command: MarkdownEditorCommand, in document: MarkdownDocument, selection: MarkdownLogicalSelection) -> Bool {
@@ -454,6 +533,38 @@ extension MarkdownEditingEngine {
             default:
                 return false
         }
+    }
+
+    /// The part of a range that can have an inline style: all of it, except an HTML tag at either end that
+    /// is only partly in the range. Tags can't be split.
+    static func withoutPartialHTML(_ range: Range<Int>, in inlines: [MarkdownInline]) -> Range<Int> {
+        var lower = range.lowerBound
+        var upper = range.upperBound
+        func visit(_ inlines: [MarkdownInline], from start: Int) {
+            var start = start
+            for inline in inlines {
+                let end = start + inlineLength(inline)
+                switch inline {
+                    case let .emphasis(children),
+                         let .strong(children),
+                         let .strikethrough(children),
+                         let .link(_, _, children):
+                        visit(children, from: start)
+                    case .html:
+                        if start < range.lowerBound, range.lowerBound < end {
+                            lower = end
+                        }
+                        if start < range.upperBound, range.upperBound < end {
+                            upper = start
+                        }
+                    default:
+                        break
+                }
+                start = end
+            }
+        }
+        visit(inlines, from: 0)
+        return lower ..< max(lower, upper)
     }
 
     /// The text of a paragraph or heading, or nil for other blocks.
@@ -1332,6 +1443,18 @@ private extension MarkdownEditingEngine {
             insertedPath
         }
         return MarkdownEditingResult(document: copy, selection: MarkdownLogicalSelection(path: restoredPath))
+    }
+
+    /// Inserts a rule after the selected block, or in place of an empty paragraph, with the caret after the rule.
+    static func insertThematicBreak(in document: MarkdownDocument, selection: MarkdownLogicalSelection) -> MarkdownEditingResult {
+        var result = insertBlock(.thematicBreak, in: document, selection: selection)
+        if block(at: selection.path, in: document.blocks) == .paragraph([]) {
+            var copy = document
+            updateBlock(at: selection.path, in: &copy.blocks) { $0 = .thematicBreak }
+            result = MarkdownEditingResult(document: copy, selection: MarkdownLogicalSelection(path: selection.path))
+        }
+        result.selection.utf16Offset = 1
+        return result
     }
 
     static func structuralBlockPath(_ path: MarkdownLogicalPath) -> MarkdownLogicalPath {

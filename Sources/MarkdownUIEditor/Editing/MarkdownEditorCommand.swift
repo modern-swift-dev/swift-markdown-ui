@@ -69,9 +69,10 @@ public enum MarkdownEditorCommand: Hashable, Sendable {
     case setLink(destination: String, title: String?)
     /// Removes a link while preserving its child content.
     case removeLink
-    /// Inserts an image reference at the selection.
+    /// Inserts an image reference at the selection. Whitespace around the source is dropped, and a source
+    /// with line breaks or other control characters inserts nothing.
     case insertImage(source: String, title: String?, alt: String)
-    /// Replaces the active block with a horizontal rule.
+    /// Inserts a horizontal rule after the active block, or in place of an empty paragraph.
     case insertThematicBreak
     /// Inserts a table with the requested columns and body rows.
     case insertTable(columns: Int, bodyRows: Int)
