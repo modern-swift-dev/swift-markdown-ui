@@ -237,6 +237,38 @@
             perform(.convertList(.ordered(start: 1)))
         }
 
+        /// Always `nil`, so AppKit's own formatting, such as underline, colors and fonts, changes nothing.
+        /// Markdown formatting goes through ``perform(_:)`` and actions such as ``toggleBoldface(_:)``.
+        override public var rangesForUserCharacterAttributeChange: [NSValue]? { nil }
+        /// Always `nil`, because Markdown doesn't store paragraph styles such as alignment.
+        override public var rangesForUserParagraphAttributeChange: [NSValue]? { nil }
+
+        /// AppKit applies writing directions without asking for the ranges above.
+        /// Does nothing, because Markdown doesn't store writing directions.
+        override public func makeBaseWritingDirectionNatural(_ sender: Any?) {}
+        /// Does nothing, because Markdown doesn't store writing directions.
+        override public func makeBaseWritingDirectionLeftToRight(_ sender: Any?) {}
+        /// Does nothing, because Markdown doesn't store writing directions.
+        override public func makeBaseWritingDirectionRightToLeft(_ sender: Any?) {}
+        /// Does nothing, because Markdown doesn't store writing directions.
+        override public func makeTextWritingDirectionNatural(_ sender: Any?) {}
+        /// Does nothing, because Markdown doesn't store writing directions.
+        override public func makeTextWritingDirectionLeftToRight(_ sender: Any?) {}
+        /// Does nothing, because Markdown doesn't store writing directions.
+        override public func makeTextWritingDirectionRightToLeft(_ sender: Any?) {}
+
+        /// Starts a new list item for Return, or leaves the list from an empty item. Outside a list, Return
+        /// keeps its standard behavior.
+        override public func insertNewline(_ sender: Any?) {
+            attachEditingSessionIfNeeded()
+            guard editingSession.selectionIsInListItem, !hasMarkedText() else {
+                super.insertNewline(sender)
+                return
+            }
+            // AppKit's own list handling would only change the paragraph style of an empty line.
+            insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+
         /// Indents the list item at the caret. Outside a list, Tab keeps its standard behavior.
         override public func insertTab(_ sender: Any?) {
             guard handlesEditorShortcuts, editingSession.selectionIsInListItem else {
@@ -595,9 +627,12 @@
             shouldChangeTextIn affectedCharRange: NSRange,
             replacementString: String?
         ) -> Bool {
-            owner?.editingSession.shouldReplaceCharacters(
+            guard let replacementString else {
+                return false
+            }
+            return owner?.editingSession.shouldReplaceCharacters(
                 in: affectedCharRange,
-                with: replacementString ?? ""
+                with: replacementString
             ) ?? true
         }
 
@@ -606,17 +641,9 @@
             shouldChangeTextInRanges affectedRanges: [NSValue],
             replacementStrings: [String]?
         ) -> Bool {
+            // Without replacement strings only attributes would change, which Markdown doesn't store.
             guard let replacementStrings else {
-                if affectedRanges.count > 1 {
-                    return owner?.editingSession.shouldReplaceCharacters(
-                        in: affectedRanges.map(\.rangeValue),
-                        with: Array(repeating: "", count: affectedRanges.count)
-                    ) ?? true
-                }
-                return owner?.editingSession.shouldReplaceCharacters(
-                    in: affectedRanges[0].rangeValue,
-                    with: ""
-                ) ?? true
+                return false
             }
             guard replacementStrings.count == affectedRanges.count else {
                 return true

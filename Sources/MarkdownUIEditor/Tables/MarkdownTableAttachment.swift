@@ -2175,6 +2175,19 @@ private enum MarkdownTableCellSourceCodec {
             nil
         }
 
+        /// Always `nil`, so AppKit's own formatting, such as underline, colors and fonts, changes nothing.
+        override var rangesForUserCharacterAttributeChange: [NSValue]? { nil }
+        /// Always `nil`, because Markdown doesn't store paragraph styles such as alignment.
+        override var rangesForUserParagraphAttributeChange: [NSValue]? { nil }
+
+        // AppKit applies writing directions without asking for the ranges above.
+        override func makeBaseWritingDirectionNatural(_ sender: Any?) {}
+        override func makeBaseWritingDirectionLeftToRight(_ sender: Any?) {}
+        override func makeBaseWritingDirectionRightToLeft(_ sender: Any?) {}
+        override func makeTextWritingDirectionNatural(_ sender: Any?) {}
+        override func makeTextWritingDirectionLeftToRight(_ sender: Any?) {}
+        override func makeTextWritingDirectionRightToLeft(_ sender: Any?) {}
+
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
             updateBorderColor()

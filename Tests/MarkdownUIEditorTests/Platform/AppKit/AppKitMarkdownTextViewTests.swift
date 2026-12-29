@@ -430,6 +430,136 @@
             )
         }
 
+        func testReturnOnAnEmptyListItemLeavesTheList() {
+            for key in [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))] {
+                let (textView, window) = makeFocusedTextView("- a")
+                defer { window.contentView = nil }
+                textView.selectedRange = NSRange(location: 1, length: 0)
+
+                textView.doCommand(by: key)
+                textView.doCommand(by: key)
+
+                XCTAssertEqual(textView.document.blocks, MarkdownDocument(markdown: "- a").blocks + [.paragraph([])], "\(key)")
+                XCTAssertEqual(textView.selectedRange, NSRange(location: 2, length: 0), "\(key)")
+                assertMatchesFreshProjection(textView, "\(key)")
+            }
+        }
+
+        func testReturnOnAnEmptyLineInsideAListItemKeepsAllText() {
+            let (textView, window) = makeFocusedTextView("- ab\n- cd")
+            defer { window.contentView = nil }
+            textView.selectedRange = NSRange(location: 2, length: 0)
+            XCTAssertTrue(textView.editingSession.insertHardLineBreak())
+
+            textView.insertNewline(nil)
+
+            XCTAssertEqual(textView.document, MarkdownDocument(markdown: "- ab\n- \n- cd"))
+            assertMatchesFreshProjection(textView, "after the text")
+
+            textView.document = MarkdownDocument(blocks: [
+                .list(MarkdownList(kind: .unordered, isTight: true, items: [
+                    MarkdownListItem(blocks: [.paragraph([.lineBreak, .text("ab")])])
+                ]))
+            ])
+            textView.selectedRange = NSRange(location: 0, length: 0)
+
+            textView.insertNewline(nil)
+
+            XCTAssertEqual(textView.string, "\n\nab\n")
+            assertMatchesFreshProjection(textView, "before the text")
+        }
+
+        /// Underline, alignment and the like have no Markdown form, so they change neither the text nor its look.
+        func testFormattingThatMarkdownCannotStoreChangesNothing() {
+            for source in ["abc def\n\nx", "- abc def\n- x"] {
+                for selection in [NSRange(location: 0, length: 3), NSRange(location: 2, length: 0), NSRange(location: 1, length: 8)] {
+                    for (name, action) in Self.formattingActions {
+                        let (textView, window) = makeFocusedTextView(source)
+                        defer { window.contentView = nil }
+                        textView.selectedRange = selection
+                        let text = NSAttributedString(attributedString: textView.markdownTextStorage)
+                        let typingAttributes = textView.typingAttributes as NSDictionary
+
+                        action(textView)
+
+                        let message = "\(name) in \(source) at \(selection)"
+                        XCTAssertEqual(textView.document, MarkdownDocument(markdown: source), message)
+                        XCTAssertEqual(textView.markdownTextStorage, text, message)
+                        XCTAssertEqual(textView.typingAttributes as NSDictionary, typingAttributes, message)
+                    }
+                }
+            }
+        }
+
+        func testFormattingThatMarkdownCannotStoreChangesNothingInATableCell() throws {
+            for (name, action) in Self.formattingActions {
+                let (textView, window) = makeFocusedTextView("| abc |\n|---|\n| x |")
+                defer { window.contentView = nil }
+                let document = textView.document
+                let attachment = try XCTUnwrap(
+                    textView.markdownTextStorage.attribute(.attachment, at: 0, effectiveRange: nil) as? MarkdownTableAttachment
+                )
+                let grid = AppKitMarkdownTableGridView(controller: attachment.controller, maximumWidth: nil)
+                textView.addSubview(grid)
+                let cell = try XCTUnwrap(firstTextView(in: grid))
+                XCTAssertEqual(cell.string, "abc")
+                XCTAssertTrue(window.makeFirstResponder(cell))
+                cell.setSelectedRange(NSRange(location: 0, length: 3))
+                let text = NSAttributedString(attributedString: try XCTUnwrap(cell.textStorage))
+                let typingAttributes = cell.typingAttributes as NSDictionary
+
+                action(cell)
+
+                XCTAssertEqual(textView.document, document, name)
+                XCTAssertEqual(cell.textStorage, text, name)
+                XCTAssertEqual(cell.typingAttributes as NSDictionary, typingAttributes, name)
+            }
+        }
+
+        private func firstTextView(in view: NSView) -> NSTextView? {
+            (view as? NSTextView) ?? view.subviews.lazy.compactMap { self.firstTextView(in: $0) }.first
+        }
+
+        /// The Format menu, font panel and color panel actions that AppKit applies to a rich text view.
+        private static let formattingActions: [(name: String, action: @MainActor (NSTextView) -> Void)] = [
+            ("underline", { $0.underline(nil) }),
+            ("superscript", { $0.superscript(nil) }),
+            ("subscript", { $0.subscript(nil) }),
+            ("unscript", { $0.unscript(nil) }),
+            ("raise baseline", { $0.raiseBaseline(nil) }),
+            ("outline", { $0.outline(nil) }),
+            ("loosen kerning", { $0.loosenKerning(nil) }),
+            ("turn off kerning", { $0.turnOffKerning(nil) }),
+            ("turn off ligatures", { $0.turnOffLigatures(nil) }),
+            ("align center", { $0.alignCenter(nil) }),
+            ("align right", { $0.alignRight(nil) }),
+            ("justify", { $0.alignJustified(nil) }),
+            ("right-to-left paragraph", { $0.makeBaseWritingDirectionRightToLeft(nil) }),
+            ("left-to-right paragraph", { $0.makeBaseWritingDirectionLeftToRight(nil) }),
+            ("natural paragraph direction", { $0.makeBaseWritingDirectionNatural(nil) }),
+            ("right-to-left selection", { $0.makeTextWritingDirectionRightToLeft(nil) }),
+            ("left-to-right selection", { $0.makeTextWritingDirectionLeftToRight(nil) }),
+            ("natural selection direction", { $0.makeTextWritingDirectionNatural(nil) }),
+            ("color", { textView in
+                let panel = NSColorPanel.shared
+                panel.color = .red
+                textView.changeColor(panel)
+            }),
+            ("bold", { applyFontTrait(.boldFontMask, to: $0) }),
+            ("italic", { applyFontTrait(.italicFontMask, to: $0) })
+        ]
+
+        /// Applies a font trait the way the Format menu's Bold and Italic items do.
+        private static func applyFontTrait(_ trait: NSFontTraitMask, to textView: NSTextView) {
+            let manager = NSFontManager.shared
+            let target = manager.target
+            defer { manager.target = target }
+            manager.target = textView
+            let item = NSMenuItem()
+            item.tag = Int(trait.rawValue)
+            manager.addFontTrait(item)
+        }
+
         func testMarkedTextCompositionKeepsSurroundingText() {
             enum Commit {
                 case unmark

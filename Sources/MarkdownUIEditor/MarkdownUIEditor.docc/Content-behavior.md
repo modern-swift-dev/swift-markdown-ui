@@ -14,7 +14,8 @@ Clipboard content carries Markdown and plain text. The editor prefers Markdown w
 
 ## Normalization
 
-Markdown cannot store arbitrary font families, sizes, colors, underline, paragraph alignment, page layout, comments, or tracked changes. The editor drops those distinctions when it turns native text into ``MarkdownDocument`` and reapplies its theme from Markdown semantics.
+Markdown cannot store arbitrary font families, sizes, colors, underline, paragraph alignment, page layout, comments, or tracked changes. The editor drops those distinctions when it turns native text into ``MarkdownDocument`` and reapplies its theme from Markdown semantics. On macOS, the system's own formatting actions, such as Underline, Center,
+Show Colors, or the font panel, leave the text and its look unchanged. Use the editor's commands for bold and italic.
 
 Inline code and HTML retain their enclosing links and inline styles. Overlapping
 runs use a stable nesting order: link, strong, emphasis, then strikethrough, around
