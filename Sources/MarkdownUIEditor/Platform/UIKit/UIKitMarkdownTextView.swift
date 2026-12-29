@@ -231,24 +231,44 @@
         }
 
         override public func insertText(_ text: String) {
-            attachEditingSessionIfNeeded()
-            guard !isHandlingNativeInput else {
-                super.insertText(text)
-                return
-            }
-            guard markedTextRange == nil else {
+            guard isHandlingNativeInput || markedTextRange == nil else {
                 // Inserting committed text over marked text would lose attributes that only the editor
                 // knows, such as a link's destination. Marked text keeps them.
                 super.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
                 unmarkText()
                 return
             }
-            guard editingSession.shouldReplaceCharacters(in: selectedRange, with: text) else {
+            applyEdit(replacing: selectedRange, with: text) {
+                super.insertText(text)
+            }
+        }
+
+        override public func insertText(_ text: String, alternatives: [String], style: UITextAlternativeStyle) {
+            applyEdit(replacing: selectedRange, with: text) {
+                super.insertText(text, alternatives: alternatives, style: style)
+            }
+        }
+
+        override public func insertAttributedText(_ string: NSAttributedString) {
+            applyEdit(replacing: selectedRange, with: string.string) {
+                super.insertAttributedText(string)
+            }
+        }
+
+        /// Announces an edit that UIKit applies without asking the delegate, even when the view is not
+        /// editable, and applies it natively unless the session handles or rejects it.
+        private func applyEdit(replacing range: NSRange, with text: String, natively: () -> Void) {
+            attachEditingSessionIfNeeded()
+            guard !isHandlingNativeInput, markedTextRange == nil else {
+                natively()
+                return
+            }
+            guard editingSession.shouldReplaceCharacters(in: range, with: text) else {
                 return
             }
             isHandlingNativeInput = true
             defer { isHandlingNativeInput = false }
-            super.insertText(text)
+            natively()
         }
 
         override public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
@@ -291,12 +311,42 @@
         }
 
         override public func replace(_ range: UITextRange, withText text: String) {
-            // UIKit applies this text input replacement even when the view is not editable.
-            guard isEditable else {
-                return
+            applyEdit(replacing: nsRange(of: range), with: text) {
+                super.replace(range, withText: text)
             }
-            super.replace(range, withText: text)
         }
+
+        override public func replace(_ range: UITextRange, withAttributedText attributedText: NSAttributedString) {
+            applyEdit(replacing: nsRange(of: range), with: attributedText.string) {
+                super.replace(range, withAttributedText: attributedText)
+            }
+        }
+
+        private func nsRange(of range: UITextRange) -> NSRange {
+            NSRange(
+                location: offset(from: beginningOfDocument, to: range.start),
+                length: offset(from: range.start, to: range.end)
+            )
+        }
+
+        /// UIKit would insert a placeholder into the text without announcing it, which would become part
+        /// of the document. The caret stands in for it until the dictated text is inserted.
+        override public var insertDictationResultPlaceholder: Any {
+            NSObject()
+        }
+
+        override public func removeDictationResultPlaceholder(_ placeholder: Any, willInsertResult: Bool) {}
+
+        override public func frame(forDictationResultPlaceholder placeholder: Any) -> CGRect {
+            caretRect(for: selectedTextRange?.start ?? endOfDocument)
+        }
+
+        /// Like dictation, a placeholder for other expected text stays out of the document.
+        override public func insertTextPlaceholder(with size: CGSize) -> UITextPlaceholder {
+            UITextPlaceholder()
+        }
+
+        override public func remove(_ textPlaceholder: UITextPlaceholder) {}
 
         override public func deleteBackward() {
             attachEditingSessionIfNeeded()
@@ -314,12 +364,9 @@
                 super.deleteBackward()
                 return
             }
-            guard editingSession.shouldReplaceCharacters(in: range, with: "") else {
-                return
+            applyEdit(replacing: range, with: "") {
+                super.deleteBackward()
             }
-            isHandlingNativeInput = true
-            defer { isHandlingNativeInput = false }
-            super.deleteBackward()
         }
 
         override public func becomeFirstResponder() -> Bool {
@@ -718,10 +765,13 @@
             shouldChangeTextIn range: NSRange,
             replacementText text: String
         ) -> Bool {
-            guard owner?.isHandlingNativeInput != true, textView.markedTextRange == nil else {
+            guard let owner, textView.markedTextRange == nil else {
                 return true
             }
-            return owner?.editingSession.shouldReplaceCharacters(in: range, with: text) ?? true
+            // While it applies an edit, UIKit may also substitute text elsewhere, such as a dash.
+            return owner.isHandlingNativeInput
+                ? owner.editingSession.pendingEditContains(range)
+                : owner.editingSession.shouldReplaceCharacters(in: range, with: text)
         }
 
         func textView(

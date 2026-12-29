@@ -454,6 +454,213 @@
             XCTAssertEqual(textView.selectedRange, NSRange(location: 1, length: 0))
         }
 
+        func testBackspaceAfterCombiningCharactersDeletesTheSameTextInViewAndDocument() {
+            // Hindi, Thai, Arabic, Hebrew, Tamil, Bengali and Khmer.
+            for cluster in ["नि", "ที่", "بَ", "שָׁ", "கு", "ক্ষ", "ខ្មែ"] {
+                let editor = MarkdownTextView.editing("ab \(cluster)\n\nnext", in: self)
+                editor.selectedRange = NSRange(location: 3 + cluster.utf16.count, length: 0)
+
+                editor.pressBackspace()
+
+                let kept = "ab " + String(String.UnicodeScalarView(cluster.unicodeScalars.dropLast()))
+                XCTAssertEqual(editor.document.markdown, kept + "\n\nnext\n")
+                editor.assertProjectsDocument(cluster)
+                editor.type("X")
+                XCTAssertEqual(editor.document.markdown, kept + "X\n\nnext\n")
+                editor.assertProjectsDocument(cluster)
+            }
+        }
+
+        func testBackspaceDeletesWholeEmojiFlagsHangulAndAccentedLetters() {
+            for character in ["👨‍👩‍👧", "👍🏽", "🇨🇦", "한", "\u{1112}\u{1161}\u{11AB}", "é", "e\u{301}"] {
+                let editor = MarkdownTextView.editing("", in: self)
+                editor.document = MarkdownDocument(blocks: [.paragraph([.text("ab" + character)]), .paragraph([.text("next")])])
+                editor.selectedRange = NSRange(location: 2 + character.utf16.count, length: 0)
+
+                editor.pressBackspace()
+
+                XCTAssertEqual(editor.document.markdown, "ab\n\nnext\n", character)
+                editor.assertProjectsDocument(character)
+            }
+        }
+
+        func testOneUndoRestoresTextDeletedMarkByMark() throws {
+            let editor = MarkdownTextView.editing("ab नि\n\nnext", in: self)
+            let original = editor.document
+            editor.selectedRange = NSRange(location: 5, length: 0)
+            for _ in 0 ..< 3 {
+                editor.pressBackspace()
+                RunLoop.current.run(until: Date())
+            }
+            XCTAssertEqual(editor.projectedText, "ab\nnext\n")
+
+            let undoManager = try XCTUnwrap(editor.undoManager)
+            undoManager.undo()
+
+            XCTAssertEqual(editor.document, original)
+            XCTAssertFalse(undoManager.canUndo)
+            editor.assertProjectsDocument("undo")
+        }
+
+        /// UIKit also removes a space next to a deleted word.
+        func testDeletingASelectedWordKeepsViewAndDocumentTogether() {
+            for range in [NSRange(location: 6, length: 4), NSRange(location: 11, length: 3), NSRange(location: 15, length: 5)] {
+                let editor = MarkdownTextView.editing("first\n\nlast few words\n\nnext", in: self)
+                editor.selectedRange = range
+
+                editor.pressBackspace()
+
+                editor.assertProjectsDocument("\(range)")
+                editor.type("X")
+                editor.assertProjectsDocument("\(range)")
+            }
+        }
+
+        func testReplacingARangeThroughTextInputReplacesItInTheDocument() throws {
+            let cases = [
+                (NSRange(location: 8, length: 6), "XX", "hello woXXo bar\n"),
+                (NSRange(location: 6, length: 5), "there", "hello there\n\nfoo bar\n"),
+                (NSRange(location: 5, length: 11), "", "hellobar\n"),
+                (NSRange(location: 19, length: 0), "s", "hello world\n\nfoo bars\n")
+            ]
+            for (range, text, expected) in cases {
+                let editor = MarkdownTextView.editing("hello world\n\nfoo bar", in: self)
+                let original = editor.document
+                editor.selectedRange = NSRange(location: 2, length: 0)
+                let start = try XCTUnwrap(editor.position(from: editor.beginningOfDocument, offset: range.location))
+                let end = try XCTUnwrap(editor.position(from: start, offset: range.length))
+
+                editor.replace(try XCTUnwrap(editor.textRange(from: start, to: end)), withText: text)
+
+                XCTAssertEqual(editor.document.markdown, expected)
+                editor.assertProjectsDocument("\(range)")
+                try XCTUnwrap(editor.undoManager).undo()
+                XCTAssertEqual(editor.document, original)
+            }
+        }
+
+        /// UIKit replaces two hyphens with a dash while it applies the next edit elsewhere.
+        func testEveryTextInputReplacementGoesWhereTypedTextWould() throws {
+            typealias Replace = (MarkdownTextView, UITextRange) -> Void
+            let replacements: [(String, Replace)] = [
+                ("attributed range", { editor, range in editor.replace(range, withAttributedText: NSAttributedString(string: "XX")) }),
+                ("attributed insertion", { editor, _ in editor.insertAttributedText(NSAttributedString(string: "XX")) }),
+                ("insertion with alternatives", { editor, _ in editor.insertText("XX", alternatives: ["YY"], style: .none) })
+            ]
+            let cases = [
+                ("hello world\n\nfoo bar", NSRange(location: 8, length: 6), "hello woXXo bar\n"),
+                ("a\n\n---\n\nb", NSRange(location: 2, length: 0), "a\n\nXX\n\n---\n\nb\n"),
+                ("hello", NSRange(location: 1, length: 3), "hXXo\n")
+            ]
+            for (name, replace) in replacements {
+                for (markdown, range, expected) in cases {
+                    let editor = MarkdownTextView.editing(markdown, in: self)
+                    let original = editor.document
+                    let host = RecordingHost()
+                    editor.markdownDelegate = host
+                    editor.selectedRange = range
+                    let selected = try XCTUnwrap(editor.selectedTextRange)
+
+                    editor.isEditable = false
+                    replace(editor, selected)
+                    XCTAssertEqual(editor.document, original, "\(name), read-only")
+                    editor.isEditable = true
+                    replace(editor, selected)
+
+                    XCTAssertEqual(editor.document.markdown, MarkdownDocument(markdown: expected).markdown, name)
+                    XCTAssertEqual(host.published, [editor.document], name)
+                    XCTAssertEqual(editor.selectedRange, NSRange(location: range.location + 2, length: 0), name)
+                    editor.assertProjectsDocument(name)
+                }
+            }
+        }
+
+        func testDictatedTextReplacesItsPlaceholder() {
+            for (markdown, location) in [("hello\n\nnext", 5), ("hello", 5), ("hello\n\nnext", 2), ("hello\n\n---", 6)] {
+                for succeeds in [true, false] {
+                    let editor = MarkdownTextView.editing(markdown, in: self)
+                    let typing = MarkdownTextView.editing(markdown, in: self)
+                    let original = editor.document
+                    let host = RecordingHost()
+                    editor.markdownDelegate = host
+                    editor.becomeFirstResponder()
+                    editor.selectedRange = NSRange(location: location, length: 0)
+                    typing.selectedRange = editor.selectedRange
+
+                    let placeholder = editor.insertDictationResultPlaceholder
+                    XCTAssertFalse(editor.frame(forDictationResultPlaceholder: placeholder).isNull)
+                    editor.removeDictationResultPlaceholder(placeholder, willInsertResult: succeeds)
+                    XCTAssertEqual(editor.document, original)
+                    XCTAssertEqual(host.published, [])
+                    for text in succeeds ? ["dictated", "Z"] : ["Z"] {
+                        editor.insertText(text)
+                        typing.insertText(text)
+                    }
+
+                    XCTAssertEqual(editor.document, typing.document)
+                    XCTAssertEqual(host.published.last, editor.document)
+                    editor.assertProjectsDocument("\(markdown), \(location)")
+                }
+            }
+        }
+
+        func testATextPlaceholderLeavesTheDocumentUnchanged() {
+            let editor = MarkdownTextView.editing("hello\n\nnext", in: self)
+            let original = editor.document
+            let host = RecordingHost()
+            editor.markdownDelegate = host
+            editor.selectedRange = NSRange(location: 5, length: 0)
+
+            editor.remove(editor.insertTextPlaceholder(with: CGSize(width: 20, height: 10)))
+
+            XCTAssertEqual(editor.document, original)
+            XCTAssertEqual(host.published, [])
+            editor.type("Z")
+            XCTAssertEqual(editor.document.markdown, "helloZ\n\nnext\n")
+            editor.assertProjectsDocument("text placeholder")
+        }
+
+        func testPlaceholdersInACellStayOutOfTheDocument() throws {
+            for (succeeds, usesDictation) in [(true, true), (false, true), (true, false)] {
+                let editor = MarkdownTextView.editing("|A|B|\n|-|-|\n|a|b|", in: self)
+                let original = editor.document
+                let host = RecordingHost()
+                editor.markdownDelegate = host
+                let cell = try editor.focusFirstCell()
+
+                if usesDictation {
+                    let placeholder = cell.insertDictationResultPlaceholder
+                    XCTAssertEqual(editor.document, original)
+                    XCTAssertFalse(cell.frame(forDictationResultPlaceholder: placeholder).isNull)
+                    cell.removeDictationResultPlaceholder(placeholder, willInsertResult: succeeds)
+                } else {
+                    let placeholder = cell.insertTextPlaceholder(with: CGSize(width: 20, height: 10))
+                    XCTAssertEqual(editor.document, original)
+                    cell.remove(placeholder)
+                }
+
+                XCTAssertEqual(host.published, [])
+                XCTAssertEqual(cell.cellText, "a")
+                cell.insertText("Z")
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: "|A|B|\n|-|-|\n|aZ|b|"))
+            }
+        }
+
+        func testReplacingTextAfterTypingADashInAnotherParagraphKeepsBothParagraphs() throws {
+            let editor = MarkdownTextView.editing("aa\n\nbb cc", in: self)
+            editor.selectedRange = NSRange(location: 0, length: 0)
+            editor.type("-")
+            editor.type("-")
+            editor.selectedRange = NSRange(location: 0, length: 0)
+            let start = try XCTUnwrap(editor.position(from: editor.beginningOfDocument, offset: 5))
+            let end = try XCTUnwrap(editor.position(from: start, offset: 2))
+
+            editor.replace(try XCTUnwrap(editor.textRange(from: start, to: end)), withText: "q")
+
+            XCTAssertEqual(editor.document.blocks, [.paragraph([.text("--aa")]), .paragraph([.text("q cc")])])
+            editor.assertProjectsDocument("dash")
+        }
+
         func testMarkedTextCompositionKeepsSurroundingText() {
             enum Commit {
                 case unmark

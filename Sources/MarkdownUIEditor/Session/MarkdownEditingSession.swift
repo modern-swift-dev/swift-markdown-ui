@@ -57,6 +57,8 @@ internal import MarkdownUICore
         var origin: MarkdownEditingSession.Snapshot
         /// The text the edit replaces, or nil when it replaces several ranges.
         var range: NSRange?
+        /// Whether the edit only removes text.
+        var isDeletion = false
         /// The edited leaves, or none when the edit wasn't announced.
         var leaves: [PendingNativeEdit]
     }
@@ -272,12 +274,22 @@ internal import MarkdownUICore
             if range.length > 0, NSMaxRange(range) == unit.projectionRange.upperBound {
                 return replaceProjectedRange(range, with: attributedInsertion(replacement))
             }
-            pendingNativeEdit = NativeEdit(origin: currentSnapshot, range: range, leaves: [PendingNativeEdit(
+            pendingNativeEdit = NativeEdit(origin: currentSnapshot, range: range, isDeletion: replacement.isEmpty, leaves: [PendingNativeEdit(
                 path: unit.path,
                 unitRange: unit.projectionRange.nsRange,
                 projectionDelta: replacement.utf16.count - range.length
             )])
             return .native
+        }
+
+        /// Whether a change the platform makes along with an announced edit stays in that edit's leaf,
+        /// so both are reconciled together.
+        func pendingEditContains(_ range: NSRange) -> Bool {
+            guard let bridge, let leaf = pendingNativeEdit?.leaves.first?.unitRange else {
+                return true
+            }
+            let appliedDelta = bridge.markdownTextStorage.length - projection.index.projectionUTF16Length
+            return range.location >= leaf.location && NSMaxRange(range) < NSMaxRange(leaf) + appliedDelta
         }
 
         /// Prepares for marked text to replace a range, before the composition's first step changes storage.
@@ -1230,12 +1242,10 @@ internal import MarkdownUICore
                 registerUndo(from: currentSnapshot, to: edit.origin)
                 return
             }
-            recordTextReplacement(
-                from: edit.origin,
-                to: currentSnapshot,
-                replacing: range,
-                withLength: range.length + projection.index.projectionUTF16Length - previousLength
-            )
+            let delta = projection.index.projectionUTF16Length - previousLength
+            // UIKit may remove only the last mark of a character, or also a space next to a word.
+            let replacedRange = edit.isDeletion ? NSRange(location: NSMaxRange(range) + delta, length: -delta) : range
+            recordTextReplacement(from: edit.origin, to: currentSnapshot, replacing: replacedRange, withLength: replacedRange.length + delta)
         }
 
         private func reconcileNativeText(_ leaves: [PendingNativeEdit]) {
@@ -1243,14 +1253,12 @@ internal import MarkdownUICore
                 return
             }
 
+            needsCompositionFlush = false
             var edits = leaves
-            if needsCompositionFlush {
-                needsCompositionFlush = false
-                // The index is unchanged since the composition began, so the storage
-                // length holds the committed text's total length change.
-                if edits.count == 1 {
-                    edits[0].projectionDelta = bridge.markdownTextStorage.length - projection.index.projectionUTF16Length
-                }
+            if edits.count == 1 {
+                // The index still describes the text before the edit, so the storage length holds the
+                // real length change. A composition, or UIKit's Backspace, may not match the announced one.
+                edits[0].projectionDelta = bridge.markdownTextStorage.length - projection.index.projectionUTF16Length
             }
             if !edits.isEmpty {
                 let groupStart = document

@@ -1686,6 +1686,25 @@ private enum MarkdownTableCellSourceCodec {
             }
         }
 
+        /// UIKit would insert a placeholder into the text, which would become part of the document. The
+        /// caret stands in for it until the dictated text is inserted, as in the enclosing editor.
+        override var insertDictationResultPlaceholder: Any {
+            NSObject()
+        }
+
+        override func removeDictationResultPlaceholder(_ placeholder: Any, willInsertResult: Bool) {}
+
+        override func frame(forDictationResultPlaceholder placeholder: Any) -> CGRect {
+            caretRect(for: selectedTextRange?.start ?? endOfDocument)
+        }
+
+        /// Like dictation, a placeholder for other expected text stays out of the document.
+        override func insertTextPlaceholder(with size: CGSize) -> UITextPlaceholder {
+            UITextPlaceholder()
+        }
+
+        override func remove(_ textPlaceholder: UITextPlaceholder) {}
+
         override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
             if isEditable {
                 super.setMarkedText(markedText, selectedRange: selectedRange)
