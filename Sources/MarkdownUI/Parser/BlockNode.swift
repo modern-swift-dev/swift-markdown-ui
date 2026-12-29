@@ -15,6 +15,45 @@ enum BlockNode: Hashable, Sendable {
 }
 
 extension BlockNode {
+    /// Compares strings byte for byte, so that the caches and SwiftUI see every change to a source.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+            case (.thematicBreak, .thematicBreak):
+                true
+            case let (.blockquote(lhs), .blockquote(rhs)):
+                lhs == rhs
+            case let (.bulletedList(lhsIsTight, lhsItems), .bulletedList(rhsIsTight, rhsItems)):
+                lhsIsTight == rhsIsTight && lhsItems == rhsItems
+            case let (.numberedList(lhsIsTight, lhsStart, lhsItems), .numberedList(rhsIsTight, rhsStart, rhsItems)):
+                lhsIsTight == rhsIsTight && lhsStart == rhsStart && lhsItems == rhsItems
+            case let (.taskList(lhsIsTight, lhsItems), .taskList(rhsIsTight, rhsItems)):
+                lhsIsTight == rhsIsTight && lhsItems == rhsItems
+            case let (.codeBlock(lhsFenceInfo, lhsContent), .codeBlock(rhsFenceInfo, rhsContent)):
+                lhsFenceInfo.map(ByteExactString.init) == rhsFenceInfo.map(ByteExactString.init)
+                    && ByteExactString(lhsContent) == ByteExactString(rhsContent)
+            case let (.htmlBlock(lhs), .htmlBlock(rhs)):
+                ByteExactString(lhs) == ByteExactString(rhs)
+            case let (.paragraph(lhs), .paragraph(rhs)):
+                lhs == rhs
+            case let (.heading(lhsLevel, lhsContent, lhsIdentifier), .heading(rhsLevel, rhsContent, rhsIdentifier)):
+                lhsLevel == rhsLevel && lhsContent == rhsContent
+                    && lhsIdentifier.map(ByteExactString.init) == rhsIdentifier.map(ByteExactString.init)
+            case let (.table(lhsAlignments, lhsRows), .table(rhsAlignments, rhsRows)):
+                lhsAlignments == rhsAlignments && lhsRows == rhsRows
+            case (.blockquote, _),
+                 (.bulletedList, _),
+                 (.numberedList, _),
+                 (.taskList, _),
+                 (.codeBlock, _),
+                 (.htmlBlock, _),
+                 (.paragraph, _),
+                 (.heading, _),
+                 (.table, _),
+                 (.thematicBreak, _):
+                false
+        }
+    }
+
     var children: [BlockNode] {
         switch self {
             case let .blockquote(children):

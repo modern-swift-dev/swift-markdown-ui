@@ -91,6 +91,146 @@ import XCTest
             XCTAssertEqual(recorder.lastText, "second")
         }
 
+        func testBackgroundParsingShowsItsContentInALazyStackRow() async throws {
+            let recorder = ParagraphRecorder()
+            let host = NSHostingView(rootView: ScrollView {
+                LazyVStack {
+                    ForEach(0 ..< 3, id: \.self) { index in
+                        self.view(MarkdownView("Doc \(index)", parsing: .background), recorder: recorder)
+                    }
+                }
+            })
+            let window = Self.window(containing: host)
+            defer { window.contentView = nil }
+            window.orderFront(nil)
+            host.layoutSubtreeIfNeeded()
+
+            try await waitUntil(host) { Set(recorder.texts) == ["Doc 0", "Doc 1", "Doc 2"] }
+        }
+
+        func testBackgroundParsingShowsProgressWhileTheSourceChangesFasterThanItParses() async throws {
+            let tail = String(repeating: "Some **bold** text with a [link](https://example.com).\n\n", count: 4096)
+            let parseDuration = ContinuousClock().measure { _ = MarkdownContent(tail) }
+            let recorder = ParagraphRecorder()
+            func update(_ index: Int) -> some View {
+                // Only the first block is built, which keeps the layout much shorter than the parse.
+                self.view(MarkdownView("Token \(index)\n\n\(tail)", parsing: .background), recorder: recorder)
+                    .markdownBlockRenderingMode(.lazy)
+            }
+            let host = NSHostingView(rootView: ScrollView { update(0) })
+            let window = Self.window(containing: host)
+            defer { window.contentView = nil }
+            window.orderFront(nil)
+
+            var index = 0
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !recorder.texts.contains(where: { $0.hasPrefix("Token") }), ContinuousClock.now < deadline {
+                index += 1
+                host.rootView = ScrollView { update(index) }
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: parseDuration / 4)
+            }
+
+            XCTAssert(recorder.texts.contains { $0.hasPrefix("Token") }, "Nothing was shown during \(index) updates")
+            try await waitUntil(host) { recorder.texts.contains("Token \(index)") }
+        }
+
+        func testSwitchingDocumentsNeverShowsOneThatWasAlreadyLeft() async throws {
+            let first = String(repeating: "first paragraph\n\n", count: 16384)
+            let second = String(repeating: "second paragraph\n\n", count: 16384)
+            let parseDuration = ContinuousClock().measure { _ = MarkdownContent(second) }
+            let recorder = ParagraphRecorder()
+            func update(_ markdown: String) -> some View {
+                // Only the first blocks are built, which keeps the layout much shorter than the parse.
+                ScrollView {
+                    self.view(MarkdownView(markdown, parsing: .background), recorder: recorder)
+                        .markdownBlockRenderingMode(.lazy)
+                }
+            }
+            let host = NSHostingView(rootView: update(first))
+            let window = Self.window(containing: host)
+            defer { window.contentView = nil }
+            window.orderFront(nil)
+
+            for markdown in [second, "third"] {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: parseDuration / 10)
+                host.rootView = update(markdown)
+            }
+            try await waitUntil(host) { recorder.lastText == "third" }
+
+            XCTAssertEqual(Set(recorder.texts), ["third"])
+        }
+
+        func testBackgroundParsingShowsProgressWhileAStreamGrowsFasterThanItParses() async throws {
+            var markdown = String(repeating: "Some **bold** text with a [link](https://example.com).\n\n", count: 4096)
+            let parseDuration = ContinuousClock().measure { _ = MarkdownContent(markdown) }
+            let recorder = ParagraphRecorder()
+            func update() -> some View {
+                ScrollView {
+                    self.view(MarkdownView(markdown, parsing: .background), recorder: recorder)
+                        .markdownBlockRenderingMode(.lazy)
+                }
+            }
+            let host = NSHostingView(rootView: update())
+            let window = Self.window(containing: host)
+            defer { window.contentView = nil }
+            window.orderFront(nil)
+
+            let deadline = ContinuousClock.now + .seconds(10)
+            while recorder.texts.isEmpty, ContinuousClock.now < deadline {
+                markdown += "token "
+                host.rootView = update()
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: parseDuration / 4)
+            }
+
+            XCTAssertFalse(recorder.texts.isEmpty, "Nothing was shown while the stream grew")
+        }
+
+        func testReturningToBackgroundParsingNeverShowsOlderContent() async throws {
+            let recorder = ParagraphRecorder()
+            let host = NSHostingView(rootView: view(MarkdownView("oldest", parsing: .background), recorder: recorder))
+            let window = Self.window(containing: host)
+            defer { window.contentView = nil }
+            host.layoutSubtreeIfNeeded()
+            try await waitUntil(host) { recorder.lastText == "oldest" }
+
+            host.rootView = view(MarkdownView("current"), recorder: recorder)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(recorder.lastText, "current")
+
+            let count = recorder.texts.count
+            host.rootView = view(MarkdownView("new", parsing: .background), recorder: recorder)
+            host.layoutSubtreeIfNeeded()
+            try await waitUntil(host) { recorder.lastText == "new" }
+            XCTAssertFalse(recorder.texts.dropFirst(count).contains("oldest"))
+        }
+
+        func testAMountedViewShowsASourceThatDiffersOnlyInUnicodeNormalization() async throws {
+            for mode in [MarkdownView.ParsingMode.synchronous, .background] {
+                for fence in ["", "```\n"] {
+                    let recorder = ParagraphRecorder()
+                    func update(_ text: String) -> some View {
+                        self.view(MarkdownView(fence + text, parsing: mode), recorder: recorder)
+                            .markdownBlockStyle(\.codeBlock) { configuration in
+                                recorder.record(configuration.content)
+                                configuration.label
+                            }
+                    }
+                    let host = NSHostingView(rootView: update("\u{FA19}"))
+                    let window = Self.window(containing: host)
+                    defer { window.contentView = nil }
+                    host.layoutSubtreeIfNeeded()
+                    try await waitUntil(host) { recorder.lastText != nil }
+
+                    host.rootView = update("\u{795E}")
+                    host.layoutSubtreeIfNeeded()
+                    try await waitUntil(host) { recorder.lastText?.unicodeScalars.first == "\u{795E}" }
+                }
+            }
+        }
+
         private static func window(containing view: NSView) -> NSWindow {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),

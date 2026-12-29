@@ -9,9 +9,12 @@ public extension MarkdownView {
         /// Parses the string in a background task.
         ///
         /// The view keeps showing the previous content, or nothing before the first parse finishes,
-        /// until the new string is parsed. A new string cancels a parse that is out of date, so the
-        /// view only shows the content of the latest string. Use this mode for large documents,
-        /// whose parsing would otherwise block the user interface.
+        /// until the new string is parsed. When the new string keeps the first or the last quarter
+        /// of the one being parsed, as the next part of a stream or an edit does, that parse
+        /// finishes and is shown, so a string that changes faster than the view can parse it still
+        /// updates. Any other string cancels it, so the view doesn't show a document that you have
+        /// already left. Use this mode for large documents, whose parsing would otherwise block the
+        /// user interface.
         case background
     }
 }

@@ -217,16 +217,16 @@ public struct MarkdownView: View {
     @Environment(\.markdownBlockRenderingMode) private var blockRenderingMode
     @State private var contentCache = MarkdownContentCache()
     @State private var colorSchemeImageCache = ColorSchemeImageCache()
-    /// The last string that finished parsing in the background, with its content.
-    @State private var backgroundParse: (source: String, content: MarkdownContent)?
+    @State private var backgroundParser = BackgroundMarkdownParser()
     @State private var headingIdentifierCache = HeadingIdentifierCache()
     @State private var isInScrollView = false
     @Environment(\.openURL) private var openURL
 
     private enum Content {
         case parsed(MarkdownContent)
-        case markdown(String)
-        case backgroundMarkdown(String)
+        // SwiftUI compares these to decide whether the body changed, so canonically equivalent strings must differ.
+        case markdown(ByteExactString)
+        case backgroundMarkdown(ByteExactString)
     }
 
     private let content: Content
@@ -254,12 +254,19 @@ public struct MarkdownView: View {
         let baseURL = self.baseURL
         return ScrollViewReader { proxy in
             TextStyleAttributesReader { attributes in
-                BlockSequence(headings.blocks, renderingMode: self.blockRenderingMode)
-                    // Marker alignment is internal to each list and never leaves the view.
-                    .resetMarkerWidth()
-                    .foregroundColor(attributes.foregroundColor)
-                    .background(attributes.backgroundColor)
-                    .modifier(ScaledFontSizeModifier(attributes.fontProperties?.size))
+                Group {
+                    if self.backgroundSource != nil, headings.blocks.isEmpty {
+                        // A lazy stack doesn't run the tasks of a row without a size, and the parse is one.
+                        Color.clear.frame(width: 1, height: 1)
+                    } else {
+                        BlockSequence(headings.blocks, renderingMode: self.blockRenderingMode)
+                    }
+                }
+                // Marker alignment is internal to each list and never leaves the view.
+                .resetMarkerWidth()
+                .foregroundColor(attributes.foregroundColor)
+                .background(attributes.backgroundColor)
+                .modifier(ScaledFontSizeModifier(attributes.fontProperties?.size))
             }
             .textStyle(self.text)
             .environment(\.baseURL, self.baseURL)
@@ -280,19 +287,16 @@ public struct MarkdownView: View {
             }
         }
         .task(id: self.backgroundSource) {
-            // The task also restarts when the view appears again; keep the content it already parsed.
-            guard let source = self.backgroundSource, source != self.backgroundParse?.source else {
-                return
+            if let source = self.backgroundSource {
+                self.backgroundParser.parse(source)
             }
-            // A newer source cancels this parse, which then stops early; its result must not replace the newer content.
-            guard let content = try? await MarkdownContent(cancellableParsing: source), !Task.isCancelled else {
-                return
-            }
-            self.backgroundParse = (source, content)
+        }
+        .onDisappear {
+            self.backgroundParser.cancel()
         }
     }
 
-    private var backgroundSource: String? {
+    private var backgroundSource: ByteExactString? {
         guard case let .backgroundMarkdown(source) = self.content else {
             return nil
         }
@@ -303,14 +307,15 @@ public struct MarkdownView: View {
         switch self.content {
             case let .parsed(content):
                 self.contentCache.clear()
+                self.backgroundParser.show(content)
                 return self.colorSchemeImageCache.blocks(for: content, matching: self.colorScheme)
             case let .markdown(source):
-                return self.colorSchemeImageCache.blocks(
-                    for: self.contentCache.content(for: source), matching: self.colorScheme
-                )
+                let content = self.contentCache.content(for: source.string)
+                self.backgroundParser.show(content)
+                return self.colorSchemeImageCache.blocks(for: content, matching: self.colorScheme)
             case .backgroundMarkdown:
                 self.contentCache.clear()
-                return self.colorSchemeImageCache.blocks(for: self.backgroundParse?.content ?? MarkdownContent(), matching: self.colorScheme)
+                return self.colorSchemeImageCache.blocks(for: self.backgroundParser.content, matching: self.colorScheme)
         }
     }
 }
@@ -327,7 +332,7 @@ public extension MarkdownView {
     ///   - imageBaseURL: The base URL to use when resolving Markdown image URLs. If this value is `nil`, the initializer will
     ///                   determine image URLs using the `baseURL` parameter. The default is `nil`.
     init(_ markdown: String, baseURL: URL? = nil, imageBaseURL: URL? = nil) {
-        self.content = .markdown(markdown)
+        self.content = .markdown(ByteExactString(markdown))
         self.baseURL = baseURL
         self.imageBaseURL = imageBaseURL ?? baseURL
     }
@@ -356,9 +361,9 @@ public extension MarkdownView {
     init(_ markdown: String, parsing: ParsingMode, baseURL: URL? = nil, imageBaseURL: URL? = nil) {
         switch parsing {
             case .synchronous:
-                self.content = .markdown(markdown)
+                self.content = .markdown(ByteExactString(markdown))
             case .background:
-                self.content = .backgroundMarkdown(markdown)
+                self.content = .backgroundMarkdown(ByteExactString(markdown))
         }
         self.baseURL = baseURL
         self.imageBaseURL = imageBaseURL ?? baseURL

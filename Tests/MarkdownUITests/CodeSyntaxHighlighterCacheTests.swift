@@ -40,6 +40,14 @@ final class CodeSyntaxHighlighterCacheTests: XCTestCase {
         XCTAssertEqual(base.callCount, 8)
     }
 
+    func testCanonicallyEquivalentInputsDoNotShareAResult() {
+        let cached = CountingHighlighter().cached()
+        for (code, language) in [("caf\u{E9}", "caf\u{E9}"), ("cafe\u{301}", "caf\u{E9}"), ("caf\u{E9}", "cafe\u{301}")] {
+            let text = cached.highlightCode(code, language: language)._resolveText(in: EnvironmentValues())
+            XCTAssertEqual(Array(text.utf8), Array("\(language):\(code)".utf8))
+        }
+    }
+
     func testHitsRefreshRecencyBeforeEviction() {
         let base = CountingHighlighter()
         let cached = base.cached(maximumEntryCount: 2)

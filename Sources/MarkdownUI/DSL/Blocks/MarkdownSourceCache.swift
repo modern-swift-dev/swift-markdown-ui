@@ -15,11 +15,11 @@ final class MarkdownSourceCache: Sendable {
     }
 
     private struct State {
-        var entries: [String: Entry] = [:]
+        var entries: [ByteExactString: Entry] = [:]
         var byteCount = 0
         var clock: UInt64 = 0
 
-        mutating func use(_ source: String) -> MarkdownContent? {
+        mutating func use(_ source: ByteExactString) -> MarkdownContent? {
             guard self.entries[source] != nil else {
                 return nil
             }
@@ -49,22 +49,23 @@ final class MarkdownSourceCache: Sendable {
         guard self.maximumEntryCount > 0, byteCount <= self.maximumByteCount else {
             return self.parse(source)
         }
-        if let cached = self.state.withLock({ $0.use(source) }) {
+        let key = ByteExactString(source)
+        if let cached = self.state.withLock({ $0.use(key) }) {
             return cached
         }
 
         let content = self.parse(source)
         return self.state.withLock { state in
-            if let cached = state.use(source) {
+            if let cached = state.use(key) {
                 return cached
             }
             state.clock += 1
-            state.entries[source] = Entry(content: content, lastUse: state.clock)
+            state.entries[key] = Entry(content: content, lastUse: state.clock)
             state.byteCount += byteCount
             while state.entries.count > self.maximumEntryCount || state.byteCount > self.maximumByteCount,
                   let oldest = state.entries.min(by: { $0.value.lastUse < $1.value.lastUse })?.key {
                 state.entries.removeValue(forKey: oldest)
-                state.byteCount -= oldest.utf8.count
+                state.byteCount -= oldest.string.utf8.count
             }
             return content
         }
@@ -72,6 +73,6 @@ final class MarkdownSourceCache: Sendable {
 
     /// Returns the cached content for a source without parsing it or marking it as used.
     func cachedContent(for source: String) -> MarkdownContent? {
-        self.state.withLock { $0.entries[source]?.content }
+        self.state.withLock { $0.entries[ByteExactString(source)]?.content }
     }
 }

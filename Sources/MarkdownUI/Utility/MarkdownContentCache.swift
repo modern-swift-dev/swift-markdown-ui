@@ -3,7 +3,7 @@
 /// This deliberately does not participate in observation: memoizing a synchronous
 /// parse during body evaluation must not schedule another view update.
 @MainActor final class MarkdownContentCache {
-    private var last: (source: String, content: MarkdownContent)?
+    private var last: (source: ByteExactString, content: MarkdownContent)?
     private var incrementalParser = IncrementalMarkdownParser()
     private let parse: ((String) -> MarkdownContent)?
 
@@ -18,14 +18,15 @@
     }
 
     func content(for source: String) -> MarkdownContent {
-        if let last = self.last, last.source == source {
+        let key = ByteExactString(source)
+        if let last = self.last, last.source == key {
             return last.content
         }
         // Drop the previous document before parsing its replacement. The incremental
         // parser keeps what it needs to reuse the unchanged leading blocks.
         self.last = nil
         let content = self.parse?(source) ?? self.incrementalParser.parse(source)
-        self.last = (source, content)
+        self.last = (key, content)
         return content
     }
 

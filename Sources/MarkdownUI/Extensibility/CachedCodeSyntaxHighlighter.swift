@@ -135,22 +135,22 @@ public struct CachedCodeSyntaxHighlighter<Base: CodeSyntaxHighlighter>: CodeSynt
     }
 }
 
-/// A cache key that hashes its code once while still comparing the full inputs.
+/// A cache key that hashes its code once while still comparing the full inputs byte for byte.
 struct CodeSyntaxHighlighterCacheKey: Hashable, Sendable {
-    let code: String
-    let language: String?
+    let code: ByteExactString
+    let language: ByteExactString?
     let precomputedHash: Int
 
     init(code: String, language: String?) {
         var hasher = Hasher()
-        hasher.combine(code)
-        hasher.combine(language)
+        hasher.combine(ByteExactString(code))
+        hasher.combine(language.map(ByteExactString.init))
         self.init(code: code, language: language, precomputedHash: hasher.finalize())
     }
 
     init(code: String, language: String?, precomputedHash: Int) {
-        self.code = code
-        self.language = language
+        self.code = ByteExactString(code)
+        self.language = language.map(ByteExactString.init)
         self.precomputedHash = precomputedHash
     }
 

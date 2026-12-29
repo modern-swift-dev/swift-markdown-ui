@@ -14,6 +14,40 @@ enum InlineNode: Hashable, Sendable {
 }
 
 extension InlineNode {
+    /// Compares strings byte for byte, so that the caches and SwiftUI see every change to a source.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+            case (.softBreak, .softBreak),
+                 (.lineBreak, .lineBreak):
+                true
+            case let (.text(lhs), .text(rhs)),
+                 let (.code(lhs), .code(rhs)),
+                 let (.html(lhs), .html(rhs)):
+                ByteExactString(lhs) == ByteExactString(rhs)
+            case let (.emphasis(lhs), .emphasis(rhs)),
+                 let (.strong(lhs), .strong(rhs)),
+                 let (.strikethrough(lhs), .strikethrough(rhs)):
+                lhs == rhs
+            case let (.link(lhsDestination, lhsTitle, lhsChildren), .link(rhsDestination, rhsTitle, rhsChildren)):
+                ByteExactString(lhsDestination) == ByteExactString(rhsDestination)
+                    && ByteExactString(lhsTitle) == ByteExactString(rhsTitle) && lhsChildren == rhsChildren
+            case let (.image(lhsSource, lhsTitle, lhsChildren), .image(rhsSource, rhsTitle, rhsChildren)):
+                ByteExactString(lhsSource) == ByteExactString(rhsSource)
+                    && ByteExactString(lhsTitle) == ByteExactString(rhsTitle) && lhsChildren == rhsChildren
+            case (.text, _),
+                 (.softBreak, _),
+                 (.lineBreak, _),
+                 (.code, _),
+                 (.html, _),
+                 (.emphasis, _),
+                 (.strong, _),
+                 (.strikethrough, _),
+                 (.link, _),
+                 (.image, _):
+                false
+        }
+    }
+
     var children: [InlineNode] {
         get {
             switch self {

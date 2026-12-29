@@ -1,3 +1,4 @@
+import Foundation
 @testable import MarkdownUI
 import SwiftUI
 import XCTest
@@ -19,6 +20,56 @@ import XCTest
         XCTAssertEqual(cache.content(for: "second").renderPlainText(), "second")
         XCTAssertEqual(cache.content(for: "**first**").renderPlainText(), "first")
         XCTAssertEqual(sources, ["**first**", "second", "**first**"])
+    }
+
+    func testSourcesThatDifferOnlyInUnicodeNormalizationAreNotMixedUp() {
+        func bytes(_ content: MarkdownContent) -> [UInt8] {
+            Array(String(describing: content).utf8)
+        }
+        let sources = [
+            ("\u{1FEF}code\u{1FEF}", "`code`"),
+            ("a &lt\u{37E} b", "a &lt; b"),
+            ("\u{FA19}", "\u{795E}"),
+            ("[f](caf\u{E9}.md)", "[f](cafe\u{301}.md)")
+        ]
+        for (old, new) in sources {
+            let view = MarkdownContentCache()
+            _ = view.content(for: old)
+            XCTAssertEqual(bytes(view.content(for: new)), bytes(MarkdownContent(new)), "view cache: \(new)")
+
+            let shared = MarkdownSourceCache()
+            _ = shared.content(for: old)
+            XCTAssertEqual(bytes(shared.content(for: new)), bytes(MarkdownContent(new)), "builder cache: \(new)")
+        }
+    }
+
+    func testComparingAnUnchangedLargeSourceIsFast() {
+        let source = String(repeating: "Some **bold** text with a [link](https://example.com).\n\n", count: 20000)
+        // The same bytes in other storage, which a comparison has to read.
+        var copy = source + " "
+        copy.removeLast()
+        // A string from Objective-C, whose UTF-8 bytes are not stored.
+        let bridged = NSString(string: source + "\u{E9}") as String
+        let code = MarkdownContent { CodeBlock { source } }
+        let sameCode = MarkdownContent { CodeBlock { source } }
+        let cache = MarkdownContentCache { _ in MarkdownContent() }
+
+        let duration = ContinuousClock().measure {
+            for string in [source, copy, bridged] {
+                _ = cache.content(for: string)
+                for _ in 0 ..< 50 {
+                    XCTAssertEqual(ByteExactString(string), ByteExactString(string))
+                    _ = cache.content(for: string)
+                }
+            }
+            for _ in 0 ..< 50 {
+                XCTAssertEqual(code, sameCode)
+                XCTAssertEqual(ByteExactString(source), ByteExactString(copy))
+            }
+        }
+
+        // Reading a megabyte one byte at a time, or copying it, takes far longer than this allows.
+        XCTAssertLessThan(duration, .seconds(1))
     }
 
     func testClearingForPreparsedContentReleasesThePreviousCacheEntry() {
