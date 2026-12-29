@@ -32,6 +32,47 @@ import XCTest
         XCTAssertEqual(redRows.last.map { $0 - redRows[0] }, 5, "The break must be a contiguous band")
     }
 
+    func testABreakTagOnItsOwnLineIsABlankLine() throws {
+        func size(_ markdown: String) throws -> CGSize {
+            try RenderedImage.size(of: RenderedImage.render(MarkdownView(markdown), width: 300))
+        }
+
+        for breaks in ["<br>", "<br/>", "<BR />", "</br>"] {
+            XCTAssert(try RenderedImage.rendersIdentically(
+                MarkdownView("one\n\n\(breaks)\n\ntwo"), MarkdownView("one\n\n&nbsp;\n\ntwo"), width: 300
+            ), breaks)
+        }
+        // Several tags are that many blank lines, whether cmark reads them as an HTML block or a paragraph.
+        let line = try size("one").height
+        let pair = try size("one\n\ntwo").height
+        XCTAssertEqual(try size("one\n\n<br>\n<br>\n<br>\n\ntwo").height, try size("one\n\na\\\nb\\\nc\n\ntwo").height)
+        XCTAssertEqual(try size("one\n\n<br><br>\n\ntwo").height, try size("one\n\na\\\nb\n\ntwo").height)
+        XCTAssertGreaterThan(pair, line)
+    }
+
+    func testABreakTagOnItsOwnLineNextToTextIsABlankLine() throws {
+        for (markdown, expected) in [
+            ("<br>\ntwo", "&nbsp;\\\ntwo"),
+            ("one\n\n<br>\ntwo", "one\n\n&nbsp;\\\ntwo"),
+            ("<br><br>\ntwo", "&nbsp;\\\n&nbsp;\\\ntwo"),
+            ("<br>\ntwo\n<br>", "&nbsp;\\\ntwo\\\n&nbsp;"),
+            ("<br>\ntwo\n<br/>\nthree", "&nbsp;\\\ntwo\\\n&nbsp;\\\nthree")
+        ] {
+            XCTAssert(try RenderedImage.rendersIdentically(
+                MarkdownView(markdown), MarkdownView(expected), width: 300
+            ), markdown)
+        }
+    }
+
+    func testABreakTagAtTheEndOfAParagraphAddsNoLine() throws {
+        for theme in [Theme.basic, .gitHub] {
+            XCTAssert(try RenderedImage.rendersIdentically(
+                MarkdownView("one<br>\n\ntwo").markdownTheme(theme), MarkdownView("one\n\ntwo").markdownTheme(theme),
+                width: 300
+            ))
+        }
+    }
+
     func testSoftBreakModeDefaultsToSpace() throws {
         var captured: SoftBreak.Mode?
         let probe = SoftBreakModeProbe { captured = $0 }

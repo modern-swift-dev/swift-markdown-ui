@@ -42,6 +42,9 @@ struct TextInlineRenderer {
     private let softBreakMode: SoftBreak.Mode
     private var attributes: AttributeContainer
     private var shouldSkipNextWhitespace = false
+    /// The attributes of a line break that waits for content to follow it. A break that ends the
+    /// text is dropped, as it would add an empty line.
+    private var heldLineBreak: AttributeContainer?
 
     init(
         baseURL: URL?,
@@ -98,9 +101,8 @@ struct TextInlineRenderer {
 
         if self.shouldSkipNextWhitespace {
             self.shouldSkipNextWhitespace = false
-            if text.unicodeScalars.first?.properties.isWhitespace == true {
-                text = String(text.unicodeScalars.drop(while: { $0.properties.isWhitespace }))
-            }
+            // HTML keeps other spaces, such as no-break and ideographic ones.
+            text = String(text.unicodeScalars.drop(while: { $0 == " " || $0 == "\t" }))
         }
 
         self.append(text)
@@ -118,7 +120,8 @@ struct TextInlineRenderer {
     }
 
     private mutating func renderLineBreak() {
-        self.append("\n")
+        self.appendHeldLineBreak()
+        self.heldLineBreak = self.attributes
         self.shouldSkipNextWhitespace = true
     }
 
@@ -161,6 +164,7 @@ struct TextInlineRenderer {
 
         if let image = self.images[data] {
             self.shouldSkipNextWhitespace = false
+            self.appendHeldLineBreak()
             self.flushText()
             // Text drops link attributes from images, so the link is drawn over them instead.
             if let url = self.attributes.link {
@@ -174,11 +178,26 @@ struct TextInlineRenderer {
     }
 
     private mutating func append(_ text: String) {
+        guard !text.isEmpty else {
+            return
+        }
+        self.appendHeldLineBreak()
+        self.append(text, attributes: self.attributes)
+    }
+
+    private mutating func appendHeldLineBreak() {
+        if let attributes = self.heldLineBreak {
+            self.heldLineBreak = nil
+            self.append("\n", attributes: attributes)
+        }
+    }
+
+    private mutating func append(_ text: String, attributes: AttributeContainer) {
         // Fragments with identical attributes form a single run of the attributed
         // string anyway, so join their text and build the run once.
-        if self.attributes != self.pendingRunAttributes {
+        if attributes != self.pendingRunAttributes {
             self.appendPendingRun()
-            self.pendingRunAttributes = self.attributes
+            self.pendingRunAttributes = attributes
         }
         self.pendingRun += text
     }

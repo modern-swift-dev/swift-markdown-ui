@@ -37,6 +37,11 @@ final class HTMLTagTests: XCTestCase {
         XCTAssertEqual("br", HTMLTag("<br />")?.name)
     }
 
+    func testCustomElementNamesKeepTheirHyphens() {
+        XCTAssertEqual(HTMLTag("<br-foo>")?.name, "br-foo")
+        XCTAssertEqual(HTMLTag("</br-foo>")?.name, "br-foo")
+    }
+
     func testEmbeddedTagsInCommentsAndDeclarationsAreNotTags() {
         XCTAssertNil(HTMLTag("<!-- <br> -->"))
         XCTAssertNil(HTMLTag("<![CDATA[<br>]]>"))

@@ -5,12 +5,20 @@ struct ParagraphView: View {
 
     private let content: [InlineNode]
 
+    /// Shows an HTML block verbatim, except that a line of only `<br>` tags is that many line breaks.
     init(content: String) {
-        self.init(
-            content: [
-                .text(content.hasSuffix("\n") ? String(content.dropLast()) : content)
-            ]
-        )
+        let lines = (content.hasSuffix("\n") ? content.dropLast() : content[...])
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        var text = lines
+            .map { line in
+                HTMLTag.lineBreakCount(ofLine: line).map { String(repeating: "\n", count: $0 - 1) } ?? String(line)
+            }
+            .joined(separator: "\n")
+        // The no-break space gives a last blank line its height.
+        if let last = lines.last, HTMLTag.lineBreakCount(ofLine: last) != nil {
+            text += "\u{A0}"
+        }
+        self.init(content: [.text(text)])
     }
 
     init(content: [InlineNode]) {
