@@ -34,6 +34,50 @@
             XCTAssertEqual(editor.string, "oXne\n\u{fffc}\ntwo\ntXhree\n")
         }
 
+        func testUndoAndRedoOfReplaceAllAcrossParagraphsRestoreTheDocument() throws {
+            let source = "hello world\n\nfoo bar\n\nfoo again foo\n"
+            let (editor, undoManager, window) = try makeEditorInWindow(source)
+            defer { window.contentView = nil }
+            // Replace All in the find bar edits the text through these methods.
+            let client: any NSTextFinderClient = unsafeBitCast(editor, to: (any NSTextFinderClient).self)
+            let ranges = [12, 20, 30].map { NSRange(location: $0, length: 3) }
+            XCTAssertEqual(client.shouldReplaceCharacters?(inRanges: ranges.map(NSValue.init(range:)), with: ["quux", "quux", "quux"]), true)
+            for range in ranges.reversed() {
+                client.replaceCharacters?(in: range, with: "quux")
+            }
+            client.didReplaceCharacters?()
+            let replaced = "hello world\n\nquux bar\n\nquux again quux\n"
+            XCTAssertEqual(editor.document.markdown, replaced)
+
+            for _ in 0 ..< 2 {
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, source)
+                XCTAssertEqual(editor.string, "hello world\nfoo bar\nfoo again foo\n")
+                undoManager.redo()
+                XCTAssertEqual(editor.document.markdown, replaced)
+                XCTAssertEqual(editor.string, "hello world\nquux bar\nquux again quux\n")
+            }
+        }
+
+        func testUndoAndRedoOfDeletingSeveralSelectionsRestoreTheDocument() throws {
+            let (editor, undoManager, window) = try makeEditorInWindow(Self.markdown)
+            defer { window.contentView = nil }
+            let original = editor.document
+            editor.selectedRanges = [NSRange(location: 0, length: 2), NSRange(location: 7, length: 1), NSRange(location: 11, length: 3)].map(NSValue.init(range:))
+            editor.deleteBackward(nil)
+            let deleted = editor.document
+            XCTAssertEqual(deleted, MarkdownDocument(markdown: "e\n\n---\n\nto\n\nte"))
+
+            for _ in 0 ..< 2 {
+                undoManager.undo()
+                XCTAssertEqual(editor.document, original)
+                XCTAssertEqual(editor.string, "one\n\u{fffc}\ntwo\nthree\n")
+                undoManager.redo()
+                XCTAssertEqual(editor.document, deleted)
+                XCTAssertEqual(editor.string, "e\n\u{fffc}\nto\nte\n")
+            }
+        }
+
         func testEditRejectedWhileReconcilingRejectsItsWholeGroup() throws {
             let editor = MarkdownTextView(usingTextLayoutManager: true)
             editor.document = MarkdownDocument(markdown: Self.markdown)
@@ -53,6 +97,17 @@
 
             XCTAssertEqual(editor.document, original)
             XCTAssertEqual(editor.string, text)
+        }
+
+        /// An AppKit text view gets its undo manager from its window.
+        private func makeEditorInWindow(_ markdown: String) throws -> (MarkdownTextView, UndoManager, NSWindow) {
+            let editor = MarkdownTextView(usingTextLayoutManager: true)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = editor
+            window.makeFirstResponder(editor)
+            editor.document = MarkdownDocument(markdown: markdown)
+            return (editor, try XCTUnwrap(editor.undoManager), window)
         }
 
         /// Delivers typing into several ranges the way NSTextView does for a column selection.

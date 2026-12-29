@@ -106,6 +106,9 @@
             self.markdownDelegate?.markdownTextView(self, didChange: document)
         }
 
+        /// The undo manager that records nothing while AppKit asks whether text may change.
+        private var mutedUndoManager: UndoManager?
+
         /// Forwards AppKit delegate callbacks to the editing session.
         private lazy var coordinator = Coordinator(owner: self)
         private lazy var taskCheckboxLayers: [MarkdownTaskCheckboxLayer] = []
@@ -438,6 +441,38 @@
             super.mouseDown(with: event)
         }
 
+        /// Asks the editing session whether text may change, without recording AppKit's own undo
+        /// step for it. The session records a step that restores the document along with the text.
+        override public func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+            let undoManager = undoManager
+            let outerUndoManager = mutedUndoManager
+            undoManager?.disableUndoRegistration()
+            mutedUndoManager = undoManager
+            defer {
+                mutedUndoManager = outerUndoManager
+                undoManager?.enableUndoRegistration()
+            }
+            return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+        }
+
+        /// Makes the next typed text its own undo step. Call it when you save the document, so typing
+        /// afterwards marks the document as edited again.
+        override public func breakUndoCoalescing() {
+            super.breakUndoCoalescing()
+            // AppKit may call this before the session exists.
+            if hasAttachedEditingSession {
+                editingSession.endUndoRun()
+            }
+        }
+
+        /// Runs an edit of the session, whose undo steps are recorded even while AppKit's aren't.
+        fileprivate func recordingUndo<Result>(_ edit: () -> Result) -> Result {
+            let undoManager = mutedUndoManager
+            undoManager?.enableUndoRegistration()
+            defer { undoManager?.disableUndoRegistration() }
+            return edit()
+        }
+
         /// AppKit asks whether the first marked text may change storage before it reports marked
         /// text, so the composition is announced first, as on UIKit.
         override public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -554,10 +589,6 @@
             usesFindBar = true
             delegate = coordinator
             coordinator.observeUndoManager()
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(recordNativeUndoEdit),
-                name: NSTextStorage.didProcessEditingNotification, object: textStorage
-            )
             hasAttachedEditingSession = true
             editingSession.attach(to: self)
         }
@@ -649,10 +680,7 @@
             guard let replacementString else {
                 return false
             }
-            return owner?.editingSession.shouldReplaceCharacters(
-                in: affectedCharRange,
-                with: replacementString
-            ) ?? true
+            return allowsReplacing([affectedCharRange], with: [replacementString])
         }
 
         func textView(
@@ -667,16 +695,18 @@
             guard replacementStrings.count == affectedRanges.count else {
                 return true
             }
-            if affectedRanges.count > 1 {
-                return owner?.editingSession.shouldReplaceCharacters(
-                    in: affectedRanges.map(\.rangeValue),
-                    with: replacementStrings
-                ) ?? true
+            return allowsReplacing(affectedRanges.map(\.rangeValue), with: replacementStrings)
+        }
+
+        private func allowsReplacing(_ ranges: [NSRange], with replacements: [String]) -> Bool {
+            guard let owner else {
+                return true
             }
-            return owner?.editingSession.shouldReplaceCharacters(
-                in: affectedRanges[0].rangeValue,
-                with: replacementStrings[0]
-            ) ?? true
+            return owner.recordingUndo {
+                ranges.count > 1
+                    ? owner.editingSession.shouldReplaceCharacters(in: ranges, with: replacements)
+                    : owner.editingSession.shouldReplaceCharacters(in: ranges[0], with: replacements[0])
+            }
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -689,20 +719,11 @@
 
         func textDidEndEditing(_ notification: Notification) {
             owner?.editingSession.compositionDidEnd()
+            owner?.editingSession.endUndoRun()
         }
     }
 
     private extension MarkdownTextView {
-        /// AppKit's native undo and redo change the storage without asking the delegate,
-        /// so the session learns where they edited from the storage instead.
-        @objc func recordNativeUndoEdit() {
-            guard let undoManager, undoManager.isUndoing || undoManager.isRedoing,
-                  markdownTextStorage.editedMask.contains(.editedCharacters) else {
-                return
-            }
-            editingSession.nativeUndoDidEditCharacters(at: markdownTextStorage.editedRange.location)
-        }
-
         func textDidChange() {
             editingSession.storageDidChange()
             needsLayout = true
@@ -710,7 +731,7 @@
         }
 
         func selectionDidChange() {
-            editingSession.selectionDidChange()
+            editingSession.nativeSelectionDidChange()
             notifyCompositionEndIfNeeded()
         }
 

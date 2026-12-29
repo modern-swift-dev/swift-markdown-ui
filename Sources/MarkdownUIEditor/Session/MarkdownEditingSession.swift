@@ -43,18 +43,38 @@ internal import MarkdownUICore
         var undoManager: UndoManager?
     }
 
-    /// The undo step of the latest edit to one table cell, which further edits to
-    /// that cell join, so one undo reverts a run of typing as in ordinary text.
-    @MainActor private final class TableCellUndoStep {
-        let path: EditorNodePath
-        let position: MarkdownTableCellPosition
+    /// A native text edit that TextKit is about to apply, kept until it is reconciled.
+    private struct NativeEdit {
+        /// The state that undoing the edit restores.
+        var origin: MarkdownEditingSession.Snapshot
+        /// The text the edit replaces, or nil when it replaces several ranges.
+        var range: NSRange?
+        /// The edited leaves, or none when the edit wasn't announced.
+        var leaves: [PendingNativeEdit]
+    }
+
+    /// Edits that share one undo step, so one undo reverts a run of typing.
+    private enum UndoRun: Equatable {
+        /// Any edits of one table cell.
+        case tableCell(EditorNodePath, MarkdownTableCellPosition)
+        /// Typing, which text inserted at the offset continues.
+        case insertion(at: Int)
+        /// Deleting, which removing the text before or after the offset continues.
+        case deletion(at: Int)
+    }
+
+    /// The undo step of the latest edit, which further edits of its run join.
+    @MainActor private final class OpenUndoStep {
+        var run: UndoRun
         /// The state after the latest edit, which redo restores.
         var current: MarkdownEditingSession.Snapshot
+        /// The undo manager that has the step.
+        private(set) weak var undoManager: UndoManager?
 
-        init(path: EditorNodePath, position: MarkdownTableCellPosition, current: MarkdownEditingSession.Snapshot) {
-            self.path = path
-            self.position = position
+        init(run: UndoRun, current: MarkdownEditingSession.Snapshot, undoManager: UndoManager?) {
+            self.run = run
             self.current = current
+            self.undoManager = undoManager
         }
     }
 
@@ -109,18 +129,15 @@ internal import MarkdownUICore
         /// Native text was rendered with a previous configuration, so no block of it can be kept.
         private var needsFullProjection = false
         /// Native edit captured before TextKit mutates the attributed storage.
-        private var pendingNativeEdits: [PendingNativeEdit] = []
+        private var pendingNativeEdit: NativeEdit?
         /// Nested table selection that currently owns keyboard focus.
         private(set) var activeTableSelection: ActiveTableSelection?
         /// The last table cell projected to read its inline styles, reused while its content is unchanged.
         private var projectedTableCell: ProjectedTableCell?
         private var restoredSnapshotSinceUndoNotification = false
-        /// Where a native undo or redo the platform didn't report as a pending edit first changed
-        /// the text, which is the same offset in the projection it is reconciled against.
-        private var nativeUndoEditLocation: Int?
-        /// The open undo step of typing in a table cell, ended by any other undo step. Its undo
-        /// manager owns it, so it also ends when the manager drops it.
-        private weak var tableCellUndoStep: TableCellUndoStep?
+        /// The undo step that the next edit may join, ended by any other undo step, undo or redo of
+        /// its undo manager. The manager owns it, so it also ends when the manager drops it.
+        private weak var openUndoStep: OpenUndoStep?
         /// The undo managers that got steps of this session: its window's, and those of windows it was in before.
         private let undoManagers = NSHashTable<UndoManager>.weakObjects()
 
@@ -234,11 +251,11 @@ internal import MarkdownUICore
             if range.length > 0, NSMaxRange(range) == unit.projectionRange.upperBound {
                 return !replaceProjectedRange(range, with: attributedInsertion(replacement))
             }
-            pendingNativeEdits = [PendingNativeEdit(
+            pendingNativeEdit = NativeEdit(origin: currentSnapshot, range: range, leaves: [PendingNativeEdit(
                 path: unit.path,
                 unitRange: unit.projectionRange.nsRange,
                 projectionDelta: replacement.utf16.count - range.length
-            )]
+            )])
             return true
         }
 
@@ -252,9 +269,12 @@ internal import MarkdownUICore
             }
             let location = startCompositionParagraph(at: range)?.location ?? range.location
             needsCompositionFlush = true
-            pendingNativeEdits = projection.index.unit(
-                atProjectionUTF16Offset: min(location, projection.index.projectionUTF16Length)
-            ).map { [PendingNativeEdit(path: $0.path, unitRange: $0.projectionRange.nsRange, projectionDelta: 0)] } ?? []
+            let unit = projection.index.unit(atProjectionUTF16Offset: min(location, projection.index.projectionUTF16Length))
+            pendingNativeEdit = NativeEdit(
+                origin: currentSnapshot,
+                range: range,
+                leaves: unit.map { [PendingNativeEdit(path: $0.path, unitRange: $0.projectionRange.nsRange, projectionDelta: 0)] } ?? []
+            )
         }
 
         /// Starts a composition where typed text starts a paragraph next to an atomic block, by
@@ -281,7 +301,7 @@ internal import MarkdownUICore
             }
             let origin = currentSnapshot
             document = rewritingDocument([unit.path: blocks])
-            pendingNativeEdits = []
+            pendingNativeEdit = nil
             refreshProjection(selectedRanges: [
                 projectionRange(for: MarkdownLogicalSelection(path: siblingPath(logical, offset: offset))) ?? range
             ])
@@ -300,7 +320,7 @@ internal import MarkdownUICore
             discardCompositionParagraph()
             guard document != paragraph.started else {
                 document = paragraph.origin.document
-                pendingNativeEdits = []
+                pendingNativeEdit = nil
                 refreshProjection(selectedRanges: paragraph.origin.selectedRanges)
                 bridge.markdownTypingAttributes = paragraph.origin.typingAttributes
                 return
@@ -347,7 +367,11 @@ internal import MarkdownUICore
             }
             // TextKit has applied every range before storageDidChange arrives.
             // Reconcile each leaf using its total length change.
-            pendingNativeEdits = edits.values.sorted { $0.unitRange.location < $1.unitRange.location }
+            pendingNativeEdit = NativeEdit(
+                origin: currentSnapshot,
+                range: nil,
+                leaves: edits.values.sorted { $0.unitRange.location < $1.unitRange.location }
+            )
             return true
         }
 
@@ -376,11 +400,7 @@ internal import MarkdownUICore
         /// Removes the undo and redo steps of this editor, which belong to a document it no longer
         /// shows. The host's own steps stay.
         func removeUndoSteps() {
-            tableCellUndoStep = nil
-            if let bridge {
-                // The text view registers its native typing steps with its storage.
-                bridge.undoManager?.removeAllActions(withTarget: bridge.markdownTextStorage)
-            }
+            openUndoStep = nil
             for undoManager in undoManagers.allObjects {
                 undoManager.removeAllActions(withTarget: self)
             }
@@ -401,7 +421,7 @@ internal import MarkdownUICore
             guard Self.editableDocument(replacement) != document else {
                 return false
             }
-            pendingNativeEdits = []
+            pendingNativeEdit = nil
             document = Self.editableDocument(replacement)
             activeTableSelection = validated(activeTableSelection, in: replacement)
             refreshProjection(selectedRanges: restoredRanges(bridge?.markdownSelectedRanges ?? [], in: projection))
@@ -497,6 +517,17 @@ internal import MarkdownUICore
             installFullProjection(selectedRanges: bridge?.markdownSelectedRanges ?? [])
         }
 
+        /// Handles a selection change of the native view. Moving the caret ends a run of typing,
+        /// except when a native edit in progress moves it.
+        func nativeSelectionDidChange() {
+            if !isUpdatingBridge, pendingNativeEdit == nil, let bridge, !bridge.markdownHasMarkedText,
+               let step = openUndoStep, step.current.tableSelection == nil,
+               bridge.markdownSelectedRanges != step.current.selectedRanges {
+                endUndoRun()
+            }
+            selectionDidChange()
+        }
+
         /// Updates native typing attributes for the semantic run at the caret.
         func selectionDidChange() {
             defer {
@@ -535,21 +566,9 @@ internal import MarkdownUICore
         func undoManagerDidChange() {
             if restoredSnapshotSinceUndoNotification {
                 restoredSnapshotSinceUndoNotification = false
-                nativeUndoEditLocation = nil
                 return
             }
             storageDidChange()
-        }
-
-        /// Records where a native undo or redo changed the text, for platforms whose text view
-        /// changes the storage without asking `shouldReplaceCharacters` first. Without it the edit
-        /// would be located from the caret after the change, which a redo that inserts text at a
-        /// paragraph's end leaves in the next paragraph.
-        func nativeUndoDidEditCharacters(at location: Int) {
-            guard !isUpdatingBridge else {
-                return
-            }
-            nativeUndoEditLocation = min(nativeUndoEditLocation ?? location, location)
         }
 
         /// Flushes a deferred IME edit with the structural fallback enabled.
@@ -668,8 +687,8 @@ internal import MarkdownUICore
 
         /// Converts a paragraph when the user completes a Markdown block marker at its start.
         ///
-        /// The conversion is one undo step whose undo restores the typed characters as
-        /// text, so the user can keep a literal `# ` by undoing right away.
+        /// Typing the marker and converting it are separate undo steps, so the user can
+        /// keep a literal `# ` by undoing right away.
         func convertMarkdownShortcut(typing typed: String, at location: Int) -> Bool {
             guard let bridge, activeTableSelection == nil, !needsCompositionFlush, !bridge.markdownHasMarkedText,
                   let unit = projection.index.unit(atProjectionUTF16Offset: location),
@@ -713,6 +732,10 @@ internal import MarkdownUICore
                 theme: theme,
                 tableSelection: nil
             )
+            if typed != "\n" {
+                recordTextReplacement(from: currentSnapshot, to: before, replacing: NSRange(location: location, length: 0), withLength: typed.utf16.count)
+                separateNextUndoStep()
+            }
             commit(result.document, undoingTo: before, selectedRanges: [projectionRange(for: result.selection) ?? NSRange(location: start, length: 0)])
             return true
         }
@@ -863,9 +886,11 @@ internal import MarkdownUICore
                 NSRange(location: range.location + insertion.length, length: 0)
             ]
             storageDidChange()
-            if document != before.document {
-                registerUndo(from: currentSnapshot, to: before)
-            }
+            #if !os(macOS)
+                if document != before.document {
+                    registerUndo(from: currentSnapshot, to: before)
+                }
+            #endif
             return true
         }
     }
@@ -1066,8 +1091,8 @@ internal import MarkdownUICore
                 return
             }
             activeTableSelection = selection.map { ActiveTableSelection(path: path, cell: $0) }
-            if let step = tableCellUndoStep, step.path != path || step.position != selection?.position {
-                tableCellUndoStep = nil
+            if openUndoStep?.run != selection.map({ .tableCell(path, $0.position) }) {
+                openUndoStep = nil
             }
             onCommandStateChange?()
             guard selection != nil, let bridge,
@@ -1113,34 +1138,47 @@ internal import MarkdownUICore
             }
             let before = currentSnapshot
             document = replacement
-            pendingNativeEdits = []
+            pendingNativeEdit = nil
             if !projection.reconcileTable(at: path, document: replacement) {
                 refreshProjection(selectedRanges: before.selectedRanges)
             }
             publishDocumentChange()
             let after = currentSnapshot
-            if let editedCell, let step = tableCellUndoStep, step.path == path, step.position == editedCell {
-                step.current = after
-                return
-            }
-            guard let editedCell else {
-                registerUndo(from: after, to: before)
-                return
-            }
-            let step = TableCellUndoStep(path: path, position: editedCell, current: after)
-            registerUndo(to: before) { step.current }
-            tableCellUndoStep = step
+            let run = editedCell.map { UndoRun.tableCell(path, $0) }
+            recordEdit(from: before, to: after, as: run, joining: joinableUndoStep.flatMap { $0.run == run ? $0 : nil })
         }
 
+        /// Brings the document up to date with a native edit and records it as an undo step.
         func reconcileRichStorageChange() {
+            // The document still holds the state before an edit that wasn't announced.
+            let edit = pendingNativeEdit ?? NativeEdit(origin: currentSnapshot, range: nil, leaves: [])
+            pendingNativeEdit = nil
+            let previousLength = projection.index.projectionUTF16Length
+            reconcileNativeText(edit.leaves)
+            #if os(macOS)
+                // A composition that started a paragraph records its own step when it ends.
+                guard document != edit.origin.document, compositionParagraph == nil else {
+                    return
+                }
+                guard let range = edit.range, !isPasting else {
+                    registerUndo(from: currentSnapshot, to: edit.origin)
+                    return
+                }
+                recordTextReplacement(
+                    from: edit.origin,
+                    to: currentSnapshot,
+                    replacing: range,
+                    withLength: range.length + projection.index.projectionUTF16Length - previousLength
+                )
+            #endif
+        }
+
+        private func reconcileNativeText(_ leaves: [PendingNativeEdit]) {
             guard let bridge else {
                 return
             }
 
-            var edits = pendingNativeEdits
-            pendingNativeEdits = []
-            let undoEditLocation = nativeUndoEditLocation
-            nativeUndoEditLocation = nil
+            var edits = leaves
             if needsCompositionFlush {
                 needsCompositionFlush = false
                 // The index is unchanged since the composition began, so the storage
@@ -1166,7 +1204,7 @@ internal import MarkdownUICore
                 selectionDidChange()
                 return
             }
-            let selectedOffset = undoEditLocation ?? bridge.markdownSelectedRanges.first?.location ?? 0
+            let selectedOffset = bridge.markdownSelectedRanges.first?.location ?? 0
             let lookupOffset = min(
                 max(0, selectedOffset),
                 projection.index.projectionUTF16Length
@@ -1327,10 +1365,67 @@ internal import MarkdownUICore
         func commit(_ replacement: MarkdownDocument, undoingTo previous: Snapshot? = nil, selectedRanges: @autoclosure () -> [NSRange]) {
             let previous = previous ?? currentSnapshot
             document = replacement
-            pendingNativeEdits = []
+            pendingNativeEdit = nil
             refreshProjection(selectedRanges: selectedRanges())
             publishDocumentChange()
             registerUndo(from: currentSnapshot, to: previous)
+        }
+
+        /// The open undo step, unless the text view uses another undo manager by now.
+        private var joinableUndoStep: OpenUndoStep? {
+            openUndoStep.flatMap { $0.undoManager === bridge?.undoManager ? $0 : nil }
+        }
+
+        /// Makes the next edit its own undo step.
+        @objc func endUndoRun() {
+            openUndoStep = nil
+        }
+
+        /// Records replaced text as an undo step, or as part of the open one when it continues its run.
+        private func recordTextReplacement(from previous: Snapshot, to current: Snapshot, replacing range: NSRange, withLength length: Int) {
+            var run: UndoRun?
+            var joinedStep: OpenUndoStep?
+            if length == 0 {
+                run = .deletion(at: range.location)
+                if let step = joinableUndoStep, step.run == .deletion(at: range.location) || step.run == .deletion(at: NSMaxRange(range)) {
+                    joinedStep = step
+                }
+            } else if range.length == 0 || previous.selectedRanges == [range] {
+                run = .insertion(at: range.location + length)
+                if range.length == 0, let step = joinableUndoStep, step.run == .insertion(at: range.location) {
+                    joinedStep = step
+                }
+            }
+            recordEdit(from: previous, to: current, as: run, joining: joinedStep)
+            if joinedStep == nil {
+                bridge?.undoManager?.setActionName(localized("Typing"))
+            }
+        }
+
+        /// Records an edit as an undo step that later edits of `run` can join, or as part of an open step.
+        private func recordEdit(from previous: Snapshot, to current: Snapshot, as run: UndoRun?, joining step: OpenUndoStep?) {
+            guard let run else {
+                registerUndo(from: current, to: previous)
+                return
+            }
+            if let step {
+                step.run = run
+                step.current = current
+                return
+            }
+            let step = OpenUndoStep(run: run, current: current, undoManager: bridge?.undoManager)
+            registerUndo(to: previous) { step.current }
+            openUndoStep = step
+        }
+
+        /// Closes the undo group of the current event, so its next step is undone on its own.
+        private func separateNextUndoStep() {
+            // Groups the host opened must stay balanced and get every edit.
+            guard let undoManager = bridge?.undoManager, undoManager.groupsByEvent, undoManager.groupingLevel == 1 else {
+                return
+            }
+            undoManager.endUndoGrouping()
+            undoManager.beginUndoGrouping()
         }
 
         func registerUndo(from current: Snapshot, to previous: Snapshot, using undoManager: UndoManager? = nil) {
@@ -1338,13 +1433,13 @@ internal import MarkdownUICore
         }
 
         /// Registers an undo step that restores `previous`, with a redo step back to
-        /// the state `current` returns when the undo runs. Ends an open table cell step.
+        /// the state `current` returns when the undo runs. Ends the open undo step.
         func registerUndo(to previous: Snapshot, using undoManager: UndoManager? = nil, from current: @escaping @MainActor () -> Snapshot) {
-            tableCellUndoStep = nil
+            openUndoStep = nil
             guard let manager = undoManager ?? bridge?.undoManager else {
                 return
             }
-            undoManagers.add(manager)
+            observe(manager)
             manager.registerUndo(withTarget: self) { [weak manager] session in
                 MainActor.assumeIsolated {
                     session.restore(previous, inverse: current(), undoManager: manager)
@@ -1352,11 +1447,23 @@ internal import MarkdownUICore
             }
         }
 
+        /// Ends the run of typing when the undo manager gets a step of anyone else, which opens a
+        /// group unless it is in the same event, or when it undoes or redoes a step.
+        private func observe(_ undoManager: UndoManager) {
+            guard !undoManagers.contains(undoManager) else {
+                return
+            }
+            undoManagers.add(undoManager)
+            for name in [Notification.Name.NSUndoManagerDidOpenUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(endUndoRun), name: name, object: undoManager)
+            }
+        }
+
         func restore(_ snapshot: Snapshot, inverse: Snapshot, undoManager: UndoManager?) {
             restoredSnapshotSinceUndoNotification = true
             document = snapshot.document
             activeTableSelection = validated(snapshot.tableSelection, in: snapshot.document)
-            pendingNativeEdits = []
+            pendingNativeEdit = nil
             refreshProjection(selectedRanges: snapshot.selectedRanges)
             needsCompositionFlush = false
             discardCompositionParagraph()

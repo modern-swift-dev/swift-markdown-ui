@@ -64,11 +64,7 @@
             func testOpeningADocumentKeepsTheUndoStepsOfTheHost() throws {
                 let (editor, undoManager) = try makeEditor("hello")
                 let host = HostState()
-                event(undoManager) {
-                    undoManager.registerUndo(withTarget: host) { host in
-                        MainActor.assumeIsolated { host.undoCount += 1 }
-                    }
-                }
+                event(undoManager) { host.registerUndo(with: undoManager) }
                 editor.selectedRange = NSRange(location: 0, length: 5)
                 event(undoManager) { editor.perform(.toggleInline(.strong)) }
 
@@ -97,6 +93,396 @@
             XCTAssertEqual(font?.pointSize, 40)
         }
 
+        func testUndoAndRedoOfATextChangeGroupedWithReturnKeepTextAndDocumentTogether() throws {
+            let (editor, undoManager) = try makeEditor("see dont\n\nnext paragraph")
+            let original = editor.document
+            editor.selectedRange = NSRange(location: 8, length: 0)
+            // Return accepts an autocorrection.
+            event(undoManager) {
+                editor.replaceText(in: NSRange(location: 4, length: 4), with: "don't")
+                editor.pressReturn()
+            }
+            let edited = editor.document
+            XCTAssertEqual(edited.blocks, [.paragraph([.text("see don't")]), .paragraph([]), .paragraph([.text("next paragraph")])])
+
+            for _ in 0 ..< 2 {
+                undoManager.undo()
+                assertShows(original, editor)
+                undoManager.redo()
+                assertShows(edited, editor)
+            }
+
+            undoManager.undo()
+            editor.selectedRange = NSRange(location: 13, length: 0)
+            event(undoManager) { editor.type("Q") }
+            XCTAssertEqual(editor.document.markdown, "see dont\n\nnextQ paragraph\n")
+        }
+
+        func testUndoAndRedoOfReturnGroupedWithTypingKeepTextAndDocumentTogether() throws {
+            let (editor, undoManager) = try makeEditor("first\n\nsecond")
+            let original = editor.document
+            editor.selectedRange = NSRange(location: 5, length: 0)
+            event(undoManager) {
+                editor.pressReturn()
+                editor.type("x")
+            }
+            let edited = editor.document
+            XCTAssertEqual(edited.markdown, "first\n\nx\n\nsecond\n")
+
+            for _ in 0 ..< 2 {
+                undoManager.undo()
+                assertShows(original, editor)
+                undoManager.redo()
+                assertShows(edited, editor)
+            }
+        }
+
+        func testUndoingATypingShortcutAndItsMarkerLeavesNoText() throws {
+            for (typed, literal) in [("- ", "- "), ("# ", "# "), ("> ", "> "), ("1. ", "1. ")] {
+                let (editor, undoManager) = try makeEditor("")
+                undoManager.groupsByEvent = true
+                editor.convertsMarkdownShortcuts = true
+                pressKeys(typed.map { character in { editor.type(String(character)) } })
+                let converted = editor.document
+                XCTAssertNotEqual(converted.blocks, [.paragraph([.text(literal)])], typed)
+
+                undoManager.undo()
+                assertShows(MarkdownDocument(blocks: [.paragraph([.text(literal)])]), editor)
+                while undoManager.canUndo {
+                    undoManager.undo()
+                }
+                assertShows(MarkdownDocument(blocks: [.paragraph([])]), editor)
+                while undoManager.canRedo {
+                    undoManager.redo()
+                }
+                assertShows(converted, editor)
+            }
+        }
+
+        func testUndoRightAfterATypingShortcutKeepsTheMarkerTypedInTheSameEvent() throws {
+            let (editor, undoManager) = try makeEditor("")
+            undoManager.groupsByEvent = true
+            editor.convertsMarkdownShortcuts = true
+            for character in "- " {
+                editor.type(String(character))
+            }
+            RunLoop.current.run(until: Date())
+            XCTAssertEqual(undoManager.groupingLevel, 0)
+
+            undoManager.undo()
+            assertShows(MarkdownDocument(blocks: [.paragraph([.text("- ")])]), editor)
+            undoManager.undo()
+            assertShows(MarkdownDocument(blocks: [.paragraph([])]), editor)
+            XCTAssertFalse(undoManager.canUndo)
+        }
+
+        func testATypingShortcutStaysInTheUndoGroupOfTheHost() throws {
+            let (editor, undoManager) = try makeEditor("")
+            editor.convertsMarkdownShortcuts = true
+            let original = editor.document
+            event(undoManager) {
+                editor.type("-")
+                editor.type(" ")
+            }
+            XCTAssertNotEqual(editor.document, original)
+
+            undoManager.undo()
+            assertShows(original, editor)
+            XCTAssertFalse(undoManager.canUndo)
+        }
+
+        func testUndoingATypingShortcutAfterAnExistingMarkerRemovesTheTypedSpace() throws {
+            let (editor, undoManager) = try makeEditor("text")
+            editor.document = MarkdownDocument(blocks: [.paragraph([.text("-abc")])])
+            let original = editor.document
+            editor.convertsMarkdownShortcuts = true
+            undoManager.groupsByEvent = true
+            editor.selectedRange = NSRange(location: 1, length: 0)
+            pressKeys([{ editor.type(" ") }])
+            XCTAssertNotEqual(editor.document, original)
+
+            undoManager.undo()
+            assertShows(MarkdownDocument(blocks: [.paragraph([.text("- abc")])]), editor)
+            undoManager.undo()
+            assertShows(original, editor)
+            XCTAssertFalse(undoManager.canUndo)
+        }
+
+        #if os(macOS)
+            func testOneUndoRevertsARunOfTyping() throws {
+                let (editor, undoManager) = try makeEditor("start\n\nnext")
+                let original = editor.document
+                undoManager.groupsByEvent = true
+                editor.selectedRange = NSRange(location: 5, length: 0)
+                pressKeys("abc de".map { character in { editor.type(String(character)) } })
+                let typed = editor.document
+                pressKeys(Array(repeating: { editor.pressBackspace() }, count: 3))
+                let deleted = editor.document
+                XCTAssertEqual(deleted.markdown, "startabc\n\nnext\n")
+                // Moving the caret ends the run.
+                pressKeys([{ editor.type("X") }, { editor.selectedRange = NSRange(location: 0, length: 0) }])
+                let before = editor.document
+                pressKeys([{ editor.type("Y") }])
+                let last = editor.document
+
+                for step in [before, deleted, typed, original] {
+                    undoManager.undo()
+                    assertShows(step, editor)
+                }
+                XCTAssertFalse(undoManager.canUndo)
+                for step in [typed, deleted, before, last] {
+                    undoManager.redo()
+                    assertShows(step, editor)
+                }
+                XCTAssertFalse(undoManager.canRedo)
+            }
+
+            func testUndoRevertsTypingAndStepsOfTheHostInOrder() throws {
+                let (editor, undoManager) = try makeEditor("")
+                undoManager.groupsByEvent = true
+                let host = HostState()
+                pressKeys([{ editor.type("a") }, { host.registerUndo(with: undoManager) }, { editor.type("b") }])
+                XCTAssertEqual(editor.document.markdown, "ab\n")
+
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, "a\n")
+                XCTAssertEqual(host.undoCount, 0)
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, "a\n")
+                XCTAssertEqual(host.undoCount, 1)
+                undoManager.undo()
+                assertShows(MarkdownDocument(blocks: [.paragraph([])]), editor)
+                XCTAssertFalse(undoManager.canUndo)
+            }
+
+            func testTypingInAGroupTheHostOpensIsUndoneWithTheGroup() throws {
+                let (editor, undoManager) = try makeEditor("")
+                undoManager.groupsByEvent = true
+                let host = HostState()
+                pressKeys([{ editor.type("a") }, {
+                    undoManager.beginUndoGrouping()
+                    editor.type("DATE")
+                    host.registerUndo(with: undoManager)
+                    undoManager.endUndoGrouping()
+                }])
+                XCTAssertEqual(editor.document.markdown, "aDATE\n")
+
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, "a\n")
+                XCTAssertEqual(host.undoCount, 1)
+            }
+
+            func testTypingAfterUndoingAStepOfTheHostRemovesItsRedoStep() throws {
+                let (editor, undoManager) = try makeEditor("")
+                undoManager.groupsByEvent = true
+                let host = HostState()
+                pressKeys([{ editor.type("a") }, { host.registerUndo(with: undoManager) }, { undoManager.undo() }])
+                XCTAssertTrue(undoManager.canRedo)
+
+                pressKeys([{ editor.type("b") }])
+
+                XCTAssertFalse(undoManager.canRedo)
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, "a\n")
+            }
+
+            func testTypingAfterTheEditorLostFocusIsItsOwnUndoStep() throws {
+                let (editor, undoManager) = try makeEditor("")
+                undoManager.groupsByEvent = true
+                pressKeys([{ editor.type("a") }, { editor.loseAndRegainFocus() }, { editor.type("b") }])
+                XCTAssertEqual(editor.document.markdown, "ab\n")
+
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, "a\n")
+            }
+
+            func testUndoIsNamedAfterTyping() throws {
+                let (editor, undoManager) = try makeEditor("hello")
+                undoManager.groupsByEvent = true
+                editor.selectedRange = NSRange(location: 5, length: 0)
+                pressKeys([{ editor.type("a") }])
+                XCTAssertEqual(undoManager.undoActionName, "Typing")
+                undoManager.undo()
+                XCTAssertEqual(undoManager.redoActionName, "Typing")
+
+                pressKeys([{ editor.pressBackspace() }])
+                XCTAssertEqual(undoManager.undoActionName, "Typing")
+                pressKeys([{ editor.replaceText(in: NSRange(location: 0, length: 4), with: "help") }])
+                XCTAssertEqual(undoManager.undoActionName, "Typing")
+                editor.selectedRange = NSRange(location: 0, length: 4)
+                pressKeys([{ editor.perform(.toggleInline(.strong)) }])
+                XCTAssertEqual(undoManager.undoActionName, "")
+            }
+        #endif
+
+        #if os(macOS)
+            func testUndoRevertsTypingInTwoEditorsOfAWindowInOrder() throws {
+                let (first, undoManager) = try makeEditor("")
+                undoManager.groupsByEvent = true
+                let window = try XCTUnwrap(first.window)
+                let second = MarkdownTextView.editing("", in: self)
+                let container = NSView(frame: first.frame)
+                window.contentView = container
+                container.addSubview(first)
+                container.addSubview(second)
+                pressKeys([{ first.type("1") }, { second.type("2") }, { first.type("3") }])
+
+                undoManager.undo()
+                XCTAssertEqual([first.document.markdown, second.document.markdown], ["1\n", "2\n"])
+                undoManager.undo()
+                XCTAssertEqual([first.document.markdown, second.document.markdown], ["1\n", "\n"])
+                undoManager.undo()
+                XCTAssertEqual([first.document.markdown, second.document.markdown], ["\n", "\n"])
+            }
+
+            func testTypingAfterMovingToAnotherWindowIsUndoneThere() throws {
+                let (editor, undoManager) = try makeEditor("")
+                undoManager.groupsByEvent = true
+                pressKeys([{ editor.type("1") }])
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = editor
+                defer { window.contentView = nil }
+                pressKeys([{ editor.type("2") }])
+                XCTAssertEqual(editor.document.markdown, "12\n")
+
+                let newUndoManager = try XCTUnwrap(window.undoManager)
+                XCTAssertFalse(newUndoManager === undoManager)
+                XCTAssertTrue(newUndoManager.canUndo)
+                newUndoManager.undo()
+                XCTAssertEqual(editor.document.markdown, "1\n")
+            }
+
+            func testBreakingUndoCoalescingStartsANewUndoStep() throws {
+                let (editor, undoManager) = try makeEditor("hello")
+                undoManager.groupsByEvent = true
+                editor.selectedRange = NSRange(location: 5, length: 0)
+                pressKeys([{ editor.type("a") }, { editor.breakUndoCoalescing() }, { editor.type("b") }])
+
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, "helloa\n")
+            }
+
+            func testTypingAfterSavingADocumentMarksItEdited() {
+                let document = NSDocument()
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                document.addWindowController(NSWindowController(window: window))
+                let editor = MarkdownTextView.editing("", in: self)
+                window.contentView = editor
+                defer { window.contentView = nil }
+                XCTAssertTrue(editor.undoManager === document.undoManager)
+                pressKeys([{ editor.type("a") }])
+                XCTAssertTrue(document.isDocumentEdited)
+
+                document.updateChangeCount(.changeCleared)
+                editor.breakUndoCoalescing()
+                XCTAssertFalse(document.isDocumentEdited)
+                pressKeys([{ editor.type("b") }])
+
+                XCTAssertTrue(document.isDocumentEdited)
+            }
+        #endif
+
+        func testOneUndoRevertsACommittedComposition() throws {
+            let (editor, undoManager) = try makeEditor("start")
+            let original = editor.document
+            editor.selectedRange = NSRange(location: 5, length: 0)
+            event(undoManager) { editor.compose(["n"]) }
+            event(undoManager) { editor.compose(["ni"]) }
+            event(undoManager) { editor.commitComposition("你") }
+            let composed = editor.document
+            XCTAssertEqual(composed.markdown, "start你\n")
+
+            undoManager.undo()
+            assertShows(original, editor)
+            undoManager.redo()
+            assertShows(composed, editor)
+        }
+
+        func testTypingInADocumentTheHostOpenedCanBeUndone() throws {
+            let (editor, undoManager) = try makeEditor("hello")
+            editor.selectedRange = NSRange(location: 5, length: 0)
+            event(undoManager) { editor.type("X") }
+            editor.document = MarkdownDocument(markdown: "world!")
+            let opened = editor.document
+
+            event(undoManager) { editor.type("Y") }
+            XCTAssertNotEqual(editor.document, opened)
+            undoManager.undo()
+
+            assertShows(opened, editor)
+            XCTAssertFalse(undoManager.canUndo)
+        }
+
+        func testTypingCanBeUndoneWhenTheHostRewritesTheDocumentAfterEachEdit() throws {
+            let (editor, undoManager) = try makeEditor("A")
+            undoManager.groupsByEvent = true
+            let host = UppercasingHost()
+            editor.markdownDelegate = host
+            editor.selectedRange = NSRange(location: 1, length: 0)
+            for character in "bc" {
+                editor.type(String(character))
+                RunLoop.current.run(until: Date())
+            }
+            assertShows(MarkdownDocument(markdown: "ABC"), editor)
+
+            undoManager.undo()
+            assertShows(MarkdownDocument(markdown: "AB"), editor)
+        }
+
+        func testRandomEditsUndoAndRedoKeepTextAndDocumentTogether() throws {
+            for seed in 1 ... 12 as ClosedRange<UInt64> {
+                var random = SeededGenerator(state: seed)
+                let (editor, undoManager) = try makeEditor("# Title\n\nSome **bold** text\n\n- one\n- two\n\n> quote\n\nlast words")
+                editor.convertsMarkdownShortcuts = true
+                let original = editor.document
+                for step in 0 ..< 60 {
+                    let length = editor.projectedText.utf16.count
+                    let location = Int.random(in: 0 ..< length, using: &random)
+                    if Bool.random(using: &random) {
+                        let selected = Int.random(in: 0 ... 3, using: &random) == 0 ? Int.random(in: 0 ... min(12, length - location - 1), using: &random) : 0
+                        editor.selectedRange = NSRange(location: location, length: selected)
+                    }
+                    switch Int.random(in: 0 ..< 12, using: &random) {
+                        case 0 ..< 4: event(undoManager) { editor.type(["a", "b", " ", "-", "#"].randomElement(using: &random) ?? "a") }
+                        case 4: event(undoManager) { editor.pressBackspace() }
+                        case 5: event(undoManager) { editor.pressReturn() }
+                        case 6: event(undoManager) { editor.perform(.toggleInline(.strong)) }
+                        case 7: event(undoManager) { editor.perform(.convertList(.unordered)) }
+                        case 8:
+                            event(undoManager) {
+                                editor.type("x")
+                                editor.pressReturn()
+                                editor.type("y")
+                            }
+                        case 9 ..< 11: undoManager.undo()
+                        default: undoManager.redo()
+                    }
+                    editor.assertProjectsDocument("seed \(seed), step \(step)")
+                }
+                while undoManager.canRedo {
+                    undoManager.redo()
+                }
+                let final = editor.document
+                while undoManager.canUndo {
+                    undoManager.undo()
+                    editor.assertProjectsDocument("undo, seed \(seed)")
+                }
+                XCTAssertEqual(editor.document, original, "seed \(seed)")
+                while undoManager.canRedo {
+                    undoManager.redo()
+                    editor.assertProjectsDocument("redo, seed \(seed)")
+                }
+                XCTAssertEqual(editor.document, final, "seed \(seed)")
+            }
+        }
+
+        private func assertShows(_ document: MarkdownDocument, _ editor: MarkdownTextView, line: UInt = #line) {
+            XCTAssertEqual(editor.document, document, line: line)
+            editor.assertProjectsDocument("", line: line)
+        }
+
         /// Creates a focused editor in a window whose undo steps are grouped by `event(_:_:)`.
         private func makeEditor(_ markdown: String) throws -> (MarkdownTextView, UndoManager) {
             let editor = MarkdownTextView.editing(markdown, in: self)
@@ -113,6 +499,14 @@
             return (editor, undoManager)
         }
 
+        /// Performs each key press in its own run loop event, by which undo managers group steps.
+        private func pressKeys(_ keys: [() -> Void]) {
+            for key in keys {
+                key()
+                RunLoop.current.run(until: Date())
+            }
+        }
+
         /// Performs one user event, which is one undo group.
         private func event(_ undoManager: UndoManager, _ action: () -> Void) {
             undoManager.beginUndoGrouping()
@@ -121,9 +515,59 @@
         }
     }
 
+    @MainActor private final class UppercasingHost: MarkdownTextViewDelegate {
+        func markdownTextView(_ textView: MarkdownTextView, didChange document: MarkdownDocument) {
+            textView.document = MarkdownDocument(markdown: document.markdown.uppercased())
+        }
+    }
+
+    private extension MarkdownTextView {
+        func loseAndRegainFocus() {
+            #if os(macOS)
+                window?.makeFirstResponder(nil)
+                window?.makeFirstResponder(self)
+            #else
+                resignFirstResponder()
+                becomeFirstResponder()
+            #endif
+        }
+
+        /// Replaces text the way each platform's autocorrection does.
+        func replaceText(in range: NSRange, with text: String) {
+            #if os(macOS)
+                insertText(text, replacementRange: range)
+            #else
+                selectedRange = range
+                insertText(text)
+            #endif
+        }
+    }
+
+    /// A repeatable sequence of random numbers (SplitMix64).
+    private struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var value = state
+            value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+            return value ^ (value >> 31)
+        }
+    }
+
     #if os(macOS)
         @MainActor private final class HostState {
             var undoCount = 0
+
+            func registerUndo(with undoManager: UndoManager) {
+                undoManager.registerUndo(withTarget: self) { host in
+                    MainActor.assumeIsolated {
+                        host.undoCount += 1
+                        host.registerUndo(with: undoManager)
+                    }
+                }
+            }
         }
     #endif
 #endif
