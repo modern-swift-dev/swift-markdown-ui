@@ -4,6 +4,7 @@ import Foundation
 ///
 /// The rules follow github-slugger: lowercase the text, remove punctuation, symbols,
 /// controls and separators other than a space, then turn each space into a hyphen.
+/// Unlike github-slugger, GitHub keeps zero-width joiners and non-joiners, which emoji and Persian words contain.
 /// Repeated identifiers get `-1`, `-2`, … suffixes in document order.
 package struct HeadingSlugger {
     private var occurrences: [String: Int] = [:]
@@ -29,7 +30,7 @@ package struct HeadingSlugger {
         for scalar in text.lowercased().unicodeScalars {
             if scalar == " " {
                 result.append("-")
-            } else if scalar == "-" || scalar.properties.isAlphabetic || !removedCategories.contains(scalar.properties.generalCategory) {
+            } else if scalar == "-" || scalar.properties.isJoinControl || scalar.properties.isAlphabetic || !removedCategories.contains(scalar.properties.generalCategory) {
                 result.append(scalar)
             }
         }

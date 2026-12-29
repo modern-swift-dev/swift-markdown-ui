@@ -210,7 +210,8 @@ import SwiftUI
 /// Each heading's view identifier is its GitHub anchor, such as `hello-world` for `## Hello, World!`,
 /// with `-1`, `-2`, … appended to repeated headings. Inside a scroll view, a link to a heading in the same
 /// content, such as `[Greeting](#hello-world)`, scrolls to that heading. Other links, and heading links
-/// outside a scroll view, go to the `openURL` action.
+/// outside a scroll view, go to the `openURL` action. With
+/// ``MarkdownBlockRenderingMode/lazyContainers``, so do links to headings in quotes and lists that don't exist yet.
 public struct MarkdownView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.theme.text) private var text
@@ -221,6 +222,8 @@ public struct MarkdownView: View {
     @State private var headingIdentifierCache = HeadingIdentifierCache()
     @State private var isInScrollView = false
     @Environment(\.openURL) private var openURL
+    @Environment(\.headingAnchors) private var enclosingAnchors
+    @State private var ownAnchors = HeadingAnchors()
 
     private enum Content {
         case parsed(MarkdownContent)
@@ -252,6 +255,10 @@ public struct MarkdownView: View {
         let isInScrollView = self.isInScrollView
         let openURL = self.openURL
         let baseURL = self.baseURL
+        let anchors = self.enclosingAnchors ?? self.ownAnchors
+        // Only `.lazy` creates all headings of a quote or list with its row. In a lazy stack inside
+        // another one, SwiftUI can miss a row that it hasn't created.
+        let document = self.blockRenderingMode == .lazy && self.enclosingAnchors == nil ? anchors : nil
         return ScrollViewReader { proxy in
             TextStyleAttributesReader { attributes in
                 Group {
@@ -259,7 +266,7 @@ public struct MarkdownView: View {
                         // A lazy stack doesn't run the tasks of a row without a size, and the parse is one.
                         Color.clear.frame(width: 1, height: 1)
                     } else {
-                        BlockSequence(headings.blocks, renderingMode: self.blockRenderingMode)
+                        BlockSequence(headings.blocks, renderingMode: self.blockRenderingMode, document: document)
                     }
                 }
                 // Marker alignment is internal to each list and never leaves the view.
@@ -269,13 +276,19 @@ public struct MarkdownView: View {
                 .modifier(RootTextStyleModifier(attributes.fontProperties?.scaledSize))
             }
             .textStyle(self.text)
+            .environment(\.headingAnchors, anchors)
             .environment(\.baseURL, self.baseURL)
             .environment(\.imageBaseURL, self.imageBaseURL)
             .environment(\.openURL, OpenURLAction { url in
                 // Same-document links scroll to their heading when a scroll view can show it.
-                if isInScrollView, let fragment = url.headingFragment(baseURL: baseURL), headings.identifiers.contains(fragment) {
-                    proxy.scrollTo(fragment, anchor: .top)
-                } else {
+                guard isInScrollView, let fragment = url.headingFragment(baseURL: baseURL), headings.identifiers.contains(fragment) else {
+                    openURL(url)
+                    return .handled
+                }
+                let row = document.flatMap { document in
+                    headings.blockIndex(ofHeading: fragment).map { ContainerRowID(document: document, index: $0) }
+                }
+                anchors.scroll(to: fragment, in: row, with: proxy) {
                     openURL(url)
                 }
                 return .handled
@@ -461,6 +474,8 @@ private extension URL {
             return nil
         }
         components.fragment = nil
-        return components.url == baseURL.absoluteURL ? fragment : nil
+        var baseComponents = URLComponents(url: baseURL, resolvingAgainstBaseURL: true)
+        baseComponents?.fragment = nil
+        return components.url == baseComponents?.url ? fragment : nil
     }
 }

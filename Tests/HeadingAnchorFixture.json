@@ -6,6 +6,10 @@
   {"name": "Middle image", "markdown": "## Mid ![logo](x.png) dle", "expected": ["mid--dle"]},
   {"name": "Code, bold HTML and link", "markdown": "## `code` <b>bold</b> [link](u)", "expected": ["code-bold-link"]},
   {"name": "HTML attributes", "markdown": "## Hello <span title=\"x\">world</span>", "expected": ["hello-world"]},
+  {"name": "Soft line break", "markdown": "Foo\nbar\n===", "expected": ["foobar"]},
+  {"name": "Hard line break", "markdown": "Foo\\\nbar\n===", "expected": ["foobar"]},
+  {"name": "Zero-width non-joiner", "markdown": "# می\u200cخواهم", "expected": ["می\u200cخواهم"]},
+  {"name": "Joined emoji", "markdown": "# 👨\u200d👩\u200d👧 fam", "expected": ["\u200d\u200d-fam"]},
   {"name": "Line break HTML", "markdown": "## Pre<br>Post", "expected": ["prepost"]},
   {"name": "Raw image HTML", "markdown": "## <img src=\"x.png\" alt=\"raw\"> Raw img", "expected": ["-raw-img"]},
   {

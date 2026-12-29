@@ -1038,7 +1038,7 @@ import Foundation
             }
             if let destination = style.linkDestination {
                 result[.markdownEditorLinkDestination] = destination
-                result[.link] = destination
+                result[.link] = destination.encodingInvalidURLCharacters
             }
             if let title = style.linkTitle {
                 result[.markdownEditorLinkTitle] = title

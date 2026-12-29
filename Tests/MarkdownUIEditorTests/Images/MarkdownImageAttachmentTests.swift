@@ -25,6 +25,22 @@ import XCTest
         XCTAssertEqual(attachment.resolvedURL?.absoluteString, "https://example.com/docs/images/photo.png")
     }
 
+    func testPercentEscapesInASourceAreNotEncodedAgain() {
+        for (source, expected) in [
+            ("foo%20bä.png", "https://example.com/foo%20b%C3%A4.png"),
+            ("a b%20c.png", "https://example.com/a%20b%20c.png"),
+            ("100%/é%zz%2F.png", "https://example.com/100%25/%C3%A9%25zz%2F.png"),
+            ("https://bücher.example/ä%20.png", "https://xn--bcher-kva.example/%C3%A4%20.png"),
+            ("http://[::1]:8080/[%20].png", "http://[::1]:8080/%5B%20%5D.png"),
+            ("a.png?q=é%26#é%20#b", "https://example.com/a.png?q=%C3%A9%26#%C3%A9%20%23b")
+        ] {
+            let attachment = MarkdownImageAttachment(
+                metadata: MarkdownImageMetadata(source: source, altText: ""), baseURL: URL(string: "https://example.com/")
+            )
+            XCTAssertEqual(attachment.resolvedURL?.absoluteString, expected)
+        }
+    }
+
     func testMetadataChangeCallbackIncludesAltSourceAndTitle() {
         var received: MarkdownImageMetadata?
         let attachment = MarkdownImageAttachment(

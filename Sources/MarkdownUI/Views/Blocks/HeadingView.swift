@@ -15,13 +15,16 @@ struct HeadingView: View {
     }
 
     var body: some View {
-        self.headings[self.level - 1].makeBody(
+        let identifier = self.identifier ?? HeadingSlugger.slug(self.content.renderHeadingText())
+        return self.headings[self.level - 1].makeBody(
             configuration: .init(
                 label: .init(InlineText(self.content)),
-                content: .init(configurationBlock: .heading(level: self.level, content: self.content))
+                content: .init(configurationBlock: .heading(level: self.level, content: self.content, identifier: self.identifier))
             )
         )
-        .id(self.identifier ?? HeadingSlugger.slug(self.content.renderHeadingText()))
+        // The identifier changes with the text. On the heading itself, that would discard its state and images.
+        .background(Color.clear.id(identifier))
+        .modifier(HeadingAnchorsModifier(source: .heading(identifier)))
         .accessibilityAddTraits(.isHeader)
         .accessibilityHeading(AccessibilityHeadingLevel(markdownLevel: self.level))
     }

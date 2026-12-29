@@ -9,6 +9,17 @@ import XCTest
 #endif
 
 @MainActor final class MarkdownProjectionTests: XCTestCase {
+    func testALinkOpensItsEncodedAddressAndKeepsItsDestination() {
+        let destination = "https://example.com/a%20b/é"
+        let projection = MarkdownProjectionBuilder().build(document: MarkdownDocument(blocks: [
+            .paragraph([.link(destination: destination, title: nil, children: [.text("link")])])
+        ]))
+        let offset = (projection.attributedString.string as NSString).range(of: "link").location
+        let attributes = projection.attributedString.attributes(at: offset, effectiveRange: nil)
+        XCTAssertEqual(attributes[.link] as? String, "https://example.com/a%20b/%C3%A9")
+        XCTAssertEqual(attributes[.markdownEditorLinkDestination] as? String, destination)
+    }
+
     func testPlainTextMappingRoundTripsUTF16() {
         let text = "ASCII e\u{301} 👩‍👩‍👧‍👦 אבג"
         let projection = MarkdownProjectionBuilder().build(

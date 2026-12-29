@@ -93,7 +93,7 @@ import Foundation
                     )
                 case let .setLink(destination, title):
                     attributes[.markdownEditorLinkDestination] = destination
-                    attributes[.link] = destination
+                    attributes[.link] = destination.encodingInvalidURLCharacters
                     if let title {
                         attributes[.markdownEditorLinkTitle] = title
                     } else {

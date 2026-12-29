@@ -8,15 +8,19 @@ struct BlockSequence<Data: Sequence, Content: View>: View {
 
     private let data: [Data.Element]
     private let renderingMode: MarkdownBlockRenderingMode
+    private let scrollTarget: (Int, Data.Element) -> BlockScrollTarget?
     private let content: (Int, Data.Element) -> Content
 
+    /// - Parameter scrollTarget: What a scroll view can find a row by before a lazy stack creates it.
     init(
         _ data: Data,
         renderingMode: MarkdownBlockRenderingMode = .eager,
+        scrollTarget: @escaping (_ index: Int, _ element: Data.Element) -> BlockScrollTarget? = { _, _ in nil },
         @ViewBuilder content: @escaping (_ index: Int, _ element: Data.Element) -> Content
     ) {
         self.data = Array(data)
         self.renderingMode = renderingMode
+        self.scrollTarget = scrollTarget
         self.content = content
     }
 
@@ -25,13 +29,19 @@ struct BlockSequence<Data: Sequence, Content: View>: View {
             switch self.renderingMode {
                 case .eager:
                     VStack(alignment: self.textAlignment.alignment.horizontal, spacing: 0) {
-                        self.rows
+                        ForEach(self.data.indices, id: \.self) { index in
+                            self.row(at: index)
+                        }
                     }
                 case .lazy,
                      .lazyContainers:
                     LazyVStack(alignment: self.textAlignment.alignment.horizontal, spacing: 0) {
-                        self.rows
+                        ForEach(self.data.indices, id: \.self) { index in
+                            self.scrollTargetView(at: index)
+                            self.row(at: index)
+                        }
                     }
+                    .modifier(HeadingAnchorsModifier(source: .lazyStack(self.headingIdentifiers)))
             }
         }
         .onChange(of: self.data.count) { _, count in
@@ -39,16 +49,37 @@ struct BlockSequence<Data: Sequence, Content: View>: View {
         }
     }
 
-    private var rows: some View {
-        ForEach(self.data.indices, id: \.self) { index in
-            self.content(index, self.data[index])
-                .onPreferenceChange(BlockMarginsPreference.self) { value in
-                    if self.blockMargins[index] != value {
-                        self.blockMargins[index] = value
-                    }
-                }
-                .padding(.top, self.topPaddingLength(at: index))
+    private var headingIdentifiers: [String] {
+        self.data.indices.compactMap { index in
+            guard case let .heading(identifier) = self.scrollTarget(index, self.data[index]) else {
+                return nil
+            }
+            return identifier
         }
+    }
+
+    /// A row of its own, so that a changed identifier doesn't discard the state of the block.
+    @ViewBuilder private func scrollTargetView(at index: Int) -> some View {
+        // A lazy stack doesn't scroll all the way to a row without a height.
+        let target = Color.clear.frame(width: 0, height: 0.001)
+        switch self.scrollTarget(index, self.data[index]) {
+            case let .heading(identifier):
+                target.id(identifier)
+            case let .container(row):
+                target.id(row)
+            case nil:
+                EmptyView()
+        }
+    }
+
+    private func row(at index: Int) -> some View {
+        self.content(index, self.data[index])
+            .onPreferenceChange(BlockMarginsPreference.self) { value in
+                if self.blockMargins[index] != value {
+                    self.blockMargins[index] = value
+                }
+            }
+            .padding(.top, self.topPaddingLength(at: index))
     }
 
     private func topPaddingLength(at index: Int) -> CGFloat? {
@@ -64,9 +95,32 @@ struct BlockSequence<Data: Sequence, Content: View>: View {
     }
 }
 
+/// What a scroll view can find a row of a lazy block sequence by.
+enum BlockScrollTarget {
+    case heading(identifier: String)
+    case container(ContainerRowID)
+}
+
 extension BlockSequence where Data == [BlockNode], Content == BlockNode {
-    init(_ blocks: [BlockNode], renderingMode: MarkdownBlockRenderingMode = .eager) {
-        self.init(blocks, renderingMode: renderingMode) { $1 }
+    /// - Parameter document: The document whose top-level blocks these are, if links need to find its quotes and lists.
+    init(_ blocks: [BlockNode], renderingMode: MarkdownBlockRenderingMode = .eager, document: HeadingAnchors? = nil) {
+        self.init(blocks, renderingMode: renderingMode) { index, block in
+            switch block {
+                case let .heading(_, _, identifier):
+                    identifier.map { .heading(identifier: $0) }
+                case .blockquote,
+                     .bulletedList,
+                     .numberedList,
+                     .taskList:
+                    document.map { .container(ContainerRowID(document: $0, index: index)) }
+                case .codeBlock,
+                     .htmlBlock,
+                     .paragraph,
+                     .table,
+                     .thematicBreak:
+                    nil
+            }
+        } content: { $1 }
     }
 }
 

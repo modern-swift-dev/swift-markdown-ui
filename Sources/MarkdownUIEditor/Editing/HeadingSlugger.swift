@@ -8,8 +8,8 @@ extension HeadingSlugger {
             switch inline {
                 case let .text(text),
                      let .code(text): text
-                case .softBreak: " "
-                case .lineBreak: "\n"
+                case .softBreak,
+                     .lineBreak: "\n"
                 case .html,
                      .image: ""
                 case let .emphasis(children),

@@ -11,14 +11,31 @@ struct HeadingIdentifiers {
         var slugger = HeadingSlugger()
         var identifiers: [String] = []
         self.blocks = blocks.rewrite { (block: BlockNode) -> [BlockNode] in
-            guard case let .heading(level, content, _) = block else {
+            guard case let .heading(level, content, existingIdentifier) = block else {
                 return [block]
             }
-            let identifier = slugger.identifier(for: content.renderHeadingText())
+            // The content of a block style's configuration already has the identifiers of the whole document.
+            let identifier = existingIdentifier ?? slugger.identifier(for: content.renderHeadingText())
             identifiers.append(identifier)
             return [.heading(level: level, content: content, identifier: identifier)]
         }
         self.identifiers = identifiers
+    }
+
+    /// The index of the top-level block that is or contains a heading.
+    func blockIndex(ofHeading identifier: String) -> Int? {
+        self.blocks.firstIndex { [$0].containsHeading(identifier) }
+    }
+}
+
+private extension [BlockNode] {
+    func containsHeading(_ identifier: String) -> Bool {
+        self.contains { block in
+            if case .heading(_, _, identifier) = block {
+                return true
+            }
+            return block.children.containsHeading(identifier)
+        }
     }
 }
 

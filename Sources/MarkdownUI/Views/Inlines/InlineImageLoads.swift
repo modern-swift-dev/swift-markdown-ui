@@ -84,7 +84,7 @@ struct LoadedInlineImage {
         }
         var missing: [RawImageData: URL] = [:]
         for image in requestedImages where images[image] == nil && loads[image] == nil {
-            if let url = URL(string: image.source, relativeTo: baseURL), policy.allows(url) {
+            if let url = URL(markdownDestination: image.source, relativeTo: baseURL), policy.allows(url) {
                 missing[image] = url
             }
         }

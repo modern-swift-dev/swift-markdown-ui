@@ -28,7 +28,7 @@ extension Sequence<InlineNode> {
 extension Sequence<InlineNode> {
     /// The heading's rendered text, which its identifier is generated from.
     ///
-    /// Unlike ``renderPlainText()``, raw HTML and images add nothing, as on GitHub.
+    /// Unlike ``renderPlainText()``, raw HTML and images add nothing and a soft line break isn't a space, as on GitHub.
     func renderHeadingText() -> String {
         var text = ""
         self.appendHeadingText(to: &text)
@@ -41,9 +41,8 @@ extension Sequence<InlineNode> {
                 case let .text(content),
                      let .code(content):
                     text.append(contentsOf: content)
-                case .softBreak:
-                    text.append(" ")
-                case .lineBreak:
+                case .softBreak,
+                     .lineBreak:
                     text.append("\n")
                 case .html,
                      .image:

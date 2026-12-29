@@ -1,3 +1,4 @@
+internal import MarkdownUICore
 import SwiftUI
 
 struct ImageView: View {
@@ -46,7 +47,7 @@ struct ImageView: View {
     }
 
     private var url: URL? {
-        URL(string: self.data.source, relativeTo: self.baseURL)
+        URL(markdownDestination: self.data.source, relativeTo: self.baseURL)
     }
 }
 
@@ -73,7 +74,7 @@ private struct LinkModifier: ViewModifier {
 
     var url: URL? {
         self.destination.flatMap {
-            URL(string: $0, relativeTo: self.baseURL)
+            URL(markdownDestination: $0, relativeTo: self.baseURL)
         }
     }
 

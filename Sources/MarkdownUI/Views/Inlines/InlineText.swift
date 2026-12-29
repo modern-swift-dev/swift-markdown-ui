@@ -1,3 +1,4 @@
+internal import MarkdownUICore
 import SwiftUI
 
 struct InlineText: View {
@@ -79,7 +80,7 @@ struct InlineText: View {
     private var currentImageLoadID: ImageLoadID {
         ImageLoadID(
             images: self.imageData.filter { image in
-                URL(string: image.source, relativeTo: self.imageBaseURL).map(self.imageLoadingPolicy.allows) ?? false
+                URL(markdownDestination: image.source, relativeTo: self.imageBaseURL).map(self.imageLoadingPolicy.allows) ?? false
             },
             baseURL: self.imageBaseURL,
             providerID: self.inlineImageProvider.id

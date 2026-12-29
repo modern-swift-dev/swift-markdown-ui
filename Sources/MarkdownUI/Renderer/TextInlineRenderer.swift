@@ -1,3 +1,4 @@
+internal import MarkdownUICore
 import SwiftUI
 
 extension Sequence<InlineNode> {
@@ -154,7 +155,7 @@ struct TextInlineRenderer {
     private mutating func renderLink(destination: String, children: [InlineNode]) {
         let savedAttributes = self.attributes
         self.attributes = self.textStyles.link.mergingAttributes(self.attributes)
-        self.attributes.link = URL(string: destination, relativeTo: self.baseURL)
+        self.attributes.link = URL(markdownDestination: destination, relativeTo: self.baseURL)
         self.render(children)
         self.attributes = savedAttributes
     }

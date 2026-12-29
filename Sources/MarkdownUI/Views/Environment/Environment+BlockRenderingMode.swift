@@ -21,7 +21,8 @@ public enum MarkdownBlockRenderingMode: Sendable {
     /// widths; custom strokes and fractional border widths remain eager.
     ///
     /// Offscreen geometry is estimated. Newly measured margins, image sizes, and
-    /// numbered-list marker widths can adjust layout and scroll position.
+    /// numbered-list marker widths can adjust layout and scroll position. A link to a heading in
+    /// a quote or list that is out of reach goes to the `openURL` action instead of scrolling.
     case lazyContainers
 
     var nestedRenderingMode: Self {

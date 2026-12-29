@@ -227,7 +227,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
 
         /// Absolute image URL after resolving `metadata.source` against `baseURL`.
         public var resolvedURL: URL? {
-            URL(string: metadata.source, relativeTo: baseURL)?.absoluteURL
+            URL(markdownDestination: metadata.source, relativeTo: baseURL)?.absoluteURL
         }
 
         /// Creates an attachment from Markdown metadata and optional URL resolution support.
