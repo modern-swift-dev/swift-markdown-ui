@@ -129,7 +129,7 @@
             let editor = MarkdownTextView.editing("```\na\n```", in: self)
             #if os(macOS)
                 // An AppKit text view gets its undo manager from its window.
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 window.contentView = editor
                 defer { window.contentView = nil }

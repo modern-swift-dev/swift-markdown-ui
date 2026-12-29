@@ -122,7 +122,7 @@ import XCTest
                     .markdownEditorImageLoadingPolicy(.allowing(schemes: ["https"]))
                     .markdownEditorShowsFormattingToolbar(false)
             )
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )

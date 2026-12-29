@@ -335,7 +335,7 @@
         }
 
         @MainActor private func host(_ hostingView: NSView) -> NSWindow {
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )

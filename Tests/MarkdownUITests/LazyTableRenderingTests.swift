@@ -237,7 +237,7 @@
         }
 
         private func host(_ view: NSView) -> NSWindow {
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )
@@ -260,7 +260,7 @@
 
         private func renderSettled(_ view: some View) async throws -> CGImage {
             let hostingView = NSHostingView(rootView: view.padding(4).fixedSize().environment(\.colorScheme, .light))
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 400),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )

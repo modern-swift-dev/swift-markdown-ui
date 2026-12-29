@@ -132,7 +132,7 @@
                 let editor = MarkdownTextView(usingTextLayoutManager: true)
                 editor.document = MarkdownDocument(markdown: markdown)
                 editor.frame = NSRect(x: 0, y: 0, width: width, height: 600)
-                let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
                 window.contentView = editor
                 window.orderFront(nil)
                 addTeardownBlock { @MainActor in window.orderOut(nil) }

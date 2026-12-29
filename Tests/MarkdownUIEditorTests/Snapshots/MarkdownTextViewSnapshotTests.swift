@@ -279,7 +279,7 @@
                 window.makeKeyAndVisible()
                 retainedHost = window
             #elseif os(macOS)
-                let window = NSWindow(
+                let window = TestWindow(
                     contentRect: textView.frame,
                     styleMask: [.borderless],
                     backing: .buffered,

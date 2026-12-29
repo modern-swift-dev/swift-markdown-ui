@@ -86,7 +86,7 @@
         }
 
         private func makeWindow(_ view: NSView) -> NSWindow {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 250), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 250), styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = view
             return window
         }

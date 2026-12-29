@@ -101,7 +101,7 @@
             }
 
             private func makeWindow(appearance: NSAppearance.Name) -> NSWindow {
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: appearance)
                 window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
                 return window

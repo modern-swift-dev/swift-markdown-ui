@@ -151,7 +151,7 @@ import XCTest
                     .markdownEditorIsEditable(isEditable)
             }
             let host = NSHostingView(rootView: AnyView(editor(isEditable: false)))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = host
             defer { window.contentView = nil }
             host.layoutSubtreeIfNeeded()
@@ -231,7 +231,7 @@ import XCTest
             let delegate = Delegate()
             editor.markdownDelegate = delegate
             editor.document = MarkdownDocument(markdown: markdown)
-            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = editor
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(editor)

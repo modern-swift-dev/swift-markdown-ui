@@ -232,7 +232,7 @@ import XCTest
         }
 
         private static func window(containing view: NSView) -> NSWindow {
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )

@@ -16,7 +16,7 @@ import XCTest
                     .markdownCodeSyntaxHighlighter(highlighter)
                     .markdownTextStyle { style }
             )
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )
@@ -89,7 +89,7 @@ import XCTest
                         .environment(\.layoutDirection, direction)
                         .environment(\.colorScheme, .light)
                     let host = NSHostingView(rootView: view)
-                    let window = NSWindow(
+                    let window = TestWindow(
                         contentRect: NSRect(x: 0, y: 0, width: 220, height: 80),
                         styleMask: [.borderless], backing: .buffered, defer: false
                     )

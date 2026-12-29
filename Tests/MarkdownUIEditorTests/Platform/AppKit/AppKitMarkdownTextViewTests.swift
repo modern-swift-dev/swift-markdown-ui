@@ -20,8 +20,8 @@
         func testUndoNotificationsFollowCurrentWindowManager() throws {
             let editor = MarkdownTextView(usingTextLayoutManager: true)
             let frame = NSRect(x: 0, y: 0, width: 400, height: 200)
-            let firstWindow = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            let secondWindow = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let firstWindow = TestWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let secondWindow = TestWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
             firstWindow.contentView = editor
             firstWindow.makeFirstResponder(editor)
             editor.document = MarkdownDocument(markdown: "text")
@@ -52,7 +52,7 @@
                 let editor = MarkdownTextView(usingTextLayoutManager: true)
                 editor.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
                 editor.document = MarkdownDocument(markdown: "hello world")
-                let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
                 window.contentView = editor
                 window.makeKeyAndOrderFront(nil)
                 defer { window.orderOut(nil) }
@@ -143,7 +143,7 @@
 
         func testTaskToggleAtProjectionPositionPublishesPreservesSelectionAndRegistersUndo() throws {
             let textView = MarkdownTextView(usingTextLayoutManager: true)
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 240, height: 120),
                 styleMask: [.titled],
                 backing: .buffered,
@@ -169,7 +169,7 @@
         func testTaskCheckboxesAreAccessibleCheckboxesThatToggle() {
             let editor = MarkdownTextView(usingTextLayoutManager: true)
             editor.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
-            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = editor
             defer { window.contentView = nil }
             editor.document = MarkdownDocument(markdown: "- [ ] Buy milk\n- [x] Walk dog")
@@ -203,7 +203,7 @@
             editor.maxSize = NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude)
             editor.textContainer?.widthTracksTextView = true
             scrollView.documentView = editor
-            let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = scrollView
             window.orderFront(nil)
             defer { window.orderOut(nil) }
@@ -239,7 +239,7 @@
             editor.maxSize = NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude)
             editor.textContainer?.widthTracksTextView = true
             scrollView.documentView = editor
-            let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = scrollView
             window.makeKeyAndOrderFront(nil)
             defer { window.orderOut(nil) }
@@ -322,7 +322,7 @@
 
         func testStructuralCommandRegistersWithTheNativeUndoManager() throws {
             let textView = MarkdownTextView(usingTextLayoutManager: true)
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 240, height: 120),
                 styleMask: [.titled],
                 backing: .buffered,
@@ -342,7 +342,7 @@
 
         func testNativeTypingUndoRedoRestoresDocumentProjectionAndSelection() throws {
             let textView = MarkdownTextView(usingTextLayoutManager: true)
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 240, height: 120),
                 styleMask: [.titled],
                 backing: .buffered,
@@ -370,7 +370,7 @@
         /// Redoing text typed at a paragraph's end leaves the caret past where that paragraph ended.
         func testNativeTypingRedoAtTheEndOfAParagraphChangesThatParagraph() throws {
             let textView = MarkdownTextView(usingTextLayoutManager: true)
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 240, height: 120),
                 styleMask: [.titled],
                 backing: .buffered,
@@ -573,7 +573,7 @@
             ]
             for testCase in cases {
                 let textView = MarkdownTextView(usingTextLayoutManager: true)
-                let window = NSWindow(
+                let window = TestWindow(
                     contentRect: NSRect(x: 0, y: 0, width: 240, height: 120),
                     styleMask: [.titled],
                     backing: .buffered,
@@ -744,7 +744,7 @@
         private func makeFocusedTextView(_ markdown: String) -> (MarkdownTextView, NSWindow) {
             let textView = MarkdownTextView(usingTextLayoutManager: true)
             textView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
-            let window = NSWindow(contentRect: textView.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: textView.frame, styleMask: [.titled], backing: .buffered, defer: false)
             window.contentView = textView
             textView.document = MarkdownDocument(markdown: markdown)
             window.makeFirstResponder(textView)

@@ -363,7 +363,7 @@
                 let (editor, undoManager) = try makeEditor("")
                 undoManager.groupsByEvent = true
                 pressKeys([{ editor.type("1") }])
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 window.contentView = editor
                 defer { window.contentView = nil }
@@ -389,7 +389,7 @@
 
             func testTypingAfterSavingADocumentMarksItEdited() {
                 let document = NSDocument()
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 document.addWindowController(NSWindowController(window: window))
                 let editor = MarkdownTextView.editing("", in: self)
@@ -618,7 +618,7 @@
             let editor = MarkdownTextView.editing(markdown, in: self)
             #if os(macOS)
                 // An AppKit text view gets its undo manager from its window.
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 window.contentView = editor
                 window.makeFirstResponder(editor)

@@ -115,7 +115,7 @@ final class ImageLoadingPolicyTests: XCTestCase {
                 .markdownImageLoadingPolicy(.allowing(schemes: ["https"], hosts: ["images.example.com"]))
                 .frame(width: 400)
             )
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 400),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )
@@ -145,7 +145,7 @@ final class ImageLoadingPolicyTests: XCTestCase {
             }
             let blocked = ImageLoadingPolicy.allowing(schemes: ["https"], hosts: ["images.example.com"])
             let host = NSHostingView(rootView: view(blocked))
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 400),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )

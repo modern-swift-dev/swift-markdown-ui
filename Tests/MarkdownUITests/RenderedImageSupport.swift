@@ -149,7 +149,7 @@ struct Bitmap {
             )
             #if os(macOS)
                 self.root = NSHostingView(rootView: content)
-                self.window = NSWindow(
+                self.window = TestWindow(
                     contentRect: CGRect(origin: .zero, size: self.size), styleMask: [.borderless], backing: .buffered, defer: false
                 )
                 self.window.isReleasedWhenClosed = false

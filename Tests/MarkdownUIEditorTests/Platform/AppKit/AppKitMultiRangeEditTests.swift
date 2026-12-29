@@ -102,7 +102,7 @@
         /// An AppKit text view gets its undo manager from its window.
         private func makeEditorInWindow(_ markdown: String) throws -> (MarkdownTextView, UndoManager, NSWindow) {
             let editor = MarkdownTextView(usingTextLayoutManager: true)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = editor
             window.makeFirstResponder(editor)

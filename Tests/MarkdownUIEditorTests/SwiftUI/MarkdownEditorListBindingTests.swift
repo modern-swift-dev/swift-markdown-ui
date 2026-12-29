@@ -138,7 +138,7 @@
             private typealias NativeView = NSView
 
             private func makeHost(_ state: SourceState, sourceCache: MarkdownEditorSourceCache? = nil) -> Host {
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
                 window.contentView = NSHostingView(rootView: TestScreen(state: state, sourceCache: sourceCache))
                 window.makeKeyAndOrderFront(nil)
                 return window

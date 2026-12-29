@@ -16,7 +16,7 @@
             let initialProvider = MarkdownURLSessionImageProvider()
             let initialURL = try XCTUnwrap(URL(string: "https://example.com/first/"))
             let host = NSHostingView(rootView: configuredEditor("initial", theme: initialTheme, baseURL: initialURL, provider: initialProvider))
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )
@@ -89,7 +89,7 @@
             var first = "same"
             var second = "same"
             let host = NSHostingView(rootView: MarkdownEditor(markdown: Binding(get: { first }, set: { first = $0 })))
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )
@@ -247,7 +247,7 @@
                 rootView: MarkdownEditor(document: Binding(get: { document }, set: { document = $0 }))
                     .markdownEditorShowsFormattingToolbar(true)
             )
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
                 styleMask: [.titled], backing: .buffered, defer: false
             )
@@ -349,7 +349,7 @@
 
         private func show(_ rootView: some View) throws -> (MarkdownTextView, NSWindow) {
             let host = NSHostingView(rootView: rootView)
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
                 styleMask: [.titled], backing: .buffered, defer: false
             )
@@ -367,7 +367,7 @@
                 rootView: MarkdownEditor(document: .constant(MarkdownDocument(markdown: "hello")))
                     .markdownEditorShowsFormattingToolbar(false)
             )
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
                 styleMask: [.titled], backing: .buffered, defer: false
             )
@@ -398,7 +398,7 @@
             let hostingView = NSHostingView(
                 rootView: MarkdownEditor(document: .constant(MarkdownDocument(markdown: #"a [link](/old "Old title") b"#)))
             )
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
                 styleMask: [.titled], backing: .buffered, defer: false
             )
@@ -443,7 +443,7 @@
                     }
                 }
             }
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )
@@ -471,7 +471,7 @@
                 rootView: MarkdownEditor(document: Binding(get: { document }, set: { document = $0 }))
                     .markdownEditorShowsFormattingToolbar(true)
             )
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 900, height: 300),
                 styleMask: [.titled], backing: .buffered, defer: false
             )
@@ -498,7 +498,7 @@
 
         func testToolbarRestoresFocusAndPreservesCaretTypingStyle() {
             let textView = MarkdownTextView(usingTextLayoutManager: true)
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 320, height: 160),
                 styleMask: [.titled], backing: .buffered, defer: false
             )

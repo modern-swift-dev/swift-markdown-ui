@@ -874,7 +874,7 @@ import XCTest
             let editor = MarkdownTextView(usingTextLayoutManager: true)
             editor.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
             editor.document = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| a | b |")
-            let window = NSWindow(contentRect: editor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: editor.frame, styleMask: [.titled], backing: .buffered, defer: false)
             window.contentView = editor
             window.makeKeyAndOrderFront(nil)
             defer { window.orderOut(nil) }
@@ -886,7 +886,7 @@ import XCTest
             XCTAssertNotNil(selection)
 
             window.resignKey()
-            let otherWindow = NSWindow(contentRect: editor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            let otherWindow = TestWindow(contentRect: editor.frame, styleMask: [.titled], backing: .buffered, defer: false)
             otherWindow.makeKeyAndOrderFront(nil)
             defer { otherWindow.orderOut(nil) }
             XCTAssertFalse(window.isKeyWindow)
@@ -923,7 +923,7 @@ import XCTest
             editor.frame = NSRect(x: 0, y: 0, width: 620, height: 400)
             let original = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| a | b |")
             editor.document = original
-            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = editor
             window.makeKeyAndOrderFront(nil)
             defer { window.orderOut(nil) }
@@ -991,7 +991,7 @@ import XCTest
             let editor = MarkdownTextView(usingTextLayoutManager: true)
             editor.frame = NSRect(x: 0, y: 0, width: 620, height: 400)
             editor.document = MarkdownDocument(markdown: "Before")
-            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = editor
             window.makeKeyAndOrderFront(nil)
             defer { window.orderOut(nil) }
@@ -1098,7 +1098,7 @@ import XCTest
             let content = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
             content.addSubview(other)
             content.addSubview(editor)
-            let window = NSWindow(contentRect: content.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: content.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = content
             window.makeKeyAndOrderFront(nil)
             defer { window.orderOut(nil) }
@@ -1240,7 +1240,7 @@ import XCTest
             let editor = MarkdownTextView(usingTextLayoutManager: true)
             editor.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
             editor.document = MarkdownDocument(markdown: "> Before\n>\n> | A | B |\n> | - | - |\n> | a | b |\n\nAfter")
-            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = editor
             window.makeKeyAndOrderFront(nil)
             defer { window.orderOut(nil) }
@@ -1276,7 +1276,7 @@ import XCTest
             | Strong | Bold text |
             | Link | A longer destination label that wraps when the available editor width cannot fit the complete cell content on one line |
             """)
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: textView.frame,
                 styleMask: [.borderless],
                 backing: .buffered,
@@ -1315,7 +1315,7 @@ import XCTest
                 )
             )
             let rootView = try XCTUnwrap(provider.view)
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(origin: .zero, size: rootView.intrinsicContentSize),
                 styleMask: [.borderless],
                 backing: .buffered,
@@ -1823,7 +1823,7 @@ import XCTest
 
         private func show(_ editor: MarkdownTextView) -> NSWindow {
             editor.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
-            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = editor
             window.makeKeyAndOrderFront(nil)
             return window
@@ -1869,7 +1869,7 @@ import XCTest
             let content = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 500))
             content.addSubview(other)
             content.addSubview(editor)
-            let window = NSWindow(contentRect: content.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: content.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = content
             window.makeKeyAndOrderFront(nil)
             return (window, other)

@@ -8,7 +8,7 @@
         /// Shows a view in the top leading corner of a new window. The caller closes the window.
         static func show(_ view: some View, width: CGFloat, height: CGFloat) -> NSWindow {
             let host = NSHostingView(rootView: view.frame(width: width, height: height, alignment: .topLeading))
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false
             )
             window.isReleasedWhenClosed = false

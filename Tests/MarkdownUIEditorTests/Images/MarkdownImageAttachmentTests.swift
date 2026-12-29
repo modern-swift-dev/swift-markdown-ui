@@ -213,7 +213,7 @@ import XCTest
             editor.imageProvider = provider
             editor.document = MarkdownDocument(markdown: markdown)
             editor.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
-            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = editor
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(editor)

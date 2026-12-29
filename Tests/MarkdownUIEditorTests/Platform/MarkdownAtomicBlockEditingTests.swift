@@ -237,7 +237,7 @@
                 let editor = MarkdownTextView.editing(markdown, in: self)
                 #if os(macOS)
                     // An AppKit text view gets its undo manager from its window.
-                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+                    let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
                     window.contentView = editor
                     defer { window.contentView = nil }
                 #endif
@@ -272,7 +272,7 @@
             for (markdown, caret, index) in Self.paragraphStartingCarets {
                 let editor = MarkdownTextView.editing(markdown, in: self)
                 #if os(macOS)
-                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+                    let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
                     window.contentView = editor
                     defer { window.contentView = nil }
                 #endif
@@ -329,7 +329,7 @@
         func testCommittingACompositionWithUnmarkTextEndsItAtOnce() throws {
             let editor = MarkdownTextView.editing("---\n\nafter", in: self)
             #if os(macOS)
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
                 window.contentView = editor
                 window.makeFirstResponder(editor)
                 defer { window.contentView = nil }
@@ -349,7 +349,7 @@
         func testLeavingTheWindowMidCompositionRecordsUndoAgain() throws {
             let editor = MarkdownTextView.editing("---\n\nafter", in: self)
             #if os(macOS)
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+                let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
                 window.contentView = editor
                 window.makeFirstResponder(editor)
             #endif

@@ -142,7 +142,7 @@ final class FontAndTextSpacingStyleTests: XCTestCase {
                 MarkdownView("Hello").markdownTheme(theme).markdownTextStyle { ForegroundColor(color) }
             }
             let host = NSHostingView(rootView: view(nil))
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )

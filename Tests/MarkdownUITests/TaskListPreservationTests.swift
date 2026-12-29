@@ -272,7 +272,7 @@ final class TaskListPreservationTests: XCTestCase {
                     markers.taskMarker(configuration.isCompleted)
                 }
             let hostingView = NSHostingView(rootView: view)
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )

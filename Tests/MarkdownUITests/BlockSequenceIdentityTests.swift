@@ -8,7 +8,7 @@
         func testContentUpdatesDoNotHashOrRecreateChildren() async throws {
             let recorder = Recorder()
             let host = NSHostingView(rootView: sequence(["first", "second"], recorder: recorder))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = host
             defer { window.contentView = nil }
             host.layoutSubtreeIfNeeded()

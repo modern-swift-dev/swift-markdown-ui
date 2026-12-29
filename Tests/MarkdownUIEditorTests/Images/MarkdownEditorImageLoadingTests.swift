@@ -586,7 +586,7 @@ import XCTest
             let storage = NSTextContentStorage()
             let viewProvider = try XCTUnwrap(attachment.viewProvider(for: nil, location: storage.documentRange.location, textContainer: nil))
             let imageView = try XCTUnwrap(viewProvider.view)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
             let container = NSView(frame: window.frame)
             window.contentView = container
             defer { window.contentView = nil }

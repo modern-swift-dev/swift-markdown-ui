@@ -55,7 +55,7 @@ enum SnapshotTestSupport {
             Snapshotting<NSImage, NSImage>.image(isOpaque: true).asyncPullback { view in
                 let size = CGSize(width: width, height: height)
                 let hostingView = NSHostingView(rootView: view.frame(width: width, height: height))
-                let window = NSWindow(
+                let window = TestWindow(
                     contentRect: CGRect(origin: .zero, size: size),
                     styleMask: [.borderless], backing: .buffered, defer: false
                 )

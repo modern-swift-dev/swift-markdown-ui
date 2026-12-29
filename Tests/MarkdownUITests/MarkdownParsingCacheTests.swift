@@ -102,7 +102,7 @@ import XCTest
         func testMountedViewUpdatesAcrossStringParsedAndBuilderInitializers() async throws {
             let recorder = ParagraphRecorder()
             let host = NSHostingView(rootView: view(MarkdownView("**first**"), recorder: recorder))
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
                 styleMask: [.borderless], backing: .buffered, defer: false
             )

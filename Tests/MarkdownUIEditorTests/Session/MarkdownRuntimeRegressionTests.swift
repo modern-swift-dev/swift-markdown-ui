@@ -41,7 +41,7 @@
 
         func testCrossParagraphEditUndoRedoKeepsVisibleAndSavedContentTogether() throws {
             let view = MarkdownTextView(usingTextLayoutManager: true)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+            let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
             window.contentView = view
             view.document = MarkdownDocument(markdown: "abc\n\ndef")
             view.selectedRange = NSRange(location: 1, length: 4)
