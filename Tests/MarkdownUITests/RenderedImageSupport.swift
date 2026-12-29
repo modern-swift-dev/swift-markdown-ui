@@ -202,6 +202,119 @@ struct Bitmap {
         }
     }
 
+    /// What an assistive technology reads for one element of a view.
+    struct AccessibleElement: Equatable, CustomStringConvertible {
+        enum Kind {
+            case text
+            case header
+            case link
+            case button
+            case image
+            case other
+        }
+
+        let kind: Kind
+        /// The element's label, or its text if it has no label.
+        let label: String
+        /// The value that is read in addition to the label.
+        let value: String?
+
+        var description: String {
+            "\(self.kind) \"\(self.label)\"" + (self.value.map { " = \"\($0)\"" } ?? "")
+        }
+    }
+
+    extension HostedWindow {
+        /// The elements in reading order, without containers.
+        ///
+        /// SwiftUI only creates them once an assistive technology is active, so this pretends that one is.
+        /// It doesn't turn VoiceOver on.
+        func accessibleElements() async throws -> [AccessibleElement] {
+            let isActive = try AssistiveTechnology.setActive(true)
+            defer { _ = try? AssistiveTechnology.setActive(isActive) }
+            #if os(macOS)
+                self.window.orderBack(nil)
+            #endif
+            var elements: [AccessibleElement] = []
+            for _ in 0 ..< 50 where elements.isEmpty {
+                try await Task.sleep(for: .milliseconds(20))
+                elements = self.elements(in: self.root)
+            }
+            return elements
+        }
+
+        #if os(macOS)
+            private func elements(in node: NSObject) -> [AccessibleElement] {
+                func attribute<Value>(_ name: String) -> Value? {
+                    node.responds(to: NSSelectorFromString(name)) ? node.value(forKey: name) as? Value : nil
+                }
+                let label: String? = attribute("accessibilityLabel")
+                let value: String? = attribute("accessibilityValue")
+                let role: NSAccessibility.Role? = attribute("accessibilityRole")
+                let kind: AccessibleElement.Kind = switch role {
+                    case .staticText: .text
+                    case .link: .link
+                    case .button: .button
+                    case .image: .image
+                    case NSAccessibility.Role(rawValue: "AXHeading"): .header
+                    default: .other
+                }
+                let children: [NSObject] = attribute("accessibilityChildren") ?? []
+                let element = (label ?? value).map {
+                    AccessibleElement(kind: kind, label: $0, value: label == nil ? nil : value)
+                }
+                return (element.map { [$0] } ?? []) + children.flatMap(self.elements(in:))
+            }
+        #else
+            private func elements(in node: NSObject) -> [AccessibleElement] {
+                guard node.isAccessibilityElement else {
+                    return (node.accessibilityElements ?? []).compactMap { $0 as? NSObject }.flatMap(self.elements(in:))
+                }
+                let traits = node.accessibilityTraits
+                let kind: AccessibleElement.Kind = if traits.contains(.button) {
+                    .button
+                } else if traits.contains(.link) {
+                    .link
+                } else if traits.contains(.header) {
+                    .header
+                } else if traits.contains(.image) {
+                    .image
+                } else if traits.contains(.staticText) {
+                    .text
+                } else {
+                    .other
+                }
+                return [AccessibleElement(kind: kind, label: node.accessibilityLabel ?? "", value: node.accessibilityValue)]
+            }
+        #endif
+    }
+
+    @MainActor private enum AssistiveTechnology {
+        #if os(macOS)
+            private static var isActive = false
+
+            /// Returns the previous state.
+            static func setActive(_ active: Bool) throws -> Bool {
+                defer { self.isActive = active }
+                _ = NSApplication.shared.perform(
+                    NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: active),
+                    with: "AXEnhancedUserInterface"
+                )
+                return self.isActive
+            }
+        #else
+            /// Returns the previous state.
+            static func setActive(_ active: Bool) throws -> Bool {
+                let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+                let getter = try XCTUnwrap(dlsym(library, "_AXSApplicationAccessibilityEnabled"))
+                let setter = try XCTUnwrap(dlsym(library, "_AXSApplicationAccessibilitySetEnabled"))
+                let previous = unsafeBitCast(getter, to: (@convention(c) () -> Int32).self)()
+                unsafeBitCast(setter, to: (@convention(c) (Int32) -> Void).self)(active ? 1 : 0)
+                return previous != 0
+            }
+        #endif
+    }
+
     extension RenderedImage {
         /// Hosts a view in a window, lets it settle, and draws it at scale 1.
         static func hosted(_ view: some View, width: CGFloat, height: CGFloat) async throws -> Bitmap {

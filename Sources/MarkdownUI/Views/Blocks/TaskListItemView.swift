@@ -33,8 +33,13 @@ struct TaskListItemLabel: View {
         } icon: {
             self.taskListMarker.makeBody(configuration: .init(isCompleted: self.item.isCompleted))
                 .markerTextStyle()
+                // The state belongs to the marker, because a value on the item would replace the text of its links
+                // and reach its nested blocks.
+                .accessibilityElement()
                 .accessibilityLabel(localized(self.item.isCompleted ? "Completed task" : "Incomplete task"))
+                .accessibilityAddTraits(.isImage)
+                // A label hides its icon from assistive technologies.
+                .accessibilityHidden(false)
         }
-        .accessibilityValue(localized(self.item.isCompleted ? "Completed" : "Incomplete"))
     }
 }

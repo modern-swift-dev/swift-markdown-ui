@@ -86,6 +86,8 @@ private struct LinkModifier: ViewModifier {
                 content
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(.isLink)
+            .accessibilityRemoveTraits(.isButton)
         } else {
             content
         }

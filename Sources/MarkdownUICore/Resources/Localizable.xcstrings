@@ -353,28 +353,6 @@
         }
       }
     },
-    "Completed" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erledigt"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Completada"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Terminée"
-          }
-        }
-      }
-    },
     "Completed task" : {
       "localizations" : {
         "de" : {
@@ -503,28 +481,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "URL de l’image"
-          }
-        }
-      }
-    },
-    "Incomplete" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nicht erledigt"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sin completar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inachevée"
           }
         }
       }

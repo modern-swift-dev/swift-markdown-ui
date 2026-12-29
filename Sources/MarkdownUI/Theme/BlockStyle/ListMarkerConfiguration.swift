@@ -64,7 +64,7 @@ public extension BlockStyle where Configuration == ListMarkerConfiguration {
     /// A list marker style that uses decimal numbers beginning with 1.
     static func decimal(minWidth: RelativeSize, alignment: Alignment = .center) -> Self {
         BlockStyle { configuration in
-            Text("\(configuration.itemNumber, format: .number.grouping(.never)).")
+            Text(listNumber: configuration.itemNumber)
                 .monospacedDigit()
                 .relativeFrame(minWidth: minWidth, alignment: alignment)
         }
@@ -116,5 +116,12 @@ public extension BlockStyle where Configuration == ListMarkerConfiguration {
             ListBullet.square
                 .relativeFrame(minWidth: minWidth, alignment: alignment)
         }
+    }
+}
+
+extension Text {
+    /// The number of a list item, such as "1000.", as it is shown and read.
+    init(listNumber: Int) {
+        self.init("\(listNumber, format: .number.grouping(.never)).")
     }
 }

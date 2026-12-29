@@ -74,8 +74,14 @@ struct ListItemView: View {
                     marker
                         .readMarkerWidth()
                         .frame(width: self.markerWidth, alignment: .trailing)
+                        .accessibilityElement()
+                        .accessibilityLabel(Text(listNumber: self.number))
+                        .accessibilityAddTraits(.isStaticText)
+                        // A label hides its icon from assistive technologies.
+                        .accessibilityHidden(false)
                 case .bullet:
                     marker
+                        .accessibilityHidden(true)
             }
         }
         #if os(visionOS)
