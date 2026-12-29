@@ -31,6 +31,18 @@ final class ImageLoadingPolicyTests: XCTestCase {
         XCTAssertFalse(policy.allows(try XCTUnwrap(URL(string: "data:image/png;base64,AA=="))))
     }
 
+    func testAllowingHostsMatchesInternationalHostsInUnicodeAndEncodedForm() throws {
+        for host in ["bücher.example", "BÜCHER.example", "xn--bcher-kva.example"] {
+            let policy = ImageLoadingPolicy.allowing(schemes: ["https"], hosts: [host])
+            for source in ["https://bücher.example/a.png", "https://b%C3%BCcher.example/a.png", "https://XN--bcher-kva.example/a.png"] {
+                XCTAssertTrue(policy.allows(try XCTUnwrap(URL(string: source))), "\(host) matches \(source)")
+            }
+            XCTAssertFalse(policy.allows(try XCTUnwrap(URL(string: "https://bucher.example/a.png"))), host)
+        }
+        let withPort = ImageLoadingPolicy.allowing(schemes: ["https"], hosts: ["bücher.example:8080"])
+        XCTAssertFalse(withPort.allows(try XCTUnwrap(URL(string: "https://bücher.example/a.png"))), "A port is not part of a host")
+    }
+
     func testPolicyDecidesOnTheResolvedURLOfRelativeSources() throws {
         let base = try XCTUnwrap(URL(string: "https://images.example.com/docs/"))
         let policy = ImageLoadingPolicy.allowing(schemes: ["https"], hosts: ["images.example.com"])

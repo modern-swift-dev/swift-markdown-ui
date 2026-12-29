@@ -31,8 +31,9 @@ internal import MarkdownUICore
 
         private final class CachedImage {
             let resource: Resource
-            let redirects: [URL]
-            init(_ resource: Resource, redirects: [URL]) {
+            /// The redirects the image was downloaded through.
+            let redirects: Set<URL>
+            init(_ resource: Resource, redirects: Set<URL>) {
                 self.resource = resource
                 self.redirects = redirects
             }
@@ -41,7 +42,8 @@ internal import MarkdownUICore
         private struct Job {
             let url: URL
             /// The stale image a conditional request may confirm.
-            let revalidating: Resource?
+            let revalidating: CachedImage?
+            let caching: ImageHTTP.Caching
             var waiters: [UUID: CheckedContinuation<MarkdownEditorPlatformImage, any Error>]
             let rules: ImageRequestRules
         }
@@ -55,7 +57,7 @@ internal import MarkdownUICore
         /// and entries with validators stay cached for conditional requests until NSCache evicts them.
         private var expiringURLs: Set<URL> = []
         private var expirationTask: Task<Void, Never>?
-        private let load: @MainActor (URL, ImageHTTP.Validators?) async throws -> LoadResult
+        private let load: @MainActor (URL, ImageHTTP.Caching) async throws -> LoadResult
         private var jobs: [UUID: Job] = [:]
         private var jobForURL: [URL: UUID] = [:]
         private var pending: [UUID] = []
@@ -81,9 +83,9 @@ internal import MarkdownUICore
             },
             fetch: @escaping Fetch = { try await ImageHTTP.fetch($0, session: MarkdownEditorImageLoader.session) }
         ) {
-            self.init(maximumCacheCost: maximumCacheCost, now: now, sleepUntil: sleepUntil, loadResult: { url, validators in
+            self.init(maximumCacheCost: maximumCacheCost, now: now, sleepUntil: sleepUntil, loadResult: { url, caching in
                 try await MarkdownEditorImageLoader.load(
-                    url, validators: validators, maximumPixelSize: MarkdownEditorImageLoader.maximumPixelSize(), fetch: fetch
+                    url, caching: caching, maximumPixelSize: MarkdownEditorImageLoader.maximumPixelSize(), fetch: fetch
                 )
             })
         }
@@ -106,7 +108,7 @@ internal import MarkdownUICore
             maximumCacheCost: Int,
             now: @escaping @MainActor () -> Date,
             sleepUntil: @escaping @MainActor (Date) async throws -> Void,
-            loadResult load: @escaping @MainActor (URL, ImageHTTP.Validators?) async throws -> LoadResult
+            loadResult load: @escaping @MainActor (URL, ImageHTTP.Caching) async throws -> LoadResult
         ) {
             precondition(maximumCacheCost >= 0)
             self.maximumCacheCost = maximumCacheCost
@@ -124,21 +126,11 @@ internal import MarkdownUICore
         /// - Parameter rule: The rule redirects must follow. The caller checks the image's own URL.
         func image(for url: URL, rule: ImageURLRule = .current) async throws -> MarkdownEditorPlatformImage {
             try Task.checkCancellation()
-            var revalidating: Resource?
-            if let cached = cache.object(forKey: url as NSURL) {
+            if let cached = cache.object(forKey: url as NSURL), let expiration = cached.resource.expiration, expiration > now() {
                 guard cached.redirects.allSatisfy(rule.allows) else {
                     throw ImageHTTP.blockedRedirect
                 }
-                let resource = cached.resource
-                if let expiration = resource.expiration, expiration > now() {
-                    return resource.image
-                }
-                if resource.validators != nil {
-                    // Keep the stale image so a 304 response can reuse it without decoding.
-                    revalidating = resource
-                } else {
-                    removeCachedImage(for: url)
-                }
+                return cached.resource.image
             }
             let waiterID = UUID()
             return try await withTaskCancellationHandler {
@@ -148,23 +140,45 @@ internal import MarkdownUICore
                         continuation.resume(throwing: CancellationError())
                         return
                     }
-                    if let jobID = jobForURL[url] {
-                        jobs[jobID]?.waiters[waiterID] = continuation
-                        jobs[jobID]?.rules.add(rule, for: waiterID)
-                    } else {
-                        let jobID = UUID()
-                        let rules = ImageRequestRules()
-                        rules.add(rule, for: waiterID)
-                        jobs[jobID] = Job(url: url, revalidating: revalidating, waiters: [waiterID: continuation], rules: rules)
-                        jobForURL[url] = jobID
-                        pending.append(jobID)
-                        pendingLoadCount += 1
-                        startPendingLoads()
-                    }
+                    enqueue(continuation, for: waiterID, url: url, rule: rule)
+                    startPendingLoads()
                 }
             } onCancel: {
                 Task { @MainActor in self.cancel(waiterID: waiterID, url: url) }
             }
+        }
+
+        /// Joins the request for an image, or queues a new one.
+        private func enqueue(
+            _ continuation: CheckedContinuation<MarkdownEditorPlatformImage, any Error>, for waiterID: UUID, url: URL, rule: ImageURLRule
+        ) {
+            if let jobID = jobForURL[url] {
+                jobs[jobID]?.waiters[waiterID] = continuation
+                jobs[jobID]?.rules.add(rule, for: waiterID)
+                return
+            }
+            let jobID = UUID()
+            let rules = ImageRequestRules()
+            rules.add(rule, for: waiterID)
+            let (stale, caching) = staleImage(for: url, rule: rule)
+            jobs[jobID] = Job(url: url, revalidating: stale, caching: caching, waiters: [waiterID: continuation], rules: rules)
+            jobForURL[url] = jobID
+            pending.append(jobID)
+            pendingLoadCount += 1
+        }
+
+        /// Returns the stale image that a conditional request may confirm, so a 304 response can reuse it without decoding.
+        private func staleImage(for url: URL, rule: ImageURLRule) -> (image: CachedImage?, caching: ImageHTTP.Caching) {
+            guard let cached = cache.object(forKey: url as NSURL) else {
+                return (nil, .useStoredResponse)
+            }
+            // The server may have stopped redirecting to a URL that the rule blocks, so ask it for the whole image.
+            let isAllowed = cached.redirects.allSatisfy(rule.allows)
+            guard let validators = cached.resource.validators else {
+                removeCachedImage(for: url)
+                return (nil, isAllowed ? .useStoredResponse : .reload)
+            }
+            return isAllowed ? (cached, .revalidate(validators)) : (nil, .reload)
         }
 
         private func cancel(waiterID: UUID, url: URL) {
@@ -200,7 +214,7 @@ internal import MarkdownUICore
                     do {
                         try Task.checkCancellation()
                         let loaded = try await ImageURLRule.$current.withValue(job.rules.redirectRule) {
-                            try await load(job.url, job.revalidating?.validators)
+                            try await load(job.url, job.caching)
                         }
                         try Task.checkCancellation()
                         result = .success(loaded)
@@ -229,6 +243,7 @@ internal import MarkdownUICore
             running.removeValue(forKey: jobID)
             if let job = jobs.removeValue(forKey: jobID) {
                 jobForURL.removeValue(forKey: job.url)
+                var reusedRedirects: Set<URL> = []
                 let image: Result<MarkdownEditorPlatformImage, any Error> = result.flatMap { result in
                     switch result {
                         case let .loaded(resource):
@@ -238,22 +253,33 @@ internal import MarkdownUICore
                             guard let stale = job.revalidating else {
                                 return .failure(URLError(.badServerResponse))
                             }
+                            reusedRedirects = stale.redirects
                             insert(
-                                Resource(image: stale.image, cost: stale.cost, expiration: expiration, validators: validators),
-                                redirects: job.rules.redirects, for: job.url
+                                Resource(
+                                    image: stale.resource.image, cost: stale.resource.cost, expiration: expiration, validators: validators
+                                ),
+                                redirects: job.rules.redirects.union(reusedRedirects), for: job.url
                             )
-                            return .success(stale.image)
+                            return .success(stale.resource.image)
                     }
                 }
+                let hasFailed = (try? image.get()) == nil
                 for (waiterID, continuation) in job.waiters {
-                    continuation.resume(with: job.rules.allowsRedirects(for: waiterID) ? image : .failure(ImageHTTP.blockedRedirect))
+                    switch job.rules.delivery(for: waiterID, hasFailed: hasFailed, reusedRedirects: reusedRedirects) {
+                        case .result:
+                            continuation.resume(with: image)
+                        case .blockedRedirect:
+                            continuation.resume(throwing: ImageHTTP.blockedRedirect)
+                        case let .retry(rule):
+                            enqueue(continuation, for: waiterID, url: job.url, rule: rule)
+                    }
                 }
             }
             startPendingLoads()
         }
 
         /// Caches fresh images until they expire and images with validators until NSCache evicts them.
-        private func insert(_ resource: Resource, redirects: [URL], for url: URL) {
+        private func insert(_ resource: Resource, redirects: Set<URL>, for url: URL) {
             // A replacement or an uncacheable response supersedes any stale entry.
             removeCachedImage(for: url)
             let expiration = resource.expiration.flatMap { $0 > now() ? $0 : nil }
@@ -326,11 +352,12 @@ internal import MarkdownUICore
             return Int((max(size.width, size.height) * (scale > 0 ? scale : 3)).rounded(.up))
         }
 
-        /// Downloads and decodes a resource, or revalidates a stale one when validators are given.
+        /// Downloads and decodes a resource, or revalidates a stale one.
         nonisolated static func load(
-            _ url: URL, validators: ImageHTTP.Validators?, maximumPixelSize: Int, fetch: Fetch
+            _ url: URL, caching: ImageHTTP.Caching, maximumPixelSize: Int, fetch: Fetch
         ) async throws -> LoadResult {
-            let request = ImageHTTP.request(for: url, validators: validators)
+            let request = ImageHTTP.request(for: url, caching: caching)
+            let validators = caching.validators
             let (data, response) = try await fetch(request)
             try Task.checkCancellation()
             let httpResponse = response as? HTTPURLResponse

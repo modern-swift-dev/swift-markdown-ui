@@ -38,8 +38,9 @@ public struct ImageLoadingPolicy: Sendable {
 
     /// A policy that allows image URLs with one of the given schemes and, optionally, hosts.
     ///
-    /// Schemes and hosts are compared case-insensitively. URLs without a scheme, such as a relative
-    /// path without a base URL, are blocked.
+    /// Schemes and hosts are compared case-insensitively. An international host matches in both its Unicode
+    /// form, like `bücher.example`, and its encoded form, `xn--bcher-kva.example`. URLs without a scheme,
+    /// such as a relative path without a base URL, are blocked.
     ///
     /// - Parameters:
     ///   - schemes: The allowed URL schemes, such as `"https"`, `"file"` or `"data"`.

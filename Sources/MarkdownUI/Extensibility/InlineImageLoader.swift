@@ -56,7 +56,8 @@ actor InlineImageLoader {
     private struct Job {
         let key: Key
         /// The stale image a conditional request may confirm.
-        let revalidating: (image: Decoded, validators: ImageHTTP.Validators)?
+        let revalidating: CachedImage?
+        let caching: ImageHTTP.Caching
         var waiters: [UUID: CheckedContinuation<Decoded, any Error>]
         let rules: ImageRequestRules
     }
@@ -64,7 +65,8 @@ actor InlineImageLoader {
     private struct CachedImage {
         let image: Decoded
         let cost: Int
-        let redirects: [URL]
+        /// The redirects the image was downloaded through.
+        let redirects: Set<URL>
         /// `nil` once stale; stale entries are kept only when they have validators.
         var expiration: Date?
         var validators: ImageHTTP.Validators?
@@ -84,7 +86,7 @@ actor InlineImageLoader {
     private var scheduledExpiration: Date?
     private var expirationGeneration: UInt64 = 0
     private var memoryPressureObserver: MemoryPressureObserver?
-    private let load: @Sendable (Key, ImageHTTP.Validators?) async throws -> LoadResult
+    private let load: @Sendable (Key, ImageHTTP.Caching) async throws -> LoadResult
     private let decode: Decode
     private var jobs: [UUID: Job] = [:]
     private var jobForKey: [Key: UUID] = [:]
@@ -124,8 +126,8 @@ actor InlineImageLoader {
             maximumCacheCount: maximumCacheCount,
             now: now,
             sleepUntil: sleepUntil,
-            loadResult: { key, validators in
-                try await Self.load(key, validators: validators, fetch: fetch, now: now)
+            loadResult: { key, caching in
+                try await Self.load(key, caching: caching, fetch: fetch, now: now)
             },
             decode: decode
         )
@@ -161,7 +163,7 @@ actor InlineImageLoader {
         maximumCacheCount: Int,
         now: @escaping @Sendable () -> Date,
         sleepUntil: @escaping @Sendable (Date) async throws -> Void,
-        loadResult: @escaping @Sendable (Key, ImageHTTP.Validators?) async throws -> LoadResult,
+        loadResult: @escaping @Sendable (Key, ImageHTTP.Caching) async throws -> LoadResult,
         decode: @escaping Decode
     ) {
         precondition(maximumConcurrentLoads > 0 && maximumConcurrentDecodes > 0)
@@ -183,24 +185,12 @@ actor InlineImageLoader {
     /// - Parameter rule: The rule redirects must follow. The caller checks the image's own URL.
     func image(for key: Key, rule: ImageURLRule = .current) async throws -> Decoded {
         try Task.checkCancellation()
-        var revalidating: (image: Decoded, validators: ImageHTTP.Validators)?
-        if let cached = cache[key] {
+        if let cached = cache[key], let expiration = cached.expiration, expiration > now() {
             guard cached.redirects.allSatisfy(rule.allows) else {
                 throw ImageHTTP.blockedRedirect
             }
-            if let expiration = cached.expiration, expiration > now() {
-                markRecentlyUsed(key)
-                return cached.image
-            }
-            if let validators = cached.validators {
-                // Keep the stale image so a 304 response can reuse it without decoding.
-                cache[key]?.expiration = nil
-                markRecentlyUsed(key)
-                revalidating = (cached.image, validators)
-            } else {
-                removeCachedImage(for: key)
-                scheduleExpiration()
-            }
+            markRecentlyUsed(key)
+            return cached.image
         }
         let waiterID = UUID()
         return try await withTaskCancellationHandler {
@@ -210,23 +200,48 @@ actor InlineImageLoader {
                     continuation.resume(throwing: CancellationError())
                     return
                 }
-                if let jobID = jobForKey[key] {
-                    jobs[jobID]?.waiters[waiterID] = continuation
-                    jobs[jobID]?.rules.add(rule, for: waiterID)
-                } else {
-                    let jobID = UUID()
-                    let rules = ImageRequestRules()
-                    rules.add(rule, for: waiterID)
-                    jobs[jobID] = Job(key: key, revalidating: revalidating, waiters: [waiterID: continuation], rules: rules)
-                    jobForKey[key] = jobID
-                    pending.append(jobID)
-                    pendingLoadCount += 1
-                    startPendingLoads()
-                }
+                enqueue(continuation, for: waiterID, key: key, rule: rule)
+                startPendingLoads()
             }
         } onCancel: {
             Task { await self.cancel(waiterID: waiterID, key: key) }
         }
+    }
+
+    /// Joins the request for an image, or queues a new one.
+    private func enqueue(
+        _ continuation: CheckedContinuation<Decoded, any Error>, for waiterID: UUID, key: Key, rule: ImageURLRule
+    ) {
+        if let jobID = jobForKey[key] {
+            jobs[jobID]?.waiters[waiterID] = continuation
+            jobs[jobID]?.rules.add(rule, for: waiterID)
+            return
+        }
+        let jobID = UUID()
+        let rules = ImageRequestRules()
+        rules.add(rule, for: waiterID)
+        let (stale, caching) = staleImage(for: key, rule: rule)
+        jobs[jobID] = Job(key: key, revalidating: stale, caching: caching, waiters: [waiterID: continuation], rules: rules)
+        jobForKey[key] = jobID
+        pending.append(jobID)
+        pendingLoadCount += 1
+    }
+
+    /// Returns the stale image that a conditional request may confirm, so a 304 response can reuse it without decoding.
+    private func staleImage(for key: Key, rule: ImageURLRule) -> (image: CachedImage?, caching: ImageHTTP.Caching) {
+        guard let cached = cache[key] else {
+            return (nil, .useStoredResponse)
+        }
+        // The server may have stopped redirecting to a URL that the rule blocks, so ask it for the whole image.
+        let isAllowed = cached.redirects.allSatisfy(rule.allows)
+        guard let validators = cached.validators else {
+            removeCachedImage(for: key)
+            scheduleExpiration()
+            return (nil, isAllowed ? .useStoredResponse : .reload)
+        }
+        cache[key]?.expiration = nil
+        markRecentlyUsed(key)
+        return isAllowed ? (cached, .revalidate(validators)) : (nil, .reload)
     }
 
     private func cancel(waiterID: UUID, key: Key) {
@@ -259,14 +274,13 @@ actor InlineImageLoader {
             downloadCount += 1
             let load = self.load
             let decode = self.decode
-            let validators = job.revalidating?.validators
             running[jobID] = Task.detached {
                 var downloading = true
                 let result: Result<LoadResult, any Error>
                 do {
                     try Task.checkCancellation()
                     var image = try await ImageURLRule.$current.withValue(job.rules.redirectRule) {
-                        try await load(job.key, validators)
+                        try await load(job.key, job.caching)
                     }
                     if case let .downloaded(data, expiration, validators) = image {
                         // Let other downloads start while this body waits to be decoded.
@@ -354,6 +368,7 @@ actor InlineImageLoader {
         }
         if let job = jobs.removeValue(forKey: jobID) {
             jobForKey.removeValue(forKey: job.key)
+            var reusedRedirects: Set<URL> = []
             let image: Result<Decoded, any Error> = result.flatMap { result in
                 switch result {
                     case let .loaded(resource):
@@ -365,23 +380,33 @@ actor InlineImageLoader {
                     case .downloaded:
                         preconditionFailure("Downloaded bodies are decoded before the job finishes")
                     case let .notModified(expiration, validators):
-                        guard let revalidated = job.revalidating?.image else {
+                        guard let revalidated = job.revalidating else {
                             return .failure(URLError(.badServerResponse))
                         }
+                        reusedRedirects = revalidated.redirects
                         insert(
-                            revalidated, expiration: expiration, validators: validators,
-                            redirects: job.rules.redirects, for: job.key
+                            revalidated.image, expiration: expiration, validators: validators,
+                            redirects: job.rules.redirects.union(reusedRedirects), for: job.key
                         )
-                        return .success(revalidated)
+                        return .success(revalidated.image)
                     case .revalidationFailed:
-                        guard let stale = job.revalidating?.image else {
+                        guard let stale = job.revalidating else {
                             return .failure(URLError(.badServerResponse))
                         }
-                        return .success(stale)
+                        reusedRedirects = stale.redirects
+                        return .success(stale.image)
                 }
             }
+            let hasFailed = (try? image.get()) == nil
             for (waiterID, continuation) in job.waiters {
-                continuation.resume(with: job.rules.allowsRedirects(for: waiterID) ? image : .failure(ImageHTTP.blockedRedirect))
+                switch job.rules.delivery(for: waiterID, hasFailed: hasFailed, reusedRedirects: reusedRedirects) {
+                    case .result:
+                        continuation.resume(with: image)
+                    case .blockedRedirect:
+                        continuation.resume(throwing: ImageHTTP.blockedRedirect)
+                    case let .retry(rule):
+                        enqueue(continuation, for: waiterID, key: job.key, rule: rule)
+                }
             }
         }
         startPendingLoads()
@@ -389,7 +414,7 @@ actor InlineImageLoader {
 
     /// Caches fresh images until they expire and images with validators until they are evicted.
     private func insert(
-        _ decoded: Decoded, expiration: Date?, validators: ImageHTTP.Validators?, redirects: [URL], for key: Key
+        _ decoded: Decoded, expiration: Date?, validators: ImageHTTP.Validators?, redirects: Set<URL>, for key: Key
     ) {
         // A replacement or an uncacheable response supersedes any stale entry.
         removeCachedImage(for: key)
@@ -514,11 +539,12 @@ actor InlineImageLoader {
         scheduleExpiration()
     }
 
-    /// Downloads and decodes a resource, or revalidates a stale one when validators are given.
+    /// Downloads and decodes a resource, or revalidates a stale one.
     static func load(
-        _ key: Key, validators: ImageHTTP.Validators?, fetch: Fetch, now: () -> Date
+        _ key: Key, caching: ImageHTTP.Caching, fetch: Fetch, now: () -> Date
     ) async throws -> LoadResult {
-        let request = ImageHTTP.request(for: key.url, validators: validators)
+        let request = ImageHTTP.request(for: key.url, caching: caching)
+        let validators = caching.validators
         let data: Data
         let response: URLResponse
         do {

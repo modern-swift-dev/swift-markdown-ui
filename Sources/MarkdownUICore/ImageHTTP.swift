@@ -36,12 +36,36 @@ package enum ImageHTTP {
         return URLSession(configuration: configuration)
     }
 
-    /// Creates a request, conditional on the image having changed when validators are given.
-    package static func request(for url: URL, validators: Validators?) -> URLRequest {
+    /// How a request uses responses stored from earlier requests.
+    package enum Caching: Sendable {
+        /// The session's HTTP cache may answer.
+        case useStoredResponse
+        /// The server is asked for the whole image, for example to check a redirect again.
+        case reload
+        /// The server is asked whether a decoded image is still current.
+        case revalidate(Validators)
+
+        package var validators: Validators? {
+            if case let .revalidate(validators) = self {
+                validators
+            } else {
+                nil
+            }
+        }
+    }
+
+    /// Creates a request for an image.
+    package static func request(for url: URL, caching: Caching) -> URLRequest {
         var request = URLRequest(url: url)
-        if let validators {
-            // Ask the server itself so URLCache can't turn its 304 into a stored 200 body.
-            request.cachePolicy = .reloadIgnoringLocalCacheData
+        switch caching {
+            case .useStoredResponse:
+                break
+            case .reload,
+                 .revalidate:
+                // Keeps URLCache from repeating a stored redirect, or turning a 304 into a stored 200 body.
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+        }
+        if let validators = caching.validators {
             if let entityTag = validators.entityTag {
                 request.setValue(entityTag, forHTTPHeaderField: "If-None-Match")
             }
