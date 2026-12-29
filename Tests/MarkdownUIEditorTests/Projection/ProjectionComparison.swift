@@ -127,6 +127,21 @@ import XCTest
         }
     }
 
+    /// Each line of the text, after the list marker TextKit adds to it.
+    static func drawnLines(of text: NSAttributedString) -> [String] {
+        let content = NSTextContentStorage()
+        content.attributedString = text
+        var lines: [String] = []
+        content.enumerateTextElements(from: content.documentRange.location) { element in
+            if let line = (element as? NSTextParagraph)?.attributedString.string {
+                // TextKit puts tabs around the marker.
+                lines.append(line.split(separator: "\t").joined(separator: " ").trimmingCharacters(in: .newlines))
+            }
+            return true
+        }
+        return lines
+    }
+
     /// Maximal runs of normalized attributes.
     static func runs(of text: NSAttributedString) -> [(range: NSRange, attributes: NSDictionary)] {
         var textLists: [ObjectIdentifier] = []

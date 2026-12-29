@@ -37,16 +37,30 @@ import QuartzCore
             }
         }
 
-        func update(textRect: CGRect, checked: Bool, color: CGColor, theme: MarkdownEditorTheme) {
+        /// Where a task's text starts, which its checkbox is placed beside.
+        struct Anchor {
+            /// The start of the text's first line.
+            var textRect: CGRect
+            /// The right edge of the first line of right-to-left text, which can start with digits at its left edge.
+            var rightToLeftEdge: CGFloat?
+
+            /// The space for the checkbox beside the text.
+            @MainActor func gutter(theme: MarkdownEditorTheme) -> CGRect {
+                let width = Metrics(theme: theme).gutterWidth
+                return CGRect(x: rightToLeftEdge ?? textRect.minX - width, y: textRect.midY - width / 2, width: width, height: width)
+            }
+        }
+
+        func update(anchor: Anchor, checked: Bool, color: CGColor, theme: MarkdownEditorTheme) {
             if shapeConfiguration == nil {
                 actions = ["position": NSNull(), "bounds": NSNull(), "path": NSNull(), "strokeColor": NSNull()]
                 fillColor = nil
                 lineCap = .round
                 lineJoin = .round
             }
-            let metrics = Metrics(theme: theme)
-            let size = metrics.boxSize
-            frame = CGRect(x: textRect.minX - metrics.gutterWidth + (metrics.gutterWidth - size) / 2, y: textRect.midY - size / 2, width: size, height: size)
+            let size = Metrics(theme: theme).boxSize
+            let gutter = anchor.gutter(theme: theme)
+            frame = CGRect(x: gutter.midX - size / 2, y: gutter.midY - size / 2, width: size, height: size)
             strokeColor = color
             let configuration = ShapeConfiguration(size: size, checked: checked)
             guard shapeConfiguration != configuration else {
@@ -63,11 +77,6 @@ import QuartzCore
             }
             path = shape
             lineWidth = 2 * scale
-        }
-
-        static func hitBounds(textRect: CGRect, theme: MarkdownEditorTheme) -> CGRect {
-            let size = Metrics(theme: theme).gutterWidth
-            return CGRect(x: textRect.minX - size, y: textRect.midY - size / 2, width: size, height: size)
         }
     }
 #endif

@@ -2,6 +2,12 @@
     @testable import MarkdownUIEditor
     import XCTest
 
+    #if canImport(UIKit)
+        import UIKit
+    #else
+        import AppKit
+    #endif
+
     /// Deleting lines, Return, Tab and Shift-Tab around headings and list items.
     @MainActor final class MarkdownHeadingAndListEditingTests: XCTestCase {
         func testTextTypedIntoAnEmptyQuoteIsKept() {
@@ -274,6 +280,112 @@
                 XCTAssertEqual(editor.projectedText, text, source)
                 XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
                 XCTAssertEqual(editor.selectedRange, NSRange(location: caret, length: 0), source)
+            }
+        }
+
+        func testEditingLinesInAnItemKeepsOneMarker() {
+            let cases: [(name: String, source: String, selection: NSRange, edit: (MarkdownTextView) -> Void, expected: String)] = [
+                ("Return in code", "1. ```\n   l1\n   ```\n2. b", NSRange(location: 2, length: 0), { $0.pressReturn(); $0.type("x") }, "1. ```\n   l1\n   x\n   ```\n2. b"),
+                ("Return at the start of code", "- ```\n  l1\n  ```\n- b", NSRange(location: 0, length: 0), { $0.pressReturn() }, "- ```\n\n  l1\n  ```\n- b"),
+                ("deleted first code line", "- ```\n  l1\n  l2\n  ```\n- b", NSRange(location: 0, length: 3), { $0.pressBackspace() }, "- ```\n  l2\n  ```\n- b"),
+                ("deleted first line", "- a\n\n  - one\n    soft\n- b", NSRange(location: 2, length: 4), { $0.pressBackspace() }, "- a\n\n  - soft\n- b"),
+                ("replaced line break", "1. one\n   soft\n2. b", NSRange(location: 2, length: 3), { $0.type("x") }, "1. onxoft\n2. b"),
+                ("joined lines", "- a\n  b\n\n  c", NSRange(location: 2, length: 0), { $0.pressBackspace() }, "- ab\n\n  c"),
+                ("deleted text of an item", "- a\n- [ ] y\n- z", NSRange(location: 3, length: 0), { $0.pressBackspace() }, "- a\n- [ ] \n- z"),
+                ("composed over a line break", "1. one\n   soft\n2. b", NSRange(location: 0, length: 4), { $0.compose(["n", "に"]); $0.commitComposition("に") }, "1. にsoft\n2. b"),
+                ("typed after a line break", "- one\n  soft\n- b", NSRange(location: 4, length: 0), { $0.type("x") }, "- one\n  xsoft\n- b"),
+                ("typed in a task", "- [x] one\n  soft\n\n  more\n- b", NSRange(location: 4, length: 0), { $0.type("x") }, "- [x] one\n  xsoft\n\n  more\n- b"),
+                ("typed right to left", "- one\n\n  \\\n  two\n- [ ] b", NSRange(location: 4, length: 0), { $0.type("\u{5e9}") }, "- one\n\n  \u{5e9}\\\n  two\n- [ ] b")
+            ]
+            for (name, source, selection, edit, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = selection
+
+                edit(editor)
+
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), name)
+                editor.assertProjectsDocument(name)
+                XCTAssertEqual(lineLayouts(of: editor.markdownTextStorage), lineLayouts(of: projection(of: editor)), name)
+                let caret = editor.selectedRange
+                editor.type("z")
+                XCTAssertEqual(editor.selectedRange.location, caret.location + 1, name)
+                XCTAssertEqual(lineLayouts(of: editor.markdownTextStorage), lineLayouts(of: projection(of: editor)), name)
+            }
+        }
+
+        func testEditingTheFirstCharacterKeepsAnItemLinedUp() {
+            #if canImport(UIKit)
+                let large = UIFont.systemFont(ofSize: 40)
+            #else
+                let large = NSFont.systemFont(ofSize: 40)
+            #endif
+            let basic = MarkdownEditorTheme.basic
+            let theme = MarkdownEditorTheme(
+                bodyAttributes: basic.bodyAttributes,
+                headingAttributes: basic.headingAttributes,
+                codeAttributes: [.font: large],
+                sourceAttributes: basic.sourceAttributes,
+                linkAttributes: basic.linkAttributes,
+                objectPlaceholderAttributes: basic.objectPlaceholderAttributes
+            )
+            for source in ["10. `x`y\n    soft\n\n    more\n11. z", "- a\n  10. `x`y\n      soft", "10. - `x`y\n    - z\n11. a", "10. - [ ] `x`y\n    - [ ] z"] {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.editorTheme = theme
+                let start = (editor.markdownTextStorage.string as NSString).range(of: "x").location
+                XCTAssertEqual(lineLayouts(of: editor.markdownTextStorage), lineLayouts(of: projection(of: editor)), source)
+
+                editor.selectedRange = NSRange(location: start + 1, length: 0)
+                editor.pressBackspace()
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: source.replacingOccurrences(of: "`x`", with: "")))
+                XCTAssertEqual(lineLayouts(of: editor.markdownTextStorage), lineLayouts(of: projection(of: editor)), source)
+
+                editor.perform(.toggleInline(.code))
+                editor.type("x")
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: source))
+                XCTAssertEqual(lineLayouts(of: editor.markdownTextStorage), lineLayouts(of: projection(of: editor)), source)
+            }
+        }
+
+        func testTabIndentsAnItemVisibly() throws {
+            for source in ["- a\n- b", "1. a\n2. b", "- [ ] a\n- [ ] b"] {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.frame.size = CGSize(width: 320, height: 480)
+                editor.selectedRange = NSRange(location: 2, length: 0)
+                let before = try textPosition(of: 2, in: editor)
+
+                editor.perform(.indent)
+
+                XCTAssertGreaterThan(try textPosition(of: 2, in: editor), before, source)
+                XCTAssertEqual(try textPosition(of: 0, in: editor), before, source)
+            }
+        }
+
+        /// The left edge of a character in the laid out text.
+        private func textPosition(of offset: Int, in editor: MarkdownTextView) throws -> CGFloat {
+            let manager = try XCTUnwrap(editor.textLayoutManager)
+            let content = try XCTUnwrap(manager.textContentManager)
+            manager.ensureLayout(for: manager.documentRange)
+            let start = try XCTUnwrap(content.location(content.documentRange.location, offsetBy: offset))
+            let end = try XCTUnwrap(content.location(start, offsetBy: 1))
+            var position: CGFloat?
+            try manager.enumerateTextSegments(in: XCTUnwrap(NSTextRange(location: start, end: end)), type: .standard) { _, rect, _, _ in
+                position = rect.minX
+                return false
+            }
+            return try XCTUnwrap(position)
+        }
+
+        private func projection(of editor: MarkdownTextView) -> NSAttributedString {
+            MarkdownProjectionBuilder().build(document: editor.document, theme: editor.editorTheme).attributedString
+        }
+
+        /// The marker, indents and writing direction of each line.
+        private func lineLayouts(of text: NSAttributedString) -> [String] {
+            var offset = 0
+            return ProjectionComparison.drawnLines(of: text).map { line in
+                let style = text.attribute(.paragraphStyle, at: offset, effectiveRange: nil) as? NSParagraphStyle
+                offset = NSMaxRange((text.string as NSString).paragraphRange(for: NSRange(location: offset, length: 0)))
+                return style.map { "\(line) \($0.textLists.count) \($0.firstLineHeadIndent) \($0.headIndent) \($0.baseWritingDirection.rawValue)" } ?? line
             }
         }
 

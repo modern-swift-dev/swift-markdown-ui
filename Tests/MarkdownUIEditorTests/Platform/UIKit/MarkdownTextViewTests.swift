@@ -225,7 +225,7 @@
                 textView.layoutIfNeeded()
                 XCTAssertEqual(firstBox.frame.width, fontSize * 1.2, accuracy: 0.01)
                 let position = try XCTUnwrap(textView.position(from: textView.beginningOfDocument, offset: 0))
-                let target = MarkdownTaskCheckboxLayer.hitBounds(textRect: textView.caretRect(for: position), theme: textView.editorTheme)
+                let target = MarkdownTaskCheckboxLayer.Anchor(textRect: textView.caretRect(for: position)).gutter(theme: textView.editorTheme)
                 XCTAssertGreaterThanOrEqual(target.width, 44)
                 XCTAssertTrue(target.contains(firstBox.frame))
                 XCTAssertEqual(textView.taskMarkerOffset(at: CGPoint(x: target.minX + 1, y: target.midY)), 0)

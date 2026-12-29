@@ -58,6 +58,16 @@ struct EditorNodePath: Hashable, Sendable, CustomStringConvertible {
         return index
     }
 
+    /// Whether the addressed node is in a list item.
+    var isInListItem: Bool {
+        components.contains { component in
+            if case .listItem = component {
+                return true
+            }
+            return false
+        }
+    }
+
     var description: String {
         components.map(\.description).joined(separator: "/")
     }

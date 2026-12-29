@@ -133,7 +133,7 @@
         /// Lays out the text and places a checkbox beside each visible task item.
         override public func layout() {
             super.layout()
-            guard hasAttachedEditingSession, let window else {
+            guard hasAttachedEditingSession, window != nil else {
                 return
             }
             wantsLayer = true
@@ -150,21 +150,18 @@
                 ProjectionUTF16Range(location: 0, length: index.projectionUTF16Length)
             }
             for offset in index.unitStartOffsets(in: visibleRange) {
-                guard let storage = textStorage, offset < storage.length,
-                      let checked = storage.attribute(.markdownEditorTaskChecked, at: offset, effectiveRange: nil) as? NSNumber else {
+                guard let checked = editingSession.taskCheckboxState(atProjectionUTF16Offset: offset),
+                      let anchor = taskCheckboxAnchor(at: offset) else {
                     continue
                 }
-                var actualRange = NSRange()
-                let screenRect = firstRect(forCharacterRange: NSRange(location: offset, length: 0), actualRange: &actualRange)
-                let textRect = convert(window.convertFromScreen(screenRect), from: nil)
                 if count == taskCheckboxLayers.count {
                     let checkbox = MarkdownTaskCheckboxLayer()
                     layer?.addSublayer(checkbox)
                     taskCheckboxLayers.append(checkbox)
                     taskCheckboxElements.append(MarkdownTaskCheckboxAccessibilityElement(textView: self))
                 }
-                taskCheckboxLayers[count].update(textRect: textRect, checked: checked.boolValue, color: taskCheckboxColor, theme: editorTheme)
-                taskCheckboxElements[count].update(offset: offset, checked: checked.boolValue, frame: taskCheckboxLayers[count].frame)
+                taskCheckboxLayers[count].update(anchor: anchor, checked: checked, color: taskCheckboxColor, theme: editorTheme)
+                taskCheckboxElements[count].update(offset: offset, checked: checked, frame: taskCheckboxLayers[count].frame)
                 count += 1
             }
             while taskCheckboxLayers.count > count {
@@ -640,6 +637,30 @@
             }
             controller.onCellEntry?(position, direction)
         }
+
+        func taskMarkerOffset(at point: NSPoint) -> Int? {
+            let offset = characterIndexForInsertion(at: point)
+            guard let range = editingSession.taskItemProjectionRange(containing: offset),
+                  let anchor = taskCheckboxAnchor(at: range.location) else {
+                return nil
+            }
+            return anchor.gutter(theme: editorTheme).contains(point) ? range.location : nil
+        }
+
+        /// Where the text of the task at `offset` starts.
+        private func taskCheckboxAnchor(at offset: Int) -> MarkdownTaskCheckboxLayer.Anchor? {
+            guard let window else {
+                return nil
+            }
+            var actualRange = NSRange()
+            // A caret in an empty last line would be reported at the left edge, without the line's indent.
+            let screenRect = firstRect(forCharacterRange: NSRange(location: offset, length: 1), actualRange: &actualRange)
+            let textWidth = textContainer.map { $0.size.width - $0.lineFragmentPadding } ?? bounds.width
+            return MarkdownTaskCheckboxLayer.Anchor(
+                textRect: convert(window.convertFromScreen(screenRect), from: nil),
+                rightToLeftEdge: editingSession.rightToLeftIndent(at: offset).map { textContainerOrigin.x + textWidth - $0 }
+            )
+        }
     }
 
     private extension MarkdownTextView {
@@ -648,22 +669,6 @@
         var handlesEditorShortcuts: Bool {
             attachEditingSessionIfNeeded()
             return editingSession.acceptsEditorShortcuts
-        }
-
-        func taskMarkerOffset(at point: NSPoint) -> Int? {
-            let offset = characterIndexForInsertion(at: point)
-            guard let range = editingSession.taskItemProjectionRange(containing: offset),
-                  let window else {
-                return nil
-            }
-            var actualRange = NSRange()
-            let textRectOnScreen = firstRect(
-                forCharacterRange: NSRange(location: range.location, length: min(1, range.length)),
-                actualRange: &actualRange
-            )
-            let textRect = convert(window.convertFromScreen(textRectOnScreen), from: nil)
-            let markerBounds = MarkdownTaskCheckboxLayer.hitBounds(textRect: textRect, theme: editorTheme)
-            return markerBounds.contains(point) ? range.location : nil
         }
 
         func attachEditingSessionIfNeeded() {

@@ -8,6 +8,8 @@ Ordinary typing reconciles only the affected projection unit. The editor reuses 
 
 Deleting a whole line leaves the next line's heading level, list and checkbox alone. When text joins the line before it, it takes that line's style, and an item's nested items move with its text. Return at the start of a heading moves the heading down.
 
+A list item has one marker or checkbox, on its first line. Its other lines and blocks line up with its text, all items of a list line up beside its widest marker, and each nested level is indented further. Checkboxes are on the right of right-to-left text. An item that starts with a nested item, such as `1. - text`, shows both markers on that line. After a marker wider than one list indent, such as `1000.` or two markers, TextKit starts wrapped lines further out than the text.
+
 Typing, commands, table changes, paste, and structural deletion are undo steps in the text view's `undoManager`, which body text and table cells share. On macOS that is the window's undo manager. On iOS, Mac Catalyst, and visionOS each editor has its own.
 
 Activating a link to a heading in the same document, such as `[Greeting](#hello-world)`, scrolls to that heading. Heading anchors follow GitHub's rules, with `-1`, `-2`, … appended to repeated headings. Other links keep the platform's default behavior.

@@ -26,6 +26,10 @@ import Foundation
             var attributes = typingAttributes(ofTextAt: index, in: textStorage)
             if index < clampedOffset {
                 removeSemanticsEnding(at: clampedOffset, from: &attributes, in: textStorage)
+                if clampedOffset < textStorage.length, (textStorage.string as NSString).character(at: index) == 0x0A {
+                    // A new line has its own list marker, indent and direction.
+                    attributes[.paragraphStyle] = textStorage.attribute(.paragraphStyle, at: clampedOffset, effectiveRange: nil)
+                }
             }
             return attributes
         }
@@ -37,6 +41,42 @@ import Foundation
             attributes.removeValue(forKey: .markdownEditorNodeID)
             attributes.removeValue(forKey: .markdownEditorObjectKind)
             return attributes
+        }
+
+        /// How far the text at `offset` starts from the right edge, or nil when its line isn't right-to-left text
+        /// in a list or quote.
+        func rightToLeftIndent(at offset: Int) -> CGFloat? {
+            guard let storage = bridge?.markdownTextStorage, offset < storage.length,
+                  let style = storage.attribute(.paragraphStyle, at: offset, effectiveRange: nil) as? NSParagraphStyle,
+                  style.baseWritingDirection == .rightToLeft else {
+                return nil
+            }
+            return style.headIndent
+        }
+
+        /// Whether native edits left lines of these leaves with a list marker, indent or writing direction that
+        /// they don't have in a fresh projection, such as a new line of code in a list item.
+        func linesNeedRendering(at paths: [EditorNodePath]) -> Bool {
+            paths.contains { path in
+                projection.index.unit(at: path).map(linesNeedRendering) ?? false
+            }
+        }
+
+        private func linesNeedRendering(in unit: ProjectionUnit) -> Bool {
+            let range = unit.projectionRange.nsRange
+            // Only leaves in lists and quotes have paragraph styles.
+            guard unit.path.components.count > 1, let storage = bridge?.markdownTextStorage, NSMaxRange(range) <= storage.length else {
+                return false
+            }
+            // Edits never replace the last line break, so it keeps the leaf's own attributes.
+            let marker = storage.attribute(.markdownEditorItemStart, at: NSMaxRange(range) - 1, effectiveRange: nil) as? String
+            guard marker == storage.attribute(.markdownEditorItemStart, at: range.location, effectiveRange: nil) as? String else {
+                return true
+            }
+            return storage.lines(ofLeaf: range, marker: marker ?? "").contains { line in
+                let style = storage.attribute(.paragraphStyle, at: line.range.location, effectiveRange: nil) as? NSParagraphStyle
+                return style?.markerLevels != line.markerLevels || (style?.baseWritingDirection == .rightToLeft) != line.isRightToLeft
+            }
         }
 
         /// Text typed right after a link or inline HTML is plain text, while other

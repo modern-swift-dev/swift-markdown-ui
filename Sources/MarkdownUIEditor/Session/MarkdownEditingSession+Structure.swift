@@ -268,6 +268,36 @@ import Foundation
             return true
         }
 
+        /// Whether an edit inside a list item's leaf adds, joins or empties lines. UIKit's own list handling
+        /// adds spaces to the text then, so the session makes these edits instead.
+        func changesListItemLines(in range: NSRange, with replacement: String, unit: ProjectionUnit) -> Bool {
+            guard unit.path.isInListItem, NSMaxRange(range) < unit.projectionRange.upperBound, let bridge else {
+                return false
+            }
+            let text = bridge.markdownTextStorage.string as NSString
+            let emptiesLine = replacement.isEmpty && text.paragraphRange(for: range) == NSRange(location: range.location, length: range.length + 1)
+            return emptiesLine || replacement.contains("\n") || text.substring(with: range).contains("\n")
+        }
+
+        /// Replaces text inside one leaf as one undo step.
+        func replaceText(in range: NSRange, of unit: ProjectionUnit, with insertion: NSAttributedString) -> Bool {
+            guard let bridge, let block = leafBlock(at: unit.path) else {
+                return false
+            }
+            let start = unit.projectionRange.location
+            let content = NSMutableAttributedString(attributedString: bridge.markdownTextStorage.attributedSubstring(
+                from: NSRange(location: start, length: unit.projectionRange.length - 1)
+            ))
+            content.replaceCharacters(in: NSRange(location: range.location - start, length: range.length), with: insertion)
+            guard let edited = replacingRichContent(in: block, with: content), let replacement = replacingBlock(at: unit.path, with: edited) else {
+                return false
+            }
+            applyStructuralReplacement(replacement) {
+                NSRange(location: range.location + insertion.length, length: 0)
+            }
+            return true
+        }
+
         /// Whether a range includes all of a leaf's content, so an edit replaces the leaf as a whole.
         func covers(_ range: NSRange, _ unit: ProjectionUnit) -> Bool {
             range.location <= unit.projectionRange.location

@@ -186,9 +186,8 @@
             taskCheckboxPlacementCount += 1
             var count = 0
             for offset in index.unitStartOffsets(in: visibleRange) {
-                guard offset < textStorage.length,
-                      let checked = textStorage.attribute(.markdownEditorTaskChecked, at: offset, effectiveRange: nil) as? NSNumber,
-                      let position = position(from: beginningOfDocument, offset: offset) else {
+                guard let checked = editingSession.taskCheckboxState(atProjectionUTF16Offset: offset),
+                      let anchor = taskCheckboxAnchor(at: offset) else {
                     continue
                 }
                 if count == taskCheckboxLayers.count {
@@ -199,8 +198,8 @@
                     addSubview(view)
                     taskCheckboxViews.append(view)
                 }
-                taskCheckboxLayers[count].update(textRect: caretRect(for: position), checked: checked.boolValue, color: color, theme: editingSession.theme)
-                taskCheckboxViews[count].update(offset: offset, checked: checked.boolValue, frame: taskCheckboxLayers[count].frame)
+                taskCheckboxLayers[count].update(anchor: anchor, checked: checked, color: color, theme: editingSession.theme)
+                taskCheckboxViews[count].update(offset: offset, checked: checked, frame: taskCheckboxLayers[count].frame)
                 count += 1
             }
             while taskCheckboxLayers.count > count {
@@ -678,12 +677,22 @@
             }
             let offset = self.offset(from: beginningOfDocument, to: position)
             guard let range = editingSession.taskItemProjectionRange(containing: offset),
-                  let start = self.position(from: beginningOfDocument, offset: range.location) else {
+                  let anchor = taskCheckboxAnchor(at: range.location) else {
                 return nil
             }
-            let caret = caretRect(for: start)
-            let markerBounds = MarkdownTaskCheckboxLayer.hitBounds(textRect: caret, theme: editingSession.theme)
-            return markerBounds.contains(point) ? range.location : nil
+            return anchor.gutter(theme: editingSession.theme).contains(point) ? range.location : nil
+        }
+
+        /// Where the text of the task at `offset` starts.
+        private func taskCheckboxAnchor(at offset: Int) -> MarkdownTaskCheckboxLayer.Anchor? {
+            guard let position = position(from: beginningOfDocument, offset: offset) else {
+                return nil
+            }
+            let textWidth = textContainer.size.width - textContainer.lineFragmentPadding
+            return MarkdownTaskCheckboxLayer.Anchor(
+                textRect: caretRect(for: position),
+                rightToLeftEdge: editingSession.rightToLeftIndent(at: offset).map { textContainerInset.left + textWidth - $0 }
+            )
         }
     }
 

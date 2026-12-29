@@ -213,6 +213,171 @@ import XCTest
         XCTAssertEqual(firstTextList.marker(forItemNumber: 4), "4.")
     }
 
+    func testListItemsShowOneMarkerEach() {
+        // Code read from Markdown ends with an empty line.
+        let cases: [(source: String, expected: [String])] = [
+            ("1. one\n   soft\n\n   second\n2. two", ["1. one", "soft", "second", "2. two"]),
+            ("1. one\\\n   hard\n2. two\n3. three", ["1. one", "hard", "2. two", "3. three"]),
+            ("- ```\n  l1\n\n  l2\n  ```\n- b", ["\u{2022} l1", "", "l2", "", "\u{2022} b"]),
+            ("- a\n\n  ```\n  l1\n  l2\n  ```", ["\u{2022} a", "l1", "l2", ""]),
+            ("- > q1\n  > soft\n  >\n  > q2", ["\u{2022} q1", "soft", "q2"]),
+            ("- a\n\n  # Title", ["\u{2022} a", "Title"])
+        ]
+        for (source, expected) in cases {
+            XCTAssertEqual(markers(source), expected, source)
+        }
+    }
+
+    func testNumberingContinuesAfterOtherContentInAnItem() {
+        let cases: [(source: String, expected: [String])] = [
+            ("1. one\n   1. sub\n2. two", ["1. one", "1. sub", "2. two"]),
+            ("4. one\n   - sub\n     - deep\n5. two\n   1. sub\n6. three", ["4. one", "\u{2022} sub", "\u{2022} deep", "5. two", "1. sub", "6. three"]),
+            ("1. one\n   1. sub\n\n      more\n   2. sub\n\n   tail\n2. two\n3. three", ["1. one", "1. sub", "more", "2. sub", "tail", "2. two", "3. three"]),
+            ("4. a\n5. b\n   7. c\n   8. d\n      2. e\n      3. f\n   9. g\n6. h", ["4. a", "5. b", "7. c", "8. d", "2. e", "3. f", "9. g", "6. h"]),
+            ("1. a\n2. b\n\n1) c\n2) d", ["1. a", "2. b", "1. c", "2. d"]),
+            ("1. - sub\n2. two", ["1. \u{2002}\u{2022} sub", "2. two"]),
+            ("1. one\n2. [ ] task\n3. three", ["1. one", "task", "3. three"]),
+            ("> 1. one\n>    1. sub\n> 2. two", ["1. one", "1. sub", "2. two"]),
+            ("99. a\n100. b\n101. c\n     - d\n102. e", ["99. a", "100. b", "101. c", "\u{2022} d", "102. e"]),
+            ("9. a\n10. # T\n11. b", ["9. a", "10. T", "11. b"])
+        ]
+        for (source, expected) in cases {
+            XCTAssertEqual(markers(source), expected, source)
+        }
+    }
+
+    func testAnItemThatStartsWithANestedOneShowsBothMarkers() {
+        let bullet = "\u{2002}\u{2022}"
+        let cases: [(source: String, expected: [String])] = [
+            ("1. - a\n2. - b\n3. d", ["1. \(bullet) a", "2. \(bullet) b", "3. d"]),
+            ("1. - a\n   - b\n\n   c\n2. d", ["1. \(bullet) a", "\u{2022} b", "c", "2. d"]),
+            ("- 4. a\n  5. b\n- c", ["\u{2022} \u{2002}4. a", "5. b", "\u{2022} c"]),
+            ("7. - 1. a\n     2. b\n   - c", ["7. \(bullet) \u{2002}1. a", "2. b", "\u{2022} c"]),
+            ("1. > - a\n   > - b", ["1. \(bullet) a", "\u{2022} b"]),
+            ("1. - [ ] a\n   - [x] b\n2. c", ["1. a", "b", "2. c"])
+        ]
+        for (source, expected) in cases {
+            XCTAssertEqual(markers(source), expected, source)
+        }
+    }
+
+    func testAnItemThatStartsWithANestedOneLinesUpWithTheNextNestedItem() {
+        for size in [13, 17, 28, 53] as [CGFloat] {
+            for marker in ["1.", "10.", "1000.", "-"] {
+                for (nested, next) in [("-", "-"), ("9.", "10."), ("- [ ]", "- [ ]"), ("> -", "> -")] {
+                    for letter in ["a", "\u{5d0}"] {
+                        let indent = String(repeating: " ", count: marker.count + 1)
+                        let markdown = "\(marker) \(nested) \(letter)\n\(indent)\(next) \(letter)\n\n\(indent)\(letter)\n"
+                        let starts = lineStarts(markdown, theme: theme(size: size))
+                        XCTAssertEqual(starts.count, 3, markdown)
+                        XCTAssertEqual(starts[1], starts[0], accuracy: 0.5, "\(markdown) \(size) \(starts)")
+                        XCTAssertLessThan(starts[2], starts[0], "\(markdown) \(size) \(starts)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testEachListLevelIsIndented() throws {
+        for source in ["- a\n  - b\n    - c", "1. a\n   1. b\n      1. c", "- [ ] a\n  - [ ] b\n    - [ ] c", "- a\n  - [ ] b\n    1. c", "- [ ] a\n  - b\n    - [ ] c"] {
+            let text = MarkdownProjectionBuilder().build(document: MarkdownDocument(markdown: source)).attributedString
+            let indents = try [0, 2, 4].map { offset in
+                try XCTUnwrap(text.attribute(.paragraphStyle, at: offset, effectiveRange: nil) as? NSParagraphStyle).headIndent
+            }
+            XCTAssertLessThan(indents[0], indents[1], source)
+            XCTAssertLessThan(indents[1], indents[2], source)
+        }
+    }
+
+    func testFurtherLinesOfAnItemLineUpWithItsText() throws {
+        for source in ["- one\n  two\n\n  three", "- [ ] one\n  two\n\n  three", "- x\n  - one\n    two\n\n    three"] {
+            let text = MarkdownProjectionBuilder().build(document: MarkdownDocument(markdown: source)).attributedString
+            let styles = try ["one", "two", "three"].map { line in
+                try XCTUnwrap(text.attribute(.paragraphStyle, at: (text.string as NSString).range(of: line).location, effectiveRange: nil) as? NSParagraphStyle)
+            }
+            XCTAssertEqual(styles[1].firstLineHeadIndent, styles[0].headIndent, source)
+            XCTAssertEqual(styles[2].firstLineHeadIndent, styles[0].headIndent, source)
+            XCTAssertEqual(styles[2].headIndent, styles[0].headIndent, source)
+        }
+    }
+
+    func testItemsLineUpBesideTheWidestMarkerOfTheirList() {
+        for size in [13, 17, 28, 53] as [CGFloat] {
+            for (first, second) in [("1.", "2."), ("9.", "10."), ("99.", "100."), ("99999.", "100000."), ("-", "-")] {
+                for letter in ["a", "\u{5d0}"] {
+                    let indent = String(repeating: " ", count: second.count + 1)
+                    let markdown = "\(first) \(letter)\n\(second) \(letter)\n\(indent)\(letter)\n\n\(indent)> \(letter)\n\n\(indent)- \(letter)\n"
+                    let starts = lineStarts(markdown, theme: theme(size: size))
+                    XCTAssertEqual(starts.count, 5, markdown)
+                    let message = "\(second) \(letter) \(size) \(starts)"
+                    // Both items and the second line of the last one.
+                    XCTAssertEqual(starts[1], starts[0], accuracy: 0.5, message)
+                    XCTAssertEqual(starts[2], starts[0], accuracy: 0.5, message)
+                    // The quote and the nested item.
+                    XCTAssertGreaterThan(starts[3], starts[0], message)
+                    XCTAssertGreaterThan(starts[4], starts[0], message)
+                }
+            }
+        }
+    }
+
+    func testAnItemWithALargerFirstLineLinesUpWithItsText() {
+        for source in ["10. # Title\n\n    text\n    1. nested", "10. `code` text\\\n    text\n    1. nested"] {
+            let starts = lineStarts(source, theme: theme(size: 13, largeSize: 40))
+            XCTAssertEqual(starts.count, 3, source)
+            XCTAssertEqual(starts[1], starts[0], accuracy: 0.5, "\(source) \(starts)")
+            XCTAssertGreaterThan(starts[2], starts[0], "\(source) \(starts)")
+        }
+    }
+
+    func testItemsLineUpBesideTheWideMarkerOfAHeading() {
+        for source in ["1000. # Title\n1001. b", "9. b\n10. # Title", "9. b\n10. > # Title", "9. b\n10. ```\n    code\n    ```"] {
+            let starts = lineStarts(source, theme: theme(size: 13, largeSize: 40))
+            XCTAssertEqual(starts[1], starts[0], accuracy: 0.5, "\(source) \(starts)")
+        }
+    }
+
+    /// A theme with large headings and code.
+    private func theme(size: CGFloat, largeSize: CGFloat = 40) -> MarkdownEditorTheme {
+        #if canImport(UIKit)
+            let body = UIFont.systemFont(ofSize: size), large = UIFont.systemFont(ofSize: largeSize)
+        #else
+            let body = NSFont.systemFont(ofSize: size), large = NSFont.systemFont(ofSize: largeSize)
+        #endif
+        return MarkdownEditorTheme(
+            bodyAttributes: [.font: body],
+            headingAttributes: Dictionary(uniqueKeysWithValues: MarkdownHeadingLevel.allCases.map { ($0, [.font: large]) }),
+            codeAttributes: [.font: large],
+            sourceAttributes: [.font: body],
+            linkAttributes: [:],
+            objectPlaceholderAttributes: [.font: body]
+        )
+    }
+
+    /// How far the text of each line is from the edge it starts at.
+    private func lineStarts(_ markdown: String, theme: MarkdownEditorTheme) -> [CGFloat] {
+        let width: CGFloat = 1000
+        let content = NSTextContentStorage(), manager = NSTextLayoutManager()
+        content.addTextLayoutManager(manager)
+        manager.textContainer = NSTextContainer(size: CGSize(width: width, height: 0))
+        content.attributedString = MarkdownProjectionBuilder().build(document: MarkdownDocument(markdown: markdown), theme: theme).attributedString
+        var starts: [CGFloat] = []
+        manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: .ensuresLayout) { fragment in
+            manager.enumerateTextSegments(in: fragment.rangeInElement, type: .standard) { _, rect, _, _ in
+                let isRightToLeft = (fragment.textElement as? NSTextParagraph)?.attributedString.string.contains("\u{5d0}") == true
+                starts.append(isRightToLeft ? width - rect.maxX : rect.minX)
+                return false
+            }
+            return true
+        }
+        return starts
+    }
+
+    /// Each line of the projection after the marker TextKit draws for it.
+    private func markers(_ markdown: String) -> [String] {
+        ProjectionComparison.drawnLines(of: MarkdownProjectionBuilder().build(document: MarkdownDocument(markdown: markdown)).attributedString)
+    }
+
     func testRepeatedStylesShareResolvedAttributes() throws {
         let document = MarkdownDocument(markdown: """
         **one** *two*

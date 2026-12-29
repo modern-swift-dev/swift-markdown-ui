@@ -270,6 +270,9 @@ internal import MarkdownUICore
             if replacement == "\n", unit.kind != .codeBlock, handleReturn(in: unit, replacing: range) {
                 return handledEdit
             }
+            if changesListItemLines(in: range, with: replacement, unit: unit) {
+                return replaceText(in: range, of: unit, with: attributedInsertion(replacement)) ? handledEdit : .native
+            }
             if range.location == projection.index.projectionUTF16Length, range.length == 0 {
                 let end = NSRange(location: max(0, range.location - 1), length: 0)
                 return replaceProjectedRange(end, with: attributedInsertion(replacement))
@@ -795,12 +798,7 @@ internal import MarkdownUICore
                   let unit = projection.index.unit(atProjectionUTF16Offset: range.location) else {
                 return false
             }
-            return unit.path.components.contains {
-                if case .listItem = $0 {
-                    return true
-                }
-                return false
-            }
+            return unit.path.isInListItem
         }
 
         /// Replaces the selection in a paragraph with a hard line break as one undo step.
@@ -911,11 +909,22 @@ internal import MarkdownUICore
             return true
         }
 
-        /// Returns the projected leaf range when the position belongs to a task item.
+        /// Whether the checkbox beside the leaf at `offset` is checked, or nil when the leaf has no checkbox.
+        /// Only the first leaf of a task has one.
+        func taskCheckboxState(atProjectionUTF16Offset offset: Int) -> Bool? {
+            guard let storage = bridge?.markdownTextStorage, offset < storage.length,
+                  storage.attribute(.markdownEditorItemStart, at: offset, effectiveRange: nil) != nil else {
+                return nil
+            }
+            return (storage.attribute(.markdownEditorTaskChecked, at: offset, effectiveRange: nil) as? NSNumber)?.boolValue
+        }
+
+        /// Returns the projected range of the leaf at a position when it has a task's checkbox.
         func taskItemProjectionRange(containing offset: Int) -> NSRange? {
             guard offset >= 0,
                   offset <= projection.index.projectionUTF16Length,
                   let unit = projection.index.unit(atProjectionUTF16Offset: offset),
+                  taskCheckboxState(atProjectionUTF16Offset: unit.projectionRange.location) != nil,
                   let selection = logicalSelection(for: NSRange(location: offset, length: 0)),
                   MarkdownEditingEngine.apply(.toggleTask, to: document, selection: selection).document != document else {
                 return nil
@@ -1025,6 +1034,10 @@ internal import MarkdownUICore
                 let effective = range.location == projection.index.projectionUTF16Length
                     ? NSRange(location: max(0, range.location - 1), length: range.length) : range
                 return replaceProjectedRange(effective, with: insertion) != .native
+            }
+            if let unit = projection.index.unit(atProjectionUTF16Offset: range.location), !unit.kind.isAtomic,
+               changesListItemLines(in: range, with: insertion.string, unit: unit) {
+                return replaceText(in: range, of: unit, with: insertion)
             }
             guard shouldReplaceCharacters(in: range, with: insertion.string) else {
                 return true
@@ -1377,6 +1390,9 @@ internal import MarkdownUICore
                         break
                     }
                 }
+                if linesNeedRendering(at: edits.map(\.path)) {
+                    refreshProjection(selectedRanges: bridge.markdownSelectedRanges)
+                }
                 selectionDidChange()
                 return
             }
@@ -1426,6 +1442,9 @@ internal import MarkdownUICore
             }
 
             document = replacement
+            if linesNeedRendering(at: [path]) {
+                refreshProjection(selectedRanges: bridge.markdownSelectedRanges)
+            }
             selectionDidChange()
         }
 

@@ -11,6 +11,9 @@ import Foundation
         static let markdownEditorNodeID = NSAttributedString.Key("MarkdownUIEditor.NodeID")
         static let markdownEditorObjectKind = NSAttributedString.Key("MarkdownUIEditor.ObjectKind")
         static let markdownEditorTaskChecked = NSAttributedString.Key("MarkdownUIEditor.TaskChecked")
+        /// The marker of a list item, set on its first leaf, whose first line shows it. It includes the markers of the
+        /// items that start on the same line. A task's own is empty, as it has a checkbox.
+        static let markdownEditorItemStart = NSAttributedString.Key("MarkdownUIEditor.ItemStart")
     }
 
     /// The native attributed text, source snapshot, and offset index for a document.
@@ -463,27 +466,84 @@ import Foundation
 
     /// Native paragraph presentation inherited through block containers.
     private struct BlockPresentation {
-        var quoteDepth = 0
-        var listKind: MarkdownListKind?
-        var textList: NSTextList?
-        var taskState: MarkdownTaskState?
+        static let quoteIndent: CGFloat = 20
 
-        func insideBlockquote() -> Self {
+        /// Quotes that indent the content, which are those inside the innermost list item.
+        var quoteDepth = 0
+        /// Where the innermost list item's text starts, or 0 outside a list.
+        var itemIndent: CGFloat = 0
+        /// The innermost list.
+        var textList: NSTextList?
+        /// How many list indents nested items start at.
+        var listLevel = 0
+        /// The innermost item's marker, or empty for a task.
+        var marker = ""
+        /// How many list indents the innermost item's marker takes.
+        var markerLevels = 0
+        var taskState: MarkdownTaskState?
+        /// Whether the next leaf is the first of its list item.
+        var startsItem = false
+
+        /// Where the text of a leaf starts.
+        var indent: CGFloat {
+            itemIndent + CGFloat(quoteDepth) * Self.quoteIndent
+        }
+
+        func insideBlockquote(childIndex: Int) -> Self {
             var copy = self
-            copy.quoteDepth += 1
+            // A quote that starts an item stays beside the marker.
+            copy.quoteDepth += startsItem ? 0 : 1
+            copy.startsItem = startsItem && childIndex == 0
             return copy
         }
 
-        func inList(
-            kind: MarkdownListKind,
-            textList: NSTextList?,
-            taskState: MarkdownTaskState?
-        ) -> Self {
-            var copy = self
-            copy.listKind = kind
+        /// The first leaf in an item whose marker takes `markerLevels` list indents.
+        func inItem(of textList: NSTextList?, marker: String, markerLevels: Int) -> Self {
+            var copy = inItem(level: listLevel + markerLevels, indent: CGFloat(listLevel + markerLevels) * NSParagraphStyle.listIndent)
             copy.textList = textList
+            copy.marker = marker
+            copy.markerLevels = markerLevels
+            return copy
+        }
+
+        /// The first leaf in a task, whose checkbox takes the place of a marker.
+        func inTask(_ taskState: MarkdownTaskState, checkboxGutter: CGFloat) -> Self {
+            // A checkbox can take the space of several levels, and nested items must start after it.
+            let width = CGFloat(quoteDepth) * Self.quoteIndent + checkboxGutter
+            let levels = max(1, Int((width / NSParagraphStyle.listIndent).rounded()))
+            var copy = inItem(level: listLevel + levels, indent: CGFloat(listLevel) * NSParagraphStyle.listIndent + width)
             copy.taskState = taskState
             return copy
+        }
+
+        /// Adds the marker of the item that starts with this one, on the same line. `space` comes before this item's marker.
+        mutating func showMarker(of item: Self, space: String) {
+            if taskState == nil {
+                marker = "\t" + space + marker
+            } else {
+                // Each tab passes one list indent beside the checkbox.
+                markerLevels = Int((itemIndent - CGFloat(item.listLevel) * NSParagraphStyle.listIndent) / NSParagraphStyle.listIndent)
+                marker = String(repeating: "\t", count: markerLevels)
+            }
+            marker = item.marker + marker
+            markerLevels += item.markerLevels
+            textList = FixedMarkerTextList(marker: marker)
+        }
+
+        private func inItem(level: Int, indent: CGFloat) -> Self {
+            var copy = BlockPresentation()
+            copy.listLevel = level
+            copy.itemIndent = indent
+            copy.startsItem = true
+            return copy
+        }
+
+        /// Makes room for a marker that is wider than the list expected, such as one in the font of a heading.
+        mutating func fit(markerLevels: Int) {
+            let missingLevels = max(0, markerLevels - self.markerLevels)
+            self.markerLevels += missingLevels
+            listLevel += missingLevels
+            itemIndent += CGFloat(missingLevels) * NSParagraphStyle.listIndent
         }
     }
 
@@ -548,7 +608,7 @@ import Foundation
                             path: path.appending(.blockquoteBlock(index)),
                             firstPrefix: firstPrefix + "> ",
                             continuationPrefix: continuationPrefix + "> ",
-                            presentation: presentation.insideBlockquote()
+                            presentation: presentation.insideBlockquote(childIndex: index)
                         )
                     }
                 case let .list(list):
@@ -640,8 +700,14 @@ import Foundation
             prefix: String,
             presentation: BlockPresentation
         ) {
-            let sharedTextList = output == .nativeText ? makeTextList(kind: list.kind) : nil
+            var textList = output == .nativeText ? makeTextList(kind: list.kind) : nil
+            let checkboxGutter = MarkdownTaskCheckboxLayer.Metrics(theme: theme).gutterWidth
+            let markers = textList.map { textList in
+                list.items.indices.map { textList.marker(forItemNumber: textList.startingItemNumber + $0) }
+            }
+            let markerLevels = markers.map { widestMarkerLevels(of: $0, items: list.items) } ?? 1
             for (itemIndex, item) in list.items.enumerated() {
+                let firstLine = styledLineCount
                 let marker = switch list.kind {
                     case .unordered: "- "
                     case let .ordered(start): "\(start + itemIndex). "
@@ -654,19 +720,63 @@ import Foundation
                 let firstItemPrefix = prefix + marker + taskMarker
                 let continuation = prefix + String(repeating: " ", count: marker.utf16.count + taskMarker.utf16.count)
                 let itemPath = path.appending(.listItem(itemIndex))
+                var itemPresentation = if let taskState = item.taskState {
+                    presentation.inTask(taskState, checkboxGutter: checkboxGutter)
+                } else {
+                    presentation.inItem(of: textList, marker: markers?[itemIndex] ?? "", markerLevels: markerLevels)
+                }
+                if itemIndex == 0, presentation.startsItem, !presentation.marker.isEmpty {
+                    // The space puts the marker near those of the next items, which TextKit doesn't start at a list indent.
+                    let spaced = widestMarkerLevels(of: ["\u{2002}" + itemPresentation.marker], items: list.items)
+                    itemPresentation.showMarker(of: presentation, space: spaced > markerLevels ? "" : "\u{2002}")
+                }
                 for (blockIndex, block) in item.blocks.enumerated() {
                     render(
                         block: block,
                         path: itemPath.appending(.itemBlock(blockIndex)),
                         firstPrefix: blockIndex == 0 ? firstItemPrefix : continuation,
                         continuationPrefix: continuation,
-                        presentation: presentation.inList(
-                            kind: list.kind,
-                            textList: sharedTextList,
-                            taskState: item.taskState
-                        )
+                        presentation: itemPresentation
                     )
+                    itemPresentation.startsItem = false
+                    if let lastMarker, lastMarker.list === itemPresentation.textList, lastMarker.line == firstLine + 1 {
+                        itemPresentation.fit(markerLevels: lastMarker.levels)
+                    }
                 }
+                let showsOnlyMarkerLine = lastMarker?.list === textList && lastMarker?.line == firstLine + 1 && styledLineCount == firstLine + 1
+                if textList != nil, markerLevels > 1 || !showsOnlyMarkerLine {
+                    // TextKit numbers a list again from its start after any other line and at any other level, so the
+                    // next items get a list that starts at their number.
+                    textList = makeTextList(kind: list.kind, firstItem: itemIndex + 1)
+                }
+            }
+        }
+
+        /// How many list indents the widest marker of a list takes, so that all items line up.
+        private func widestMarkerLevels(of markers: [String], items: [MarkdownListItem]) -> Int {
+            var levels = 1
+            // A marker has the font of the text beside it.
+            for (style, markers) in Dictionary(grouping: zip(markers, items), by: { Self.firstStyle(in: $1.blocks) }) {
+                for marker in Set(markers.map(\.0)) {
+                    // Markers are a little wider in right-to-left text.
+                    levels = max(levels, NSParagraphStyle.levels(ofMarker: marker, attributes: attributes(for: style), isRightToLeft: true))
+                }
+            }
+            return levels
+        }
+
+        /// The style of the first leaf in blocks.
+        private static func firstStyle(in blocks: [MarkdownBlock]) -> InlineStyle {
+            switch blocks.first {
+                case let .blockquote(children): firstStyle(in: children)
+                case let .list(list): firstStyle(in: list.items.first?.blocks ?? [])
+                case let .heading(level, _): InlineStyle(leaf: .heading(level))
+                case .codeBlock: InlineStyle(leaf: .codeBlock)
+                case .html: InlineStyle(leaf: .htmlBlock)
+                case .paragraph,
+                     .table,
+                     .thematicBreak,
+                     nil: InlineStyle(leaf: .paragraph)
             }
         }
 
@@ -712,70 +822,100 @@ import Foundation
                         projection.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
                     }
                 }
+                if presentation.startsItem {
+                    projection.addAttribute(.markdownEditorItemStart, value: presentation.marker, range: range)
+                }
                 projection.addAttribute(.markdownEditorNodeID, value: id.description, range: range)
-                if let paragraphStyle = paragraphStyle(for: presentation) {
-                    projection.addAttribute(
-                        .paragraphStyle,
-                        value: paragraphStyle,
-                        range: range
-                    )
+                if presentation.indent > 0 {
+                    applyParagraphStyles(for: presentation, in: range)
                 }
             }
         }
 
-        /// Inputs that fully determine a block's paragraph style.
+        /// Lines rendered so far in lists and quotes.
+        private var styledLineCount = 0
+        /// The last list marker, the list indents it takes, and the number of its line.
+        private var lastMarker: (list: NSTextList, levels: Int, line: Int)?
+
+        /// Styles each line of a leaf, which TextKit lays out as a paragraph of its own.
+        private func applyParagraphStyles(for presentation: BlockPresentation, in range: NSRange) {
+            var presentation = presentation
+            for line in projection.lines(ofLeaf: range, marker: presentation.startsItem ? presentation.marker : "") {
+                styledLineCount += 1
+                if line.markerLevels > 0, let textList = presentation.textList {
+                    lastMarker = (textList, line.markerLevels, styledLineCount)
+                    presentation.fit(markerLevels: line.markerLevels)
+                }
+                projection.addAttribute(.paragraphStyle, value: paragraphStyle(for: presentation, line: line), range: line.range)
+            }
+        }
+
+        /// Inputs that fully determine a line's paragraph style.
         private struct ParagraphStyleKey: Hashable {
-            var quoteDepth: Int
-            var isListItem: Bool
+            var indent: CGFloat
             var isTask: Bool
-            /// Lists keep their text list alive through the cached style.
+            var isRightToLeft: Bool
+            var markerLevels: Int
+            /// The list whose marker the line shows. The cached style keeps it alive.
             var textList: ObjectIdentifier?
         }
 
-        /// Paragraph styles shared by blocks with the same presentation.
+        /// Paragraph styles shared by lines with the same presentation.
         private var paragraphStyles: [ParagraphStyleKey: NSParagraphStyle] = [:]
 
-        private func paragraphStyle(for presentation: BlockPresentation) -> NSParagraphStyle? {
-            guard presentation.quoteDepth > 0 || presentation.listKind != nil else {
-                return nil
-            }
-            let isTask = presentation.taskState != nil
-            let textList = isTask ? nil : presentation.textList
+        private func paragraphStyle(for presentation: BlockPresentation, line: LeafLine) -> NSParagraphStyle {
+            let textList = line.markerLevels > 0 ? presentation.textList : nil
             let key = ParagraphStyleKey(
-                quoteDepth: presentation.quoteDepth,
-                isListItem: presentation.listKind != nil,
-                isTask: isTask,
+                indent: presentation.indent,
+                isTask: presentation.taskState != nil,
+                isRightToLeft: line.isRightToLeft,
+                markerLevels: line.markerLevels,
                 textList: textList.map(ObjectIdentifier.init)
             )
             if let style = paragraphStyles[key] {
                 return style
             }
             let style = NSMutableParagraphStyle()
-            let quoteIndent = CGFloat(presentation.quoteDepth) * 20
-            style.headIndent = quoteIndent + (presentation.listKind == nil ? 0 : 24)
-            style.firstLineHeadIndent = quoteIndent
-            if isTask {
+            style.headIndent = key.indent
+            style.firstLineHeadIndent = key.indent
+            if key.isRightToLeft {
+                // With the natural direction, TextKit keeps the indent on the left.
+                style.baseWritingDirection = .rightToLeft
+            }
+            if key.isTask {
                 let metrics = MarkdownTaskCheckboxLayer.Metrics(theme: theme)
-                style.headIndent = quoteIndent + metrics.gutterWidth
-                style.firstLineHeadIndent = style.headIndent
                 style.paragraphSpacingBefore = metrics.paragraphSpacing
                 style.paragraphSpacing = metrics.paragraphSpacing
             }
             if let textList {
-                style.textLists = [textList]
+                style.firstLineHeadIndent -= NSParagraphStyle.listIndent
+                // TextKit draws the last list's marker at the level of the number of lists. It numbers a nested
+                // list from the start of the list before it, so all of them are the same list. A marker that takes
+                // several levels starts at the first of them, and a tab stop takes its text to the end of the last.
+                style.textLists = Array(repeating: textList, count: Int(key.indent / NSParagraphStyle.listIndent) - line.markerLevels + 1)
+                if line.markerLevels > 1 {
+                    style.tabStops = []
+                    style.defaultTabInterval = NSParagraphStyle.listIndent
+                }
+                if key.isTask {
+                    // The text starts after the checkbox, which doesn't end at a list indent.
+                    let indent = NSParagraphStyle.listIndent
+                    let stops = Array(stride(from: indent, through: key.indent - indent, by: indent)) + [key.indent]
+                    style.tabStops = stops.map { NSTextTab(textAlignment: .natural, location: $0) }
+                }
             }
             paragraphStyles[key] = style
             return style
         }
 
-        private func makeTextList(kind: MarkdownListKind) -> NSTextList {
+        private func makeTextList(kind: MarkdownListKind, firstItem: Int = 0) -> NSTextList {
             let markerFormat: NSTextList.MarkerFormat = switch kind {
                 case .unordered: .disc
                 case .ordered: NSTextList.MarkerFormat(rawValue: NSTextList.MarkerFormat.decimal.rawValue + ".")
             }
             let textList = NSTextList(markerFormat: markerFormat, options: 0)
             if case let .ordered(start) = kind {
-                textList.startingItemNumber = start
+                textList.startingItemNumber = start + firstItem
             }
             return textList
         }
