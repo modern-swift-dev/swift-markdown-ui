@@ -32,8 +32,9 @@ SCHEME := MarkdownUI
 # Override it to test on another simulator.
 IOS_SIMULATOR ?= platform=iOS Simulator,name=iPhone 17,OS=27.3
 
+# Goes through a script, because tests that leave windows behind can end the login session.
 test-macos:
-	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk macosx -destination 'platform=macOS' 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+	set -o pipefail && Scripts/test-macos.sh 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 test-ios:
 	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk iphonesimulator -destination "$(IOS_SIMULATOR)" 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
