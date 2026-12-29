@@ -657,6 +657,7 @@ internal import MarkdownUICore
                 return
             }
             if let active = activeTableSelection, active.cell.range.length == 0,
+               !editsLinkAtCaret(command, caret: logicalSelection(for: active)),
                updateTableTypingAttributes(for: command) {
                 return
             }
@@ -666,7 +667,7 @@ internal import MarkdownUICore
             }
             if activeTableSelection == nil,
                nativeSelection.length == 0,
-               !editsLinkAtCaret(command, caret: nativeSelection),
+               !editsLinkAtCaret(command, caret: logicalSelection(for: nativeSelection)),
                updateTypingAttributes(for: command, bridge: bridge) {
                 return
             }
@@ -687,14 +688,14 @@ internal import MarkdownUICore
 
         /// Whether a link command at a collapsed caret changes the link around it,
         /// rather than only the attributes of subsequent typing.
-        private func editsLinkAtCaret(_ command: MarkdownEditorCommand, caret: NSRange) -> Bool {
+        private func editsLinkAtCaret(_ command: MarkdownEditorCommand, caret: MarkdownLogicalSelection?) -> Bool {
             switch command {
                 case .setLink,
                      .removeLink:
-                    guard let selection = logicalSelection(for: caret) else {
+                    guard let caret else {
                         return false
                     }
-                    return MarkdownEditingEngine.apply(command, to: document, selection: selection).document != document
+                    return MarkdownEditingEngine.apply(command, to: document, selection: caret).document != document
                 default:
                     return false
             }

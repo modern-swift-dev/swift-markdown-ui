@@ -23,7 +23,7 @@ Select text and open its contextual menu to access **Style → Bold**, **Italic*
 
 While the editor itself has keyboard focus, these shortcuts apply on macOS and with a hardware keyboard on iOS:
 
-- **Tab** and **Shift-Tab** indent and outdent the list item at the caret. Shift-Tab on a top-level item turns it into a paragraph. Outside a list, both keep their standard behavior, and table cells keep using them to move between cells.
+- **Tab** and **Shift-Tab** indent and outdent the list item at the caret. Shift-Tab on a top-level item turns it into a paragraph. Outside a list, both keep their standard behavior, and table cells keep using them to move between cells. See <doc:Tables-images-and-HTML> for the keys that enter and leave a table.
 - **Shift-Return** inserts a hard line break in a paragraph, saved as a trailing backslash (`\`).
 - **Shift-Command-X** toggles strikethrough.
 - **Command-K** opens the "Add or edit link" dialog of the SwiftUI `MarkdownEditor`. The dialog edits the URL and optional title of the link at the selection. `MarkdownTextView` used directly has no Command-K, so apps add their own link interface.

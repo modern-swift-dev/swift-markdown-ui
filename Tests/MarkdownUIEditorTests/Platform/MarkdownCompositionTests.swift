@@ -340,6 +340,32 @@
             #endif
         }
 
+        func testAddingARowDuringACompositionInACellKeepsItAsItsOwnUndoStep() throws {
+            let (editor, cell) = try editorWithCell()
+            let original = editor.document
+            let undoManager = try XCTUnwrap(editor.undoManager)
+            undoManager.groupsByEvent = false
+            func event(_ action: () -> Void) {
+                undoManager.beginUndoGrouping()
+                action()
+                undoManager.endUndoGrouping()
+            }
+            cell.composeInCell("n")
+            cell.composeInCell("に")
+            event { cell.unmarkText() }
+            let committed = MarkdownDocument(markdown: "|A|B|\n|-|-|\n|aに|b|")
+            XCTAssertEqual(editor.document, committed)
+            undoManager.undo()
+            XCTAssertEqual(editor.document, original)
+            undoManager.redo()
+            XCTAssertEqual(editor.document, committed)
+
+            try editor.focusFirstCell().composeInCell("ほ")
+            event { editor.perform(.insertTableRow) }
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "|A|B|\n|-|-|\n|aにほ|b|\n| | |"))
+            editor.assertCellsShowDocument("row added")
+        }
+
         func testCommittingMarkedTextInACellSavesIt() throws {
             let (editor, cell) = try editorWithCell()
             cell.composeInCell("に")

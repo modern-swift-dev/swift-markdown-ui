@@ -131,13 +131,8 @@ private extension MarkdownEditingEngine {
             guard let block = block(at: tablePath, in: blocks), case let .table(table) = block else {
                 return nil
             }
-            if row == 0, table.header.cells.indices.contains(column) {
-                return plainText(table.header.cells[column].content)
-            }
-            guard row > 0, table.rows.indices.contains(row - 1), table.rows[row - 1].cells.indices.contains(column) else {
-                return nil
-            }
-            return plainText(table.rows[row - 1].cells[column].content)
+            let position = MarkdownTableCellPosition(row: row, column: column)
+            return table.content(at: position).map { plainText($0.map(MarkdownTableCellSourceCodec.editableInline)) }
         }
         guard let block = block(at: path, in: blocks) else {
             return nil
@@ -1371,12 +1366,10 @@ private extension MarkdownEditingEngine {
         var changed = false
         _ = updateBlock(at: tablePath, in: &copy.blocks) { block in
             guard case var .table(table) = block,
-                  row >= 0, row <= table.rows.count,
-                  column >= 0, column < table.alignments.count,
-                  table.header.cells.count == table.alignments.count,
-                  table.rows.allSatisfy({ $0.cells.count == table.alignments.count }) else {
+                  table.content(at: MarkdownTableCellPosition(row: row, column: column)) != nil else {
                 return
             }
+            table.pad(toColumnCount: table.columnCount)
             let columnCount = table.alignments.count
             switch operation {
                 case .insertRow:
@@ -1433,6 +1426,19 @@ private extension MarkdownEditingEngine {
             block = .table(table)
             changed = true
         }
+        switch operation {
+            case .insertRow,
+                 .deleteRow,
+                 .insertColumn,
+                 .deleteColumn:
+                // Another cell gets the caret, whose text the old offsets don't fit.
+                restored.utf16Offset = 0
+                restored.utf16Length = 0
+            case .moveRow,
+                 .moveColumn,
+                 .align:
+                break
+        }
         return changed ? MarkdownEditingResult(document: copy, selection: restored) : unchanged(document, selection)
     }
 
@@ -1440,14 +1446,14 @@ private extension MarkdownEditingEngine {
         switch path {
             case let .tableCell(tablePath, row, column):
                 updateBlock(at: tablePath, in: &blocks) { block in
-                    guard case var .table(table) = block else {
+                    let position = MarkdownTableCellPosition(row: row, column: column)
+                    guard case var .table(table) = block, let stored = table.content(at: position) else {
                         return
                     }
-                    if row == 0, table.header.cells.indices.contains(column) {
-                        edit(&table.header.cells[column].content)
-                    } else if row > 0, table.rows.indices.contains(row - 1), table.rows[row - 1].cells.indices.contains(column) {
-                        edit(&table.rows[row - 1].cells[column].content)
-                    }
+                    // A cell shows each `<br />` as one line break, which the selection's offsets count.
+                    var content = stored.map(MarkdownTableCellSourceCodec.editableInline)
+                    edit(&content)
+                    table.setContent(content.flatMap(MarkdownTableCellSourceCodec.storedInlines), at: position)
                     block = .table(table)
                 }
             default:

@@ -126,7 +126,7 @@ struct MarkdownTableCellSelection: Equatable, Sendable {
     var range: NSRange
 }
 
-private func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
+func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     let location = min(max(0, range.location), length)
     return NSRange(location: location, length: min(max(0, range.length), length - location))
 }
@@ -164,6 +164,9 @@ private func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     }
 
     var onEditabilityChange: (() -> Void)?
+    /// Moves keyboard focus into a cell of a grid on screen, to the start of its text or, moving
+    /// backward, to the end.
+    var onCellEntry: ((MarkdownTableCellPosition, MarkdownMoveDirection) -> Void)?
     /// Whether a presented table still needs its owner's cell selection focused.
     private var needsFocusAfterPresentation = false
     /// Cells whose text is replaced move their carets, which is not a user selection.
@@ -280,15 +283,12 @@ private func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
 
     /// Number of columns after considering every row and alignment marker.
     public var columnCount: Int {
-        max(1, table.alignments.count, table.header.cells.count, table.rows.lazy.map(\.cells.count).max() ?? 0)
+        table.columnCount
     }
 
     /// Returns normalized Markdown source for one cell.
     public func source(at position: MarkdownTableCellPosition) -> String? {
-        guard let cell = cell(at: position) else {
-            return nil
-        }
-        return MarkdownTableCellSourceCodec.source(for: cell.content)
+        table.content(at: position).map(MarkdownTableCellSourceCodec.source)
     }
 
     /// Parses and stores one cell's Markdown source, then notifies the owner.
@@ -304,15 +304,10 @@ private func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     }
 
     func updateCell(at position: MarkdownTableCellPosition, content: [MarkdownInline]) {
-        guard cell(at: position) != nil else {
+        guard table.content(at: position) != nil else {
             return
         }
-        switch position.section {
-            case .header:
-                table.header.cells[position.column].content = content
-            case let .body(row):
-                table.rows[row].cells[position.column].content = content
-        }
+        table.setContent(content, at: position)
         notifyChange(.cell(position))
     }
 
@@ -488,37 +483,8 @@ private func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
         }
     }
 
-    private func cell(at position: MarkdownTableCellPosition) -> MarkdownTableCell? {
-        guard position.column >= 0 else {
-            return nil
-        }
-        switch position.section {
-            case .header:
-                guard table.header.cells.indices.contains(position.column) else {
-                    return nil
-                }
-                return table.header.cells[position.column]
-            case let .body(row):
-                guard table.rows.indices.contains(row), table.rows[row].cells.indices.contains(position.column) else {
-                    return nil
-                }
-                return table.rows[row].cells[position.column]
-        }
-    }
-
     private func ensureColumnCount(atLeast requestedCount: Int) {
-        let count = max(requestedCount, columnCount)
-        while table.header.cells.count < count {
-            table.header.cells.append(MarkdownTableCell(content: []))
-        }
-        for rowIndex in table.rows.indices {
-            while table.rows[rowIndex].cells.count < count {
-                table.rows[rowIndex].cells.append(MarkdownTableCell(content: []))
-            }
-        }
-        while table.alignments.count < count {
-            table.alignments.append(.none)
-        }
+        table.pad(toColumnCount: max(requestedCount, columnCount))
     }
 
     private func emptyCells(count: Int) -> [MarkdownTableCell] {
@@ -536,7 +502,8 @@ private func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     }
 }
 
-private enum MarkdownTableCellSourceCodec {
+/// Converts between a cell's stored content, whose line breaks are `<br />`, and its editable text.
+enum MarkdownTableCellSourceCodec {
     static let lineBreakHTML = "<br />"
 
     static func source(for inlines: [MarkdownInline]) -> String {
@@ -674,7 +641,7 @@ private enum MarkdownTableCellSourceCodec {
         }
     }
 
-    @MainActor private extension MarkdownTableController {
+    @MainActor extension MarkdownTableController {
         /// Projects a cell with the editor's theme, or with `defaultTheme` for a table outside an editor.
         ///
         /// Images keep the attachments in `images` that show them unchanged, so they are not requested again.
@@ -683,7 +650,7 @@ private enum MarkdownTableCellSourceCodec {
             defaultTheme: MarkdownEditorTheme,
             reusing images: MarkdownProjectionBuilder.ReusableAttachments?
         ) -> NSAttributedString {
-            let content = cell(at: position)?.content ?? []
+            let content = table.content(at: position) ?? []
             let isHeader = position.section == .header
             let alignment = alignment(at: position)
             let configuration = cellConfiguration
@@ -768,14 +735,8 @@ private enum MarkdownTableCellSourceCodec {
         }
 
         func updateRichCell(at position: MarkdownTableCellPosition, text: NSAttributedString) {
-            let content = MarkdownAttributedInlineDecoder.decode(text).map { inline -> MarkdownInline in
-                switch inline {
-                    case .softBreak,
-                         .lineBreak: .html("<br />")
-                    default: inline
-                }
-            }
-            updateCell(at: position, content: content)
+            let content = MarkdownAttributedInlineDecoder.decode(text)
+            updateCell(at: position, content: content.flatMap(MarkdownTableCellSourceCodec.storedInlines))
         }
     }
 
@@ -1245,8 +1206,7 @@ private enum MarkdownTableCellSourceCodec {
             guard let field = textView as? MarkdownTableCellTextView, let controller else {
                 return
             }
-            controller.activeTypingAttributes = field.typingAttributes
-            controller.updateSelection(at: field.position, range: field.selectedRange)
+            selectionDidChange(in: field)
             if field.markedTextRange == nil {
                 isEditingCell = true
                 controller.updateRichCell(at: field.position, text: field.textStorage)
@@ -1261,8 +1221,19 @@ private enum MarkdownTableCellSourceCodec {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
-            guard let field = textView as? MarkdownTableCellTextView, let controller else {
+            guard let field = textView as? MarkdownTableCellTextView else {
                 return
+            }
+            selectionDidChange(in: field)
+        }
+
+        /// Makes text typed next take the style around it, and reports the selection.
+        private func selectionDidChange(in field: MarkdownTableCellTextView) {
+            guard let controller else {
+                return
+            }
+            if field.markedTextRange == nil {
+                field.typingAttributes = controller.typingAttributes(for: field.selectedRange, in: field.textStorage, defaultTheme: cellTheme)
             }
             controller.activeTypingAttributes = field.typingAttributes
             controller.updateSelection(at: field.position, range: field.selectedRange)
@@ -1303,11 +1274,10 @@ private enum MarkdownTableCellSourceCodec {
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            guard let field = textView as? MarkdownTableCellTextView, field.isFirstResponder, let controller else {
+            guard let field = textView as? MarkdownTableCellTextView, field.isFirstResponder else {
                 return
             }
-            controller.activeTypingAttributes = field.typingAttributes
-            controller.updateSelection(at: field.position, range: field.selectedRange)
+            selectionDidChange(in: field)
         }
 
         private func rebuild() {
@@ -1888,6 +1858,9 @@ private enum MarkdownTableCellSourceCodec {
                 self.window?.makeFirstResponder(field)
                 field.typingAttributes = attributes
             }
+            controller.onCellEntry = { [weak self] position, direction in
+                self?.enterCell(at: position, moving: direction)
+            }
         }
 
         required init?(coder: NSCoder) {
@@ -1902,8 +1875,7 @@ private enum MarkdownTableCellSourceCodec {
             guard let field = notification.object as? AppKitMarkdownTableCellTextView, let controller else {
                 return
             }
-            controller.activeTypingAttributes = field.typingAttributes
-            controller.updateSelection(at: field.position, range: field.selectedRange())
+            selectionDidChange(in: field)
             if !field.hasMarkedText() {
                 isEditingCell = true
                 controller.updateRichCell(at: field.position, text: field.attributedString())
@@ -1920,6 +1892,19 @@ private enum MarkdownTableCellSourceCodec {
         func textDidBeginEditing(_ notification: Notification) {
             guard let field = notification.object as? AppKitMarkdownTableCellTextView, let controller else {
                 return
+            }
+            // AppKit posts this right before the first change, which keeps a style chosen at the caret.
+            controller.activeTypingAttributes = field.typingAttributes
+            controller.updateSelection(at: field.position, range: field.selectedRange())
+        }
+
+        /// Makes text typed next take the style around it, and reports the selection.
+        private func selectionDidChange(in field: AppKitMarkdownTableCellTextView) {
+            guard let controller else {
+                return
+            }
+            if !field.hasMarkedText() {
+                field.typingAttributes = controller.typingAttributes(for: field.selectedRange(), in: field.attributedString(), defaultTheme: .basic)
             }
             controller.activeTypingAttributes = field.typingAttributes
             controller.updateSelection(at: field.position, range: field.selectedRange())
@@ -1938,31 +1923,79 @@ private enum MarkdownTableCellSourceCodec {
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let field = notification.object as? AppKitMarkdownTableCellTextView,
-                  window?.firstResponder === field, let controller else {
+                  window?.firstResponder === field else {
                 return
             }
-            controller.activeTypingAttributes = field.typingAttributes
-            controller.updateSelection(at: field.position, range: field.selectedRange())
+            selectionDidChange(in: field)
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            // Tabbing from the last cell appends a row.
             guard let field = textView as? AppKitMarkdownTableCellTextView, field.isEditable, let controller else {
                 return false
             }
-            let destination: MarkdownTableCellPosition?
             switch commandSelector {
                 case #selector(NSResponder.insertTab(_:)):
-                    destination = controller.moveForward(from: field.position)
+                    // Tabbing from the last cell appends a row.
+                    if let destination = controller.moveForward(from: field.position) {
+                        rebuildIfNeededAndFocus(destination)
+                    }
                 case #selector(NSResponder.insertBacktab(_:)):
-                    destination = controller.moveBackward(from: field.position)
+                    if let destination = controller.moveBackward(from: field.position) {
+                        rebuildIfNeededAndFocus(destination)
+                    } else {
+                        field.markdownEditor?.leaveTable(moving: .backward)
+                    }
                 default:
                     return false
             }
-            if let destination {
-                rebuildIfNeededAndFocus(destination)
-            }
             return true
+        }
+
+        /// Moves the caret to the neighbouring cell, or out of the table when there is none.
+        private func moveCaret(from field: AppKitMarkdownTableCellTextView, past edge: MarkdownTableCellEdge) {
+            guard let controller else {
+                return
+            }
+            let step: Int
+            let position: MarkdownTableCellPosition?
+            switch edge {
+                case .top,
+                     .bottom:
+                    step = edge == .top ? -1 : 1
+                    position = MarkdownTableCellPosition(row: field.position.row + step, column: field.position.column)
+                case .left,
+                     .right:
+                    // Columns run from the right in a right-to-left layout.
+                    step = (edge == .left) == (userInterfaceLayoutDirection == .leftToRight) ? -1 : 1
+                    let index = field.position.row * controller.columnCount + field.position.column + step
+                    position = index < 0
+                        ? nil
+                        : MarkdownTableCellPosition(row: index / controller.columnCount, column: index % controller.columnCount)
+            }
+            guard let destination = position.flatMap({ fields[$0] }) else {
+                field.markdownEditor?.leaveTable(moving: step < 0 ? .backward : .forward)
+                return
+            }
+            let isAtStart = switch edge {
+                case .top: false
+                case .bottom: true
+                case .left: destination.isRightToLeft
+                case .right: !destination.isRightToLeft
+            }
+            focus(destination, at: isAtStart ? 0 : destination.string.utf16.count)
+        }
+
+        private func enterCell(at position: MarkdownTableCellPosition, moving direction: MarkdownMoveDirection) {
+            if let field = fields[position] {
+                focus(field, at: direction == .forward ? 0 : field.string.utf16.count)
+            }
+        }
+
+        private func focus(_ field: AppKitMarkdownTableCellTextView, at offset: Int) {
+            field.setSelectedRange(NSRange(location: offset, length: 0))
+            selectionDidChange(in: field)
+            window?.makeFirstResponder(field)
+            field.scrollRangeToVisible(field.selectedRange())
         }
 
         private func rebuild() {
@@ -2100,6 +2133,11 @@ private enum MarkdownTableCellSourceCodec {
             reusing images: MarkdownProjectionBuilder.ReusableAttachments? = nil
         ) -> AppKitMarkdownTableCellTextView {
             let field = AppKitMarkdownTableCellTextView(position: position)
+            field.onCaretPastEdge = { [weak self, weak field] edge in
+                if let field {
+                    self?.moveCaret(from: field, past: edge)
+                }
+            }
             field.onContextSelection = { [weak controller, weak field] range in
                 guard let field else {
                     return
@@ -2214,9 +2252,7 @@ private enum MarkdownTableCellSourceCodec {
             guard let field = fields[position] else {
                 return
             }
-            field.setSelectedRange(NSRange(location: 0, length: 0))
-            controller?.updateSelection(at: position, range: field.selectedRange())
-            window?.makeFirstResponder(field)
+            focus(field, at: 0)
         }
 
         override func viewDidMoveToWindow() {
@@ -2231,11 +2267,22 @@ private enum MarkdownTableCellSourceCodec {
             }
             field.setSelectedRange(clamped(selection.range, toUTF16Length: field.string.utf16.count))
             window?.makeFirstResponder(field)
+            selectionDidChange(in: field)
         }
+    }
+
+    /// The side of a cell's text that an arrow key moves the caret past.
+    private enum MarkdownTableCellEdge {
+        case top
+        case bottom
+        case left
+        case right
     }
 
     @MainActor private final class AppKitMarkdownTableCellTextView: NSTextView {
         var position: MarkdownTableCellPosition
+        /// Called when an arrow key can't move the caret any further inside the cell.
+        var onCaretPastEdge: ((MarkdownTableCellEdge) -> Void)?
         var onContextSelection: ((NSRange) -> Void)?
         /// Whether AppKit is committing marked text, which it first replaces with empty marked text.
         private var isUnmarkingText = false
@@ -2252,6 +2299,8 @@ private enum MarkdownTableCellSourceCodec {
             layoutManager.textContainer = textContainer
             self.cellContentStorage = contentStorage
             super.init(frame: .zero, textContainer: textContainer)
+            // Without clipping, the visible rectangle of a cell outside the visible part of the table is not empty.
+            clipsToBounds = true
         }
 
         required init?(coder: NSCoder) {
@@ -2306,6 +2355,83 @@ private enum MarkdownTableCellSourceCodec {
             super.viewWillMove(toWindow: newWindow)
         }
 
+        override func moveLeft(_ sender: Any?) {
+            moveCaret(past: .left) { super.moveLeft(sender) }
+        }
+
+        override func moveRight(_ sender: Any?) {
+            moveCaret(past: .right) { super.moveRight(sender) }
+        }
+
+        override func moveUp(_ sender: Any?) {
+            moveCaret(past: .top) { super.moveUp(sender) }
+        }
+
+        override func moveDown(_ sender: Any?) {
+            moveCaret(past: .bottom) { super.moveDown(sender) }
+        }
+
+        /// Moves the caret natively, or out of the cell when it is at that edge already.
+        private func moveCaret(past edge: MarkdownTableCellEdge, natively: () -> Void) {
+            let selection = selectedRange()
+            guard selection.length == 0, !hasMarkedText() else {
+                return natively()
+            }
+            switch edge {
+                case .top where lineFrame(at: selection.location, affinity: selectionAffinity)?.minY == lineFrame(at: 0)?.minY,
+                     .bottom where lineFrame(at: selection.location, affinity: selectionAffinity)?.maxY == lineFrame(at: string.utf16.count)?.maxY:
+                    onCaretPastEdge?(edge)
+                case .top,
+                     .bottom:
+                    natively()
+                case .left,
+                     .right:
+                    // The caret stops at the edge that the text's direction puts there.
+                    natively()
+                    if selectedRange() == selection {
+                        onCaretPastEdge?(edge)
+                    }
+            }
+        }
+
+        /// The frame of the caret at an offset, which is as high as its line.
+        private func lineFrame(at offset: Int, affinity: NSSelectionAffinity = .downstream) -> CGRect? {
+            guard let textLayoutManager,
+                  let location = cellContentStorage.location(cellContentStorage.documentRange.location, offsetBy: offset) else {
+                return nil
+            }
+            textLayoutManager.ensureLayout(for: cellContentStorage.documentRange)
+            var frame: CGRect?
+            textLayoutManager.enumerateTextSegments(
+                in: NSTextRange(location: location),
+                type: .selection,
+                options: affinity == .upstream ? .upstreamAffinity : []
+            ) { _, segment, _, _ in
+                frame = segment
+                return false
+            }
+            return frame
+        }
+
+        /// Scrolls the views around the cell, because AppKit only scrolls the document of a scroll view this way.
+        override func scrollRangeToVisible(_ range: NSRange) {
+            guard let start = lineFrame(at: range.location), let end = lineFrame(at: NSMaxRange(range)) else {
+                return
+            }
+            let lines = start.union(end).offsetBy(dx: textContainerInset.width, dy: textContainerInset.height)
+            guard !visibleRect.contains(lines) else {
+                return
+            }
+            // A cell that was just added, or that grew, gets its place in a layout pass.
+            markdownEditor?.layoutSubtreeIfNeeded()
+            scrollToVisible(lines.insetBy(dx: -textContainerInset.width, dy: -textContainerInset.height))
+        }
+
+        /// Whether the cell's text starts at the right.
+        var isRightToLeft: Bool {
+            textLayoutManager?.baseWritingDirection(at: cellContentStorage.documentRange.location) == .rightToLeft
+        }
+
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
             updateBorderColor()
@@ -2356,7 +2482,7 @@ private enum MarkdownTableCellSourceCodec {
             return menu
         }
 
-        private var markdownEditor: MarkdownTextView? {
+        var markdownEditor: MarkdownTextView? {
             var ancestor = superview
             while let view = ancestor {
                 if let editor = view as? MarkdownTextView {

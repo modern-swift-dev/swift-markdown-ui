@@ -19,7 +19,7 @@ import Foundation
             if case .setLink = command {
                 return canPerform(.toggleInline(.strong))
             }
-            if case .removeLink = command, range.length == 0 {
+            if case .removeLink = command, (activeTableSelection?.cell.range ?? range).length == 0 {
                 return isActive(command)
             }
             guard let selection = activeTableSelection.flatMap({ logicalSelection(for: $0) }) ?? logicalSelection(for: range) else {
@@ -129,19 +129,10 @@ import Foundation
                 if active.cell.range.length == 0 {
                     return (controller.activeTypingAttributes[key] as? NSNumber)?.boolValue == true
                 }
-                let row: MarkdownTableRow
-                switch active.cell.position.section {
-                    case .header: row = controller.table.header
-                    case let .body(index):
-                        guard controller.table.rows.indices.contains(index) else {
-                            return false
-                        }
-                        row = controller.table.rows[index]
-                }
-                guard row.cells.indices.contains(active.cell.position.column) else {
+                guard let content = controller.table.content(at: active.cell.position) else {
                     return false
                 }
-                return hasAttribute(key, in: projectedText(of: row.cells[active.cell.position.column].content), range: active.cell.range)
+                return hasAttribute(key, in: projectedText(of: content.map(MarkdownTableCellSourceCodec.editableInline)), range: active.cell.range)
             }
             guard let bridge else {
                 return false

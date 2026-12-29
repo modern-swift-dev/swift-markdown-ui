@@ -17,6 +17,12 @@ import XCTest
 #endif
 
 @MainActor final class MarkdownTableAttachmentTests: XCTestCase {
+    #if os(macOS)
+        private var shownWindows: [NSWindow] = []
+    #else
+        private var shownWindows: [UIWindow] = []
+    #endif
+
     func testCellLayoutMeasuresOnlyEditedCellWhenColumnMaximumIsUnchanged() {
         let positions = (0 ..< 100).flatMap { row in
             (0 ..< 4).map { MarkdownTableCellPosition(section: .body(row: row), column: $0) }
@@ -869,6 +875,324 @@ import XCTest
         XCTAssertTrue(isFirstResponder(try XCTUnwrap(cellView("Table header, column 2", in: editor))))
     }
 
+    func testFormattingAfterALineBreakInACellHitsTheSelectedWord() throws {
+        let source = "| A |\n| - |\n| one<br />two three four [six](u) five |"
+        let bold = MarkdownEditorCommand.toggleInline(.strong)
+        let commands: [(MarkdownEditorCommand, String, String)] = [
+            (bold, "five", "one<br />two three four [six](u) **five**"),
+            (bold, "two", "one<br />**two** three four [six](u) five"),
+            (bold, "one\ntwo", "**one<br />two** three four [six](u) five"),
+            (.toggleInline(.emphasis), "three", "one<br />two *three* four [six](u) five"),
+            (.toggleInline(.code), "one\ntwo", "`one`<br />`two` three four [six](u) five"),
+            (.setLink(destination: "new", title: nil), "five", "one<br />two three four [six](u) [five](new)"),
+            (.setLink(destination: "new", title: nil), "six", "one<br />two three four [six](new) five"),
+            (.removeLink, "six", "one<br />two three four six five")
+        ]
+        for (command, word, expected) in commands {
+            try closingWindows {
+                let editor = showEditor(source)
+                let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+                let range = (try XCTUnwrap(cellText("Table row 1, column 1", in: editor)?.string) as NSString).range(of: word)
+                focus(cell, selecting: range)
+                editor.perform(command)
+                XCTAssertEqual(editor.document.markdown, MarkdownDocument(markdown: "| A |\n| - |\n| \(expected) |").markdown, "\(command) \(word)")
+                XCTAssertEqual(editor.editingSession.activeTableSelection?.cell.range, range, "The same text stays selected")
+                guard case .toggleInline = command else {
+                    return
+                }
+                XCTAssertTrue(editor.editingSession.isActive(command), "\(command) \(word)")
+                editor.perform(command)
+                XCTAssertEqual(editor.document.markdown, MarkdownDocument(markdown: source).markdown, "\(command) \(word) again")
+            }
+        }
+    }
+
+    func testTableCommandsCanBeRepeatedWithoutMovingTheCaret() throws {
+        let commands: [(MarkdownEditorCommand, String)] = [
+            (.insertTableRow, "| A | B |\n| - | - |\n| x | b |\n| apple | b |\n| | |\n| | |"),
+            (.insertTableColumn, "| A | | | B |\n| - | - | - | - |\n| x | | | b |\n| apple | | | b |"),
+            (.deleteTableRow, "| A | B |\n| - | - |")
+        ]
+        for (command, expected) in commands {
+            try closingWindows {
+                let editor = showEditor("| A | B |\n| - | - |\n| x | b |\n| apple | b |")
+                focus(try XCTUnwrap(cellView("Table row 2, column 1", in: editor)), selecting: NSRange(location: 5, length: 0))
+                editor.perform(command)
+                settle(editor)
+                XCTAssertEqual(editor.editingSession.activeTableSelection?.cell.range, NSRange(location: 0, length: 0), "\(command)")
+                XCTAssertTrue(editor.canPerform(command), "\(command)")
+                XCTAssertTrue(editor.canPerform(.insertTableRow), "\(command)")
+                editor.perform(command)
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), "\(command)")
+            }
+        }
+    }
+
+    func testTableCommandsStayAvailableAfterTheHostShortensTheFocusedCell() throws {
+        let editor = showEditor("| A | B |\n| - | - |\n| apple | b |")
+        focus(try XCTUnwrap(cellView("Table row 1, column 1", in: editor)), selecting: NSRange(location: 5, length: 0))
+        editor.document = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| a | b |")
+        settle(editor)
+        XCTAssertEqual(editor.editingSession.activeTableSelection?.cell.range, NSRange(location: 1, length: 0))
+        XCTAssertTrue(editor.canPerform(.insertTableRow))
+    }
+
+    func testEditingALinkAtTheCaretInACell() throws {
+        let source = "| A | B |\n| - | - |\n| a<br />[link](http://x.y) | b |"
+        for (command, expected) in [
+            (MarkdownEditorCommand.setLink(destination: "http://new", title: nil), "a<br />[link](http://new)"),
+            (.removeLink, "a<br />link")
+        ] {
+            try closingWindows {
+                let editor = showEditor(source)
+                focus(try XCTUnwrap(cellView("Table row 1, column 1", in: editor)), selecting: NSRange(location: 4, length: 0))
+                XCTAssertEqual(editor.editingSession.linkAtSelection?.destination, "http://x.y")
+                XCTAssertTrue(editor.canPerform(command))
+                editor.perform(command)
+                XCTAssertEqual(editor.document.markdown, MarkdownDocument(markdown: "| A | B |\n| - | - |\n| \(expected) | b |").markdown)
+                XCTAssertEqual(editor.editingSession.activeTableSelection?.cell.range, NSRange(location: 4, length: 0))
+            }
+        }
+    }
+
+    func testASelectedLinkInACellIsTheLinkToEdit() throws {
+        let editor = showEditor("| A |\n| - |\n| go [link](http://x.y) on |")
+        let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+        for (range, destination) in [
+            (NSRange(location: 3, length: 4), "http://x.y"),
+            (NSRange(location: 5, length: 0), "http://x.y"),
+            (NSRange(location: 3, length: 0), nil),
+            (NSRange(location: 7, length: 0), nil),
+            (NSRange(location: 0, length: 5), nil)
+        ] {
+            focus(cell, selecting: range)
+            XCTAssertEqual(editor.editingSession.linkAtSelection?.destination, destination, "\(range)")
+        }
+    }
+
+    func testAStyleChosenAtTheCaretAppliesToEveryCharacterTypedNext() throws {
+        let editor = showEditor("| A |\n| - |\n| a |")
+        focus(try XCTUnwrap(cellView("Table row 1, column 1", in: editor)), selecting: NSRange(location: 1, length: 0))
+        editor.perform(.toggleInline(.strong))
+        for character in "bcd" {
+            typeText(String(character), into: try XCTUnwrap(cellView("Table row 1, column 1", in: editor)))
+        }
+        XCTAssertEqual(editor.document, MarkdownDocument(blocks: [.table(MarkdownTable(
+            alignments: [.none],
+            header: .init(cells: [.init(content: [.text("A")])]),
+            rows: [.init(cells: [.init(content: [.text("a"), .strong([.text("bcd")])])])]
+        ))]))
+    }
+
+    func testRemovingALinkFromASelectionThatStartsBeforeIt() throws {
+        let editor = showEditor("| A |\n| - |\n| go [link](http://x.y) |")
+        focus(try XCTUnwrap(cellView("Table row 1, column 1", in: editor)), selecting: NSRange(location: 0, length: 7))
+        XCTAssertTrue(editor.canPerform(.removeLink))
+        editor.perform(.removeLink)
+        XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| A |\n| - |\n| go link |"))
+    }
+
+    func testTypingInACellMissingFromAnUnevenRow() throws {
+        let editor = showEditor(unevenDocument())
+        let cell = try XCTUnwrap(cellView("Table row 1, column 2", in: editor))
+        focus(cell, selecting: NSRange(location: 0, length: 0))
+        typeText("found", into: cell)
+        XCTAssertEqual(cellText("Table row 1, column 2", in: editor)?.string, "found")
+        XCTAssertEqual(editor.document.markdown, MarkdownDocument(markdown: "| A | B |\n| :- | :- |\n| a | found |").markdown)
+
+        try XCTUnwrap(editor.undoManager).undo()
+        layout(editor)
+        XCTAssertEqual(editor.document, unevenDocument())
+        XCTAssertEqual(cellText("Table row 1, column 2", in: editor)?.string, "")
+    }
+
+    func testTableCommandsWorkInAnUnevenTable() throws {
+        for label in ["Table row 1, column 1", "Table row 1, column 2"] {
+            try closingWindows {
+                let editor = showEditor(unevenDocument())
+                focus(try XCTUnwrap(cellView(label, in: editor)), selecting: NSRange(location: 0, length: 0))
+                XCTAssertTrue(editor.canPerform(.insertTableRow), label)
+                editor.perform(.insertTableRow)
+                XCTAssertEqual(editor.document.markdown, MarkdownDocument(markdown: "| A | B |\n| :- | :- |\n| a | |\n| | |").markdown, label)
+            }
+        }
+    }
+
+    #if os(macOS)
+        /// Performs key commands as the focused view gets them, and names the view that has focus afterwards.
+        private func press(_ commands: Selector..., in editor: MarkdownTextView) -> String {
+            for command in commands {
+                editor.window?.firstResponder?.doCommand(by: command)
+                layout(editor)
+            }
+            guard let view = editor.window?.firstResponder as? NSTextView else {
+                return "nothing"
+            }
+            return view === editor ? "editor \(editor.selectedRange.location)" : "\(view.accessibilityLabel() ?? "") at \(view.selectedRange().location)"
+        }
+
+        func testArrowKeysMoveThroughATableAndLeaveItInBothDirections() {
+            // The table is the character at 7, between "before" and "after".
+            let editor = showEditor("before\n\n| A | B |\n| - | - |\n| a | b |\n\nafter")
+            let original = editor.document
+            makeFirstResponder(editor)
+            editor.setSelectedRange(NSRange(location: 6, length: 0))
+            let right = #selector(NSResponder.moveRight(_:)), left = #selector(NSResponder.moveLeft(_:))
+            let up = #selector(NSResponder.moveUp(_:)), down = #selector(NSResponder.moveDown(_:))
+
+            XCTAssertEqual(press(right, in: editor), "editor 7")
+            XCTAssertEqual(press(right, in: editor), "Table header, column 1 at 0")
+            XCTAssertEqual(press(right, right, in: editor), "Table header, column 2 at 0")
+            XCTAssertEqual(press(right, right, in: editor), "Table row 1, column 1 at 0")
+            XCTAssertEqual(press(right, right, right, in: editor), "Table row 1, column 2 at 1")
+            XCTAssertEqual(press(right, in: editor), "editor 8")
+            XCTAssertEqual(press(right, in: editor), "editor 9")
+
+            XCTAssertEqual(press(left, left, in: editor), "Table row 1, column 2 at 1")
+            XCTAssertEqual(press(left, left, in: editor), "Table row 1, column 1 at 1")
+            XCTAssertEqual(press(left, left, left, left, left, in: editor), "Table header, column 1 at 0")
+            XCTAssertEqual(press(left, in: editor), "editor 7")
+            XCTAssertEqual(press(left, in: editor), "editor 6")
+
+            XCTAssertEqual(press(down, in: editor), "Table header, column 1 at 0")
+            XCTAssertEqual(press(down, in: editor), "Table row 1, column 1 at 0")
+            XCTAssertEqual(press(down, in: editor), "editor 8")
+            XCTAssertTrue(press(down, in: editor).hasPrefix("editor "))
+            XCTAssertGreaterThanOrEqual(editor.selectedRange().location, 9)
+
+            XCTAssertEqual(press(up, in: editor), "Table row 1, column 1 at 1")
+            XCTAssertEqual(press(up, in: editor), "Table header, column 1 at 1")
+            XCTAssertEqual(press(up, in: editor), "editor 7")
+            XCTAssertTrue(press(up, in: editor).hasPrefix("editor "))
+            XCTAssertLessThanOrEqual(editor.selectedRange().location, 6)
+            XCTAssertEqual(editor.document, original)
+            XCTAssertFalse(editor.editingSession.hasActiveTableSelection)
+        }
+
+        func testArrowKeysCrossNeighbouringTablesAtTheDocumentsEdges() throws {
+            let editor = showEditor("| A |\n| - |\n| a |\n\n| B |\n| - |\n| b |")
+            let original = editor.document
+            focus(try XCTUnwrap(cellView("Table header, column 1", in: editor)), selecting: NSRange(location: 0, length: 0))
+            let tables = tableAttachments(in: editor).map(\.controller)
+            XCTAssertEqual(tables.count, 2)
+            let right = #selector(NSResponder.moveRight(_:)), left = #selector(NSResponder.moveLeft(_:))
+            let up = #selector(NSResponder.moveUp(_:)), down = #selector(NSResponder.moveDown(_:))
+
+            XCTAssertEqual(press(up, in: editor), "editor 0")
+            XCTAssertTrue(press(up, left, in: editor).hasPrefix("editor 0"))
+            XCTAssertEqual(press(down, down, down, in: editor), "editor 1")
+            XCTAssertEqual(press(down, in: editor), "Table header, column 1 at 0")
+            XCTAssertNil(tables[0].activeSelection)
+            XCTAssertNotNil(tables[1].activeSelection)
+            XCTAssertEqual(press(down, down, in: editor), "editor 3")
+            XCTAssertTrue(press(down, right, in: editor).hasPrefix("editor "))
+
+            editor.setSelectedRange(NSRange(location: 3, length: 0))
+            XCTAssertEqual(press(up, in: editor), "Table row 1, column 1 at 1")
+            XCTAssertNotNil(tables[1].activeSelection)
+            XCTAssertEqual(press(up, up, in: editor), "editor 2")
+            XCTAssertEqual(press(up, in: editor), "Table row 1, column 1 at 1")
+            XCTAssertNotNil(tables[0].activeSelection)
+            XCTAssertNil(tables[1].activeSelection)
+            XCTAssertEqual(editor.document, original)
+
+            // Text typed beside a table starts a paragraph there, so nothing typed after leaving is lost.
+            XCTAssertEqual(press(down, in: editor), "editor 1")
+            editor.insertText("x", replacementRange: editor.selectedRange())
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| A |\n| - |\n| a |\n\nx\n\n| B |\n| - |\n| b |"))
+        }
+
+        func testUpBelowATableAtTheEndOfTheDocumentEntersItsLastRow() {
+            let up = #selector(NSResponder.moveUp(_:)), end = #selector(NSResponder.moveToEndOfDocument(_:))
+            for text in ["ab\n\n", ""] {
+                closingWindows {
+                    let editor = showEditor(text + "| A | B |\n| - | - |\n| a | b |")
+                    makeFirstResponder(editor)
+                    XCTAssertEqual(press(end, up, in: editor), "Table row 1, column 1 at 1", text)
+                    XCTAssertEqual(press(up, up, in: editor), "editor \(text.isEmpty ? 0 : 3)", text)
+                }
+            }
+        }
+
+        func testArrowKeysKeepMovingInsideAMultilineCell() throws {
+            let editor = showEditor("| A |\n| - |\n| one<br />two |\n| b |")
+            focus(try XCTUnwrap(cellView("Table header, column 1", in: editor)), selecting: NSRange(location: 1, length: 0))
+            let up = #selector(NSResponder.moveUp(_:)), down = #selector(NSResponder.moveDown(_:))
+            XCTAssertEqual(press(down, in: editor), "Table row 1, column 1 at 0")
+            XCTAssertEqual(press(down, in: editor), "Table row 1, column 1 at 4")
+            XCTAssertEqual(press(down, in: editor), "Table row 2, column 1 at 0")
+            XCTAssertEqual(press(up, in: editor), "Table row 1, column 1 at 7")
+            XCTAssertEqual(press(up, in: editor), "Table row 1, column 1 at 3")
+            XCTAssertEqual(press(up, in: editor), "Table header, column 1 at 1")
+        }
+
+        func testTheCaretOfALongTableStaysInView() throws {
+            let editor = showInScrollView("before\n\n| A | B |\n| - | - |\n" + String(repeating: "| a | b |\n", count: 40) + "\nafter")
+            func assertCaretIsVisible(_ message: String, sourceLine: UInt = #line) throws {
+                layout(editor)
+                let cell = try XCTUnwrap(editor.window?.firstResponder as? NSTextView)
+                // Every cell has one line of text.
+                let line = cell.convert(cell.bounds.insetBy(dx: 0, dy: cell.textContainerInset.height), to: editor)
+                XCTAssertTrue(editor.visibleRect.contains(line), "\(message): \(line) in \(editor.visibleRect)", line: sourceLine)
+            }
+            focus(try XCTUnwrap(cellView("Table header, column 1", in: editor)), selecting: NSRange(location: 0, length: 0))
+            for row in 1 ... 40 {
+                XCTAssertEqual(press(#selector(NSResponder.moveDown(_:)), in: editor), "Table row \(row), column 1 at 0")
+                try assertCaretIsVisible("Down to row \(row)")
+            }
+            XCTAssertEqual(press(#selector(NSResponder.insertTab(_:)), in: editor), "Table row 40, column 2 at 0")
+            XCTAssertEqual(press(#selector(NSResponder.insertTab(_:)), in: editor), "Table row 41, column 1 at 0")
+            try assertCaretIsVisible("A row added with Tab")
+            editor.scroll(.zero)
+            typeText("x", into: try XCTUnwrap(cellView("Table row 41, column 1", in: editor)))
+            try assertCaretIsVisible("Typing in a cell that was scrolled away")
+            for row in (1 ... 40).reversed() {
+                _ = press(#selector(NSResponder.moveUp(_:)), in: editor)
+                try assertCaretIsVisible("Up to row \(row)")
+            }
+        }
+
+        func testTheCaretStaysInViewWhenACommandAddsRows() throws {
+            let editor = showInScrollView("| A | B |\n| - | - |\n" + String(repeating: "| a | b |\n", count: 15) + "\nafter")
+            focus(try XCTUnwrap(cellView("Table row 15, column 1", in: editor)), selecting: NSRange(location: 0, length: 0))
+            for row in 16 ... 35 {
+                editor.perform(.insertTableRow)
+                layout(editor)
+                let cell = try XCTUnwrap(editor.window?.firstResponder as? NSTextView)
+                XCTAssertEqual(cell.accessibilityLabel(), "Table row \(row), column 1")
+                let line = cell.convert(cell.bounds.insetBy(dx: 0, dy: cell.textContainerInset.height), to: editor)
+                XCTAssertTrue(editor.visibleRect.contains(line), "Row \(row): \(line) in \(editor.visibleRect)")
+            }
+        }
+
+        func testLeftAndRightArrowsFollowRightToLeftText() throws {
+            let editor = showEditor("before\n\n| A | \u{5D0}\u{5D1} | C |\n| - | - | - |\n\nafter")
+            focus(try XCTUnwrap(cellView("Table header, column 1", in: editor)), selecting: NSRange(location: 1, length: 0))
+            let right = #selector(NSResponder.moveRight(_:)), left = #selector(NSResponder.moveLeft(_:))
+            // The visual left edge of right-to-left text is its end.
+            XCTAssertEqual(press(right, in: editor), "Table header, column 2 at 2")
+            XCTAssertEqual(press(right, right, in: editor), "Table header, column 2 at 0")
+            XCTAssertEqual(press(right, in: editor), "Table header, column 3 at 0")
+            XCTAssertEqual(press(left, in: editor), "Table header, column 2 at 0")
+            XCTAssertEqual(press(left, left, left, in: editor), "Table header, column 1 at 1")
+        }
+
+        func testShiftTabLeavesATableFromItsFirstCell() throws {
+            let editor = showEditor("before\n\n| A | B |\n| - | - |\n| a | b |\n\nafter")
+            focus(try XCTUnwrap(cellView("Table header, column 2", in: editor)), selecting: NSRange(location: 1, length: 0))
+            let backtab = #selector(NSResponder.insertBacktab(_:))
+            XCTAssertEqual(press(backtab, in: editor), "Table header, column 1 at 0")
+            XCTAssertEqual(press(backtab, in: editor), "editor 7")
+        }
+
+        func testArrowKeysLeaveATableInAReadOnlyEditor() throws {
+            let editor = showEditor("before\n\n| A |\n| - |\n\nafter")
+            editor.isEditable = false
+            focus(try XCTUnwrap(cellView("Table header, column 1", in: editor)), selecting: NSRange(location: 1, length: 0))
+            XCTAssertEqual(press(#selector(NSResponder.moveDown(_:)), in: editor), "editor 8")
+        }
+    #endif
+
     #if os(macOS)
         func testResigningKeyKeepsTheCellSelection() throws {
             let editor = MarkdownTextView(usingTextLayoutManager: true)
@@ -1713,6 +2037,43 @@ import XCTest
         }
     #endif
 
+    /// Shows an editor in a window until the test ends.
+    private func showEditor(_ markdown: String) -> MarkdownTextView {
+        showEditor(MarkdownDocument(markdown: markdown))
+    }
+
+    private func showEditor(_ document: MarkdownDocument) -> MarkdownTextView {
+        let editor = MarkdownTextView(usingTextLayoutManager: true)
+        editor.document = document
+        shownWindows.append(show(editor))
+        addTeardownBlock { @MainActor in self.closeWindows() }
+        layout(editor)
+        return editor
+    }
+
+    /// Runs one pass of a loop that shows editors, so that their windows don't pile up until the test ends.
+    private func closingWindows(_ pass: () throws -> Void) rethrows {
+        try autoreleasepool {
+            defer { closeWindows() }
+            try pass()
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.001))
+    }
+
+    private func closeWindows() {
+        shownWindows.forEach(hide)
+        shownWindows.removeAll()
+    }
+
+    /// A two-column table whose only body row has one cell, which parsed Markdown never has.
+    private func unevenDocument() -> MarkdownDocument {
+        MarkdownDocument(blocks: [.table(MarkdownTable(
+            alignments: [.left, .left],
+            header: .init(cells: [.init(content: [.text("A")]), .init(content: [.text("B")])]),
+            rows: [.init(cells: [.init(content: [.text("a")])])]
+        ))])
+    }
+
     /// Waits for a cell image to load, then gives any further request time to start.
     private func waitForLoadedImage(in editor: MarkdownTextView, file: StaticString = #filePath, line: UInt = #line) {
         layout(editor)
@@ -1821,6 +2182,24 @@ import XCTest
             }
         }
 
+        /// Shows an editor in a scroll view as high as a few rows of a table.
+        private func showInScrollView(_ markdown: String) -> MarkdownTextView {
+            let frame = NSRect(x: 0, y: 0, width: 400, height: 200)
+            let editor = MarkdownTextView(usingTextLayoutManager: true)
+            editor.frame = frame
+            editor.isVerticallyResizable = true
+            editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+            let scrollView = NSScrollView(frame: frame)
+            scrollView.documentView = editor
+            let window = TestWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = scrollView
+            window.makeKeyAndOrderFront(nil)
+            addTeardownBlock { @MainActor in window.orderOut(nil) }
+            editor.document = MarkdownDocument(markdown: markdown)
+            layout(editor)
+            return editor
+        }
+
         private func show(_ editor: MarkdownTextView) -> NSWindow {
             editor.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
             let window = TestWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -1831,6 +2210,7 @@ import XCTest
 
         private func hide(_ window: NSWindow) {
             window.orderOut(nil)
+            window.contentView = nil
         }
 
         private func layout(_ editor: MarkdownTextView) {

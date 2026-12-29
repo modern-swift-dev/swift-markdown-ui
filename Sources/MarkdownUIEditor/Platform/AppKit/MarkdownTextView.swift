@@ -210,6 +210,9 @@
                 selectedRanges = ranges
             }
             editingSession.perform(command)
+            if editingSession.hasActiveTableSelection, let cell = window?.firstResponder as? NSTextView, cell.isDescendant(of: self) {
+                cell.scrollRangeToVisible(cell.selectedRange())
+            }
         }
 
         /// Returns whether this view can apply a command to its current selection.
@@ -275,6 +278,26 @@
         override public func makeTextWritingDirectionLeftToRight(_ sender: Any?) {}
         /// Does nothing, because Markdown doesn't store writing directions.
         override public func makeTextWritingDirectionRightToLeft(_ sender: Any?) {}
+
+        /// Moves left, into the table that the caret is beside.
+        override public func moveLeft(_ sender: Any?) {
+            moveCaret { super.moveLeft(sender) }
+        }
+
+        /// Moves right, into the table that the caret is beside.
+        override public func moveRight(_ sender: Any?) {
+            moveCaret { super.moveRight(sender) }
+        }
+
+        /// Moves up, into the last row of a table on the line above.
+        override public func moveUp(_ sender: Any?) {
+            moveCaret(toLine: .backward) { super.moveUp(sender) }
+        }
+
+        /// Moves down, into the first row of a table on the line below.
+        override public func moveDown(_ sender: Any?) {
+            moveCaret(toLine: .forward) { super.moveDown(sender) }
+        }
 
         /// Starts a new list item for Return, or leaves the list from an empty item. Outside a list, Return
         /// keeps its standard behavior.
@@ -557,6 +580,59 @@
             }
             scrollRangeToVisible(range)
             return true
+        }
+    }
+
+    extension MarkdownTextView {
+        /// Moves keyboard focus out of the active table, to the caret position right before or after it.
+        func leaveTable(moving direction: MarkdownMoveDirection) {
+            guard let path = editingSession.activeTableSelection?.path,
+                  let unit = editingSession.projection.index.unit(at: path) else {
+                return
+            }
+            window?.makeFirstResponder(self)
+            setSelectedRange(NSRange(location: unit.projectionRange.location + (direction == .forward ? 1 : 0), length: 0))
+        }
+
+        /// Moves the caret natively, and into the table that it moved over or, moving by lines, reached.
+        ///
+        /// A table is one character. The caret can be on either side of it, where typing starts a paragraph.
+        private func moveCaret(toLine direction: MarkdownMoveDirection? = nil, natively: () -> Void) {
+            let start = selectedRange()
+            guard start.length == 0, !hasMarkedText(), hasAttachedEditingSession else {
+                return natively()
+            }
+            let index = editingSession.projection.index
+            let startUnit = index.unit(atProjectionUTF16Offset: start.location)
+            if let direction, let startUnit, startUnit.kind == .table,
+               (start.location > startUnit.projectionRange.location) == (direction == .backward) {
+                enterTable(startUnit, moving: direction, byLine: true)
+                return
+            }
+            natively()
+            let end = selectedRange()
+            guard end.length == 0, end != start, let unit = index.unit(atProjectionUTF16Offset: end.location), unit.kind == .table else {
+                return
+            }
+            if let direction {
+                if unit.path != startUnit?.path {
+                    enterTable(unit, moving: direction, byLine: true)
+                }
+            } else if unit.path == startUnit?.path, abs(end.location - start.location) == 1,
+                      min(start.location, end.location) == unit.projectionRange.location {
+                enterTable(unit, moving: end.location > start.location ? .forward : .backward, byLine: false)
+            }
+        }
+
+        private func enterTable(_ unit: ProjectionUnit, moving direction: MarkdownMoveDirection, byLine: Bool) {
+            guard let controller = editingSession.tableController(for: unit) else {
+                return
+            }
+            let position = switch direction {
+                case .forward: MarkdownTableCellPosition(row: 0, column: 0)
+                case .backward: MarkdownTableCellPosition(row: controller.table.rows.count, column: byLine ? 0 : controller.columnCount - 1)
+            }
+            controller.onCellEntry?(position, direction)
         }
     }
 

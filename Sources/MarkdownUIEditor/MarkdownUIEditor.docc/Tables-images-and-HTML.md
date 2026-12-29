@@ -1,6 +1,6 @@
 # Tables, images, and HTML
 
-Tables are represented by ``MarkdownTable`` and displayed as native TextKit attachments. Cells display editable rich text with the same inline GFM formatting as the document. Formatting commands use the visible cell selection. Return inserts a visible newline and stores it as `<br />`. `Tab` moves forward, `Shift-Tab` moves backward, and reaching the final cell adds a row. Column alignment follows the table model, and the grid grows and wraps within the editor width as cells change. A table remains one structural document node.
+Tables are represented by ``MarkdownTable`` and displayed as native TextKit attachments. Cells display editable rich text with the same inline GFM formatting as the document. Formatting commands use the visible cell selection. Return inserts a visible newline and stores it as `<br />`. `Tab` moves forward, `Shift-Tab` moves backward, and `Tab` in the final cell adds a row. On macOS, the arrow keys move from cell to cell, and into and out of the table, when the caret can't go further in a cell. `Shift-Tab` in the first cell also leaves the table. The caret is then right beside the table, where typing starts a new paragraph. Column alignment follows the table model, and the grid grows and wraps within the editor width as cells change. A table remains one structural document node.
 
 Cell changes flow through the table controller to the enclosing editor's document and undo history. Hosts can still use the controller's source API to read or replace a cell as Markdown.
 

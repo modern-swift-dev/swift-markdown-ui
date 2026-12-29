@@ -36,12 +36,8 @@ import Foundation
             guard let tablePath = logicalPath(for: active.path) else {
                 return nil
             }
-            let row = switch active.cell.position.section {
-                case .header: 0
-                case let .body(row): row + 1
-            }
             return MarkdownLogicalSelection(
-                path: .tableCell(table: tablePath, row: row, column: active.cell.position.column),
+                path: .tableCell(table: tablePath, row: active.cell.position.row, column: active.cell.position.column),
                 utf16Offset: active.cell.range.location,
                 utf16Length: active.cell.range.length
             )
@@ -51,32 +47,28 @@ import Foundation
             guard case let .tableCell(tablePath, row, column) = logical.path else {
                 return nil
             }
-            let section: MarkdownTableCellPosition.Section = row == 0 ? .header : .body(row: row - 1)
             return ActiveTableSelection(
                 path: editorPath(for: tablePath),
                 cell: MarkdownTableCellSelection(
-                    position: MarkdownTableCellPosition(section: section, column: column),
+                    position: MarkdownTableCellPosition(row: row, column: column),
                     range: NSRange(location: logical.utf16Offset, length: logical.utf16Length)
                 )
             )
         }
 
+        /// The selection in a table cell of `document`, no longer than the cell's text, or nil without the cell.
         func validated(
             _ active: ActiveTableSelection?,
             in document: MarkdownDocument
         ) -> ActiveTableSelection? {
-            guard let active,
-                  case let .table(table)? = leafBlock(at: active.path, in: document) else {
+            guard var active,
+                  case let .table(table)? = leafBlock(at: active.path, in: document),
+                  let content = table.content(at: active.cell.position) else {
                 return nil
             }
-            let hasCell = switch active.cell.position.section {
-                case .header:
-                    table.header.cells.indices.contains(active.cell.position.column)
-                case let .body(row):
-                    table.rows.indices.contains(row)
-                        && table.rows[row].cells.indices.contains(active.cell.position.column)
-            }
-            return hasCell ? active : nil
+            let length = plainTextLength(content.map(MarkdownTableCellSourceCodec.editableInline))
+            active.cell.range = clamped(active.cell.range, toUTF16Length: length)
+            return active
         }
 
         func replaceTable(at path: EditorNodePath, with table: MarkdownTable) {
@@ -93,9 +85,12 @@ import Foundation
         }
 
         var activeTableController: MarkdownTableController? {
-            guard let active = activeTableSelection,
-                  let unit = projection.index.unit(at: active.path), let storage = bridge?.markdownTextStorage,
-                  unit.projectionRange.location < storage.length else {
+            activeTableSelection.flatMap { projection.index.unit(at: $0.path) }.flatMap(tableController)
+        }
+
+        /// The controller of the table that a leaf shows, or nil for other leaves.
+        func tableController(for unit: ProjectionUnit) -> MarkdownTableController? {
+            guard let storage = bridge?.markdownTextStorage, unit.projectionRange.location < storage.length else {
                 return nil
             }
             return (storage.attribute(.attachment, at: unit.projectionRange.location, effectiveRange: nil) as? MarkdownTableAttachment)?.controller
