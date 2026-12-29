@@ -2141,6 +2141,25 @@ enum MarkdownTableCellSourceCodec {
             controller?.endSelection(at: field.position)
         }
 
+        func textView(_ textView: NSTextView, shouldChangeTextInRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
+            guard let field = textView as? AppKitMarkdownTableCellTextView, ranges.count == 1, let replacement = replacementStrings?.first else {
+                return true
+            }
+            return !field.changeCase(in: ranges[0].rangeValue, to: replacement)
+        }
+
+        func textView(
+            _ textView: NSTextView,
+            didCheckTextIn range: NSRange,
+            types checkingTypes: NSTextCheckingTypes,
+            options: [NSSpellChecker.OptionKey: Any],
+            results: [NSTextCheckingResult],
+            orthography: NSOrthography,
+            wordCount: Int
+        ) -> [NSTextCheckingResult] {
+            textView.resultsThatKeepCode(results)
+        }
+
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let field = notification.object as? AppKitMarkdownTableCellTextView,
                   window?.firstResponder === field else {
@@ -2503,6 +2522,9 @@ enum MarkdownTableCellSourceCodec {
         var onContextSelection: ((NSRange) -> Void)?
         /// Whether AppKit is committing marked text, which it first replaces with empty marked text.
         private var isUnmarkingText = false
+        /// Whether text is pasted or dropped, which brings its own formatting.
+        private var isPasting = false
+        private var settingObservations: [NSKeyValueObservation] = []
         /// The text that the table stores for this cell.
         var stored = MarkdownTableStoredCell(text: "", selection: NSRange())
         var layoutWidth: CGFloat = MarkdownTableColumnLayout.minimumColumnWidth
@@ -2636,6 +2658,8 @@ enum MarkdownTableCellSourceCodec {
             let ranges = selectedRanges
             let first = selectedRange()
             let emptied = ranges.dropFirst()
+            isPasting = true
+            defer { isPasting = false }
             guard let textStorage, shouldChangeText(inRanges: ranges, replacementStrings: [insertion.string] + emptied.map { _ in "" }) else {
                 return false
             }
@@ -2644,6 +2668,23 @@ enum MarkdownTableCellSourceCodec {
             }
             textStorage.replaceCharacters(in: first, with: insertion)
             setSelectedRange(NSRange(location: first.location + insertion.length, length: 0))
+            didChangeText()
+            return true
+        }
+
+        /// Makes an edit that only changes the case of text in several styles, such as Edit > Transformations >
+        /// Make Upper Case, for which TextKit would use the first style for all of the text. Returns false for other edits.
+        func changeCase(in range: NSRange, to replacement: String) -> Bool {
+            guard !isPasting, !hasMarkedText(), let textStorage, range.length > 0, NSMaxRange(range) <= textStorage.length else {
+                return false
+            }
+            let text = textStorage.attributedSubstring(from: range)
+            guard !text.isTextInOneStyle, let changed = text.changingCase(to: replacement) else {
+                return false
+            }
+            let selection = selectedRange().afterReplacing(range, withLength: changed.length)
+            textStorage.replaceCharacters(in: range, with: changed)
+            setSelectedRange(selection)
             didChangeText()
             return true
         }
@@ -2723,6 +2764,52 @@ enum MarkdownTableCellSourceCodec {
         /// Whether the cell's text starts at the right.
         var isRightToLeft: Bool {
             textLayoutManager?.baseWritingDirection(at: cellContentStorage.documentRange.location) == .rightToLeft
+        }
+
+        /// The settings of Edit > Substitutions and Edit > Spelling and Grammar, which cells share with the editor.
+        private static let textSettings: [ReferenceWritableKeyPath<NSTextView, Bool>] = [
+            \.isAutomaticQuoteSubstitutionEnabled,
+            \.isAutomaticDashSubstitutionEnabled,
+            \.isAutomaticSpellingCorrectionEnabled,
+            \.isAutomaticTextReplacementEnabled,
+            \.isAutomaticTextCompletionEnabled,
+            \.isAutomaticDataDetectionEnabled,
+            \.isAutomaticLinkDetectionEnabled,
+            \.isContinuousSpellCheckingEnabled,
+            \.isGrammarCheckingEnabled,
+            \.smartInsertDeleteEnabled
+        ]
+
+        /// Shares the text settings with the editor while the cell has focus, because the user can change them in
+        /// the cell, and the host or the user in the editor.
+        override func becomeFirstResponder() -> Bool {
+            settingObservations = markdownEditor.map { editor in
+                Self.textSettings.flatMap { setting in
+                    [copy(setting, from: editor, to: self, options: .initial), copy(setting, from: self, to: editor)]
+                }
+            } ?? []
+            return super.becomeFirstResponder()
+        }
+
+        override func resignFirstResponder() -> Bool {
+            let resigns = super.resignFirstResponder()
+            if resigns {
+                settingObservations = []
+            }
+            return resigns
+        }
+
+        private func copy(
+            _ setting: ReferenceWritableKeyPath<NSTextView, Bool>,
+            from source: NSTextView,
+            to destination: NSTextView,
+            options: NSKeyValueObservingOptions = []
+        ) -> NSKeyValueObservation {
+            source.observe(setting, options: options) { [weak destination] source, _ in
+                if let destination, destination[keyPath: setting] != source[keyPath: setting] {
+                    destination[keyPath: setting] = source[keyPath: setting]
+                }
+            }
         }
 
         override func viewDidChangeEffectiveAppearance() {

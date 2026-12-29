@@ -234,6 +234,10 @@ internal import MarkdownUICore
                 recordComposition(in: range)
                 return .native
             }
+            // Pasted text brings its own formatting.
+            if range.length > 0, !isPasting, replaceLines(in: range, with: replacement) {
+                return handledEdit
+            }
             guard let downstreamUnit = projection.index.unit(
                 atProjectionUTF16Offset: min(range.location, projection.index.projectionUTF16Length)
             ) else {

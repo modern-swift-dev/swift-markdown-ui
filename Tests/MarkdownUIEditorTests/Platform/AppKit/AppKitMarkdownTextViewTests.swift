@@ -762,6 +762,183 @@
             XCTAssertEqual(MarkdownDocument(markdown: textView.document.markdown), MarkdownDocument(markdown: "x"), textView.document.markdown)
         }
 
+        func testReturnKeepsTheCaretVisible() throws {
+            for (markdown, keys) in [("start", ["\n"]), ("- start", ["\n", "a"]), ("```\nstart\n```", ["a", "\n"])] {
+                let (editor, window) = makeFocusedTextView(markdown)
+                let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+                editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+                editor.isVerticallyResizable = true
+                editor.autoresizingMask = [.width]
+                scrollView.documentView = editor
+                window.contentView = scrollView
+                window.orderFront(nil)
+                defer { window.orderOut(nil) }
+                window.makeFirstResponder(editor)
+                editor.selectedRange = NSRange(location: 5, length: 0)
+                for press in 1 ... 25 {
+                    for key in keys {
+                        if key == "\n" {
+                            editor.insertNewline(nil)
+                        } else {
+                            editor.type(key)
+                        }
+                        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                    }
+                    let caret = try caretFrame(in: editor)
+                    XCTAssertLessThanOrEqual(caret.maxY, editor.visibleRect.maxY + 1, "\(markdown) \(press)")
+                    XCTAssertGreaterThanOrEqual(caret.minY, editor.visibleRect.minY - 1, "\(markdown) \(press)")
+                }
+                XCTAssertGreaterThan(editor.visibleRect.minY, 0, markdown)
+            }
+        }
+
+        private func caretFrame(in editor: MarkdownTextView) throws -> CGRect {
+            let manager = try XCTUnwrap(editor.textLayoutManager)
+            manager.ensureLayout(for: manager.documentRange)
+            let caret = try XCTUnwrap(manager.location(manager.documentRange.location, offsetBy: editor.selectedRange.location))
+            var frame = CGRect.null
+            manager.enumerateTextSegments(in: NSTextRange(location: caret), type: .standard, options: []) { _, rect, _, _ in
+                frame = rect
+                return false
+            }
+            return frame
+        }
+
+        func testSubstitutionSettingsFollowTheSystemAndTheHost() {
+            let settings: [ReferenceWritableKeyPath<NSTextView, Bool>] = [
+                \.isAutomaticQuoteSubstitutionEnabled,
+                \.isAutomaticDashSubstitutionEnabled,
+                \.isAutomaticSpellingCorrectionEnabled,
+                \.isAutomaticTextCompletionEnabled,
+                \.isAutomaticDataDetectionEnabled
+            ]
+            let native = NSTextView(usingTextLayoutManager: true)
+            let untouched = MarkdownTextView(usingTextLayoutManager: true)
+            untouched.document = MarkdownDocument(markdown: "text")
+            for setting in settings {
+                XCTAssertEqual(untouched[keyPath: setting], native[keyPath: setting], "\(setting)")
+                for value in [false, true] {
+                    let editor = MarkdownTextView(usingTextLayoutManager: true)
+                    editor[keyPath: setting] = value
+                    editor.document = MarkdownDocument(markdown: "text")
+                    XCTAssertEqual(editor[keyPath: setting], value, "\(setting)")
+                }
+            }
+        }
+
+        func testDashesTypedInCodeOrHTMLStay() {
+            let cases = [
+                ("```\nx\n```", 1, "```\nx--a \n```"),
+                ("a `xy` b", 3, "a `x--a y` b"),
+                ("<b>", 2, "<b--a >")
+            ]
+            for (source, location, expected) in cases {
+                let (editor, window) = makeFocusedTextView(source)
+                defer { window.orderOut(nil) }
+                editor.isAutomaticDashSubstitutionEnabled = true
+                editor.selectedRange = NSRange(location: location, length: 0)
+                for character in "--a " {
+                    editor.type(String(character))
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+                }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+            }
+        }
+
+        func testTextCheckingReplacesTextButNotCodeOrHTML() throws {
+            let cases = [
+                ("ab `cd`", NSRange(location: 0, length: 2), true),
+                ("ab `cd`", NSRange(location: 3, length: 2), false),
+                ("ab `cd`", NSRange(location: 2, length: 2), false),
+                ("```\nab\n```", NSRange(location: 0, length: 2), false),
+                ("ab <b>", NSRange(location: 0, length: 2), true),
+                ("ab <b>", NSRange(location: 3, length: 3), false),
+                ("<div>", NSRange(location: 0, length: 5), false)
+            ]
+            for (source, range, isReplaced) in cases {
+                let (editor, window) = makeFocusedTextView(source)
+                defer { window.orderOut(nil) }
+                let results: [NSTextCheckingResult] = [
+                    .quoteCheckingResult(range: range, replacementString: "x"),
+                    .dashCheckingResult(range: range, replacementString: "x"),
+                    .correctionCheckingResult(range: range, replacementString: "x"),
+                    .replacementCheckingResult(range: range, replacementString: "x"),
+                    .spellCheckingResult(range: range)
+                ]
+                let kept = try XCTUnwrap(editor.delegate?.textView?(
+                    editor,
+                    didCheckTextIn: NSRange(location: 0, length: editor.string.utf16.count),
+                    types: NSTextCheckingAllTypes,
+                    options: [:],
+                    results: results,
+                    orthography: NSOrthography(dominantScript: "Latn", languageMap: [:]),
+                    wordCount: 2
+                ))
+                XCTAssertEqual(kept, isReplaced ? results : [results[4]], "\(source) \(range)")
+            }
+        }
+
+        func testChangingCaseKeepsBlocksAndInlineStyles() {
+            let cases: [(source: String, selection: NSRange?, expected: String)] = [
+                ("# Title\n\nsome text\n\n- item", nil, "# TITLE\n\nSOME TEXT\n\n- ITEM"),
+                ("# Title\n\nsome text\n\n- item", NSRange(location: 0, length: 10), "# TITLE\n\nSOME text\n\n- item"),
+                ("a **b** [l](/u)\nstra\u{DF}e *c*\n\n1. [ ] d\n   > e", nil, "A **B** [L](/u)\nSTRASSE *C*\n\n1. [ ] D\n   > E"),
+                ("plain", nil, "PLAIN"),
+                ("a\n\n---", NSRange(location: 2, length: 1), "a\n\n---"),
+                ("![d](e.png)", NSRange(location: 0, length: 1), "![d](e.png)"),
+                ("<hr>", NSRange(location: 0, length: 4), "<HR>"),
+                ("a **b** [l](/u) `c`", nil, "A **B** [L](/u) `C`"),
+                ("- a **b**\\\n  c", nil, "- A **B**\\\n  C"),
+                ("```\na\n\nb\n```\n\nc ![d](e.png)", nil, "```\nA\n\nB\n```\n\nC ![d](e.png)"),
+                ("a\n\n| b |\n| - |\n| c |\n\n---\n\nd", nil, "A\n\n| b |\n| - |\n| c |\n\n---\n\nD")
+            ]
+            for (source, selection, expected) in cases {
+                let (editor, window) = makeFocusedTextView(source)
+                defer { window.orderOut(nil) }
+                let selection = selection ?? NSRange(location: 0, length: editor.string.utf16.count)
+                editor.selectedRange = selection
+                editor.uppercaseWord(nil)
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+                assertMatchesFreshProjection(editor, source)
+                // The text stays selected, as in any text view, so the command can be repeated.
+                XCTAssertEqual(editor.selectedRange.location, selection.location, source)
+                XCTAssertGreaterThanOrEqual(editor.selectedRange.length, selection.length, source)
+                editor.undoManager?.undo()
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: source), source)
+            }
+        }
+
+        func testLowercasingAWordThatEndsInSigmaKeepsInlineStyles() {
+            for (change, expected) in [
+                (NSTextView.lowercaseWord, "# οδος **b** οδος"),
+                (NSTextView.capitalizeWord, "# Οδος **B** Οδος")
+            ] {
+                let (editor, window) = makeFocusedTextView("# ΟΔΟΣ **b** ΟΔΟΣ")
+                defer { window.orderOut(nil) }
+                editor.selectAll(nil)
+                change(editor)(nil)
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected))
+            }
+        }
+
+        func testCorrectingTheCaseOfAStyledWordKeepsTheCaretAfterIt() {
+            let (editor, window) = makeFocusedTextView("pa**ris** x")
+            defer { window.orderOut(nil) }
+            editor.selectedRange = NSRange(location: 6, length: 0)
+            editor.correctText(in: NSRange(location: 0, length: 5), to: "Paris")
+            editor.type("y")
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "Pa**ris** yx"))
+        }
+
+        func testReplacingLinesWithAsManyLinesKeepsTheirBlocks() {
+            let (editor, window) = makeFocusedTextView("# Title\n\n**some** text\n\n- item")
+            defer { window.orderOut(nil) }
+            editor.selectAll(nil)
+            editor.type("One\nTwo three\nFour\n")
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "# One\n\n**Two three**\n\n- Four"))
+        }
+
         private func makeFocusedTextView(_ markdown: String) -> (MarkdownTextView, NSWindow) {
             let textView = MarkdownTextView(usingTextLayoutManager: true)
             textView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)

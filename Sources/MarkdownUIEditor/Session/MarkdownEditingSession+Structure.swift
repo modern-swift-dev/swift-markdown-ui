@@ -296,6 +296,83 @@ import Foundation
             return true
         }
 
+        /// Replaces selected text that AppKit or a service hands back changed as one plain string.
+        ///
+        /// Text in several blocks is replaced line by line when it has as many lines as before, so each
+        /// block stays. A change of case, such as Edit > Transformations > Make Upper Case, also keeps
+        /// inline styles and the selection. Returns false when the replacement is neither.
+        func replaceLines(in range: NSRange, with replacement: String) -> Bool {
+            guard let bridge, replacement != "\n", NSMaxRange(range) <= bridge.markdownTextStorage.length else {
+                return false
+            }
+            let storage = bridge.markdownTextStorage
+            let units = replacementUnits(in: range)
+            let selected = storage.attributedSubstring(from: range)
+            let oldLines = selected.string.components(separatedBy: "\n")
+            let newLines = replacement.components(separatedBy: "\n")
+            guard let first = units.first, let last = units.last, oldLines.count == newLines.count else {
+                return false
+            }
+            let changedCase = selected.changingCase(to: replacement)
+            // TextKit replaces text of one line and style by itself, such as a letter typed over another one.
+            guard units.count > 1 || changedCase != nil && (oldLines.count > 1 || first.kind.isAtomic || !selected.isTextInOneStyle) else {
+                return false
+            }
+            let insertion = NSMutableAttributedString()
+            if let changedCase {
+                insertion.append(changedCase)
+            } else {
+                var location = range.location
+                for (index, line) in newLines.enumerated() {
+                    if index > 0 {
+                        insertion.append(storage.attributedSubstring(from: NSRange(location: location - 1, length: 1)))
+                    }
+                    let style = typingAttributes(replacing: NSRange(location: location, length: 1), in: storage)
+                    insertion.append(NSAttributedString(string: line, attributes: style))
+                    location += oldLines[index].utf16.count + 1
+                }
+            }
+            let start = first.projectionRange.location
+            let edited = NSMutableAttributedString(attributedString: storage.attributedSubstring(
+                from: NSRange(location: start, length: last.projectionRange.upperBound - start)
+            ))
+            edited.replaceCharacters(in: NSRange(location: range.location - start, length: range.length), with: insertion)
+
+            var replacements: [EditorNodePath: [MarkdownBlock]] = [:]
+            var location = 0
+            for unit in units {
+                let old = (storage.string as NSString).substring(with: unit.projectionRange.nsRange)
+                // Every line of a leaf, also its last one, ends with a line break.
+                var end = location
+                for _ in 1 ..< old.components(separatedBy: "\n").count {
+                    let rest = NSRange(location: end, length: edited.length - end)
+                    end = NSMaxRange((edited.string as NSString).range(of: "\n", range: rest))
+                }
+                let content = edited.attributedSubstring(from: NSRange(location: location, length: end - location - 1))
+                location = end
+                guard content.string != old.dropLast() else {
+                    continue
+                }
+                guard let block = leafBlock(at: unit.path), let changed = replacingRichContent(in: block, with: content) else {
+                    return false
+                }
+                replacements[unit.path] = [changed]
+            }
+            guard location == edited.length else {
+                return false
+            }
+            guard !replacements.isEmpty else {
+                return true
+            }
+            let selection = bridge.markdownSelectedRanges.first ?? range
+            applyStructuralReplacement(rewritingDocument(replacements)) {
+                changedCase == nil
+                    ? NSRange(location: range.location + insertion.length, length: 0)
+                    : selection.afterReplacing(range, withLength: insertion.length)
+            }
+            return true
+        }
+
         /// Whether a range includes all of a leaf's content, so an edit replaces the leaf as a whole.
         func covers(_ range: NSRange, _ unit: ProjectionUnit) -> Bool {
             range.location <= unit.projectionRange.location
@@ -505,6 +582,47 @@ import Foundation
                 carrierItem = MarkdownEditingEngine.adopting(Array(list.items[(itemIndex + 1)...]), of: list, into: carrierItem)
             }
             return (carrierItem.blocks, paths)
+        }
+    }
+
+    extension NSRange {
+        /// This selection after the case of the text in `range` changed. Selected text stays selected, and a caret after
+        /// the text, as when a typed word is corrected, stays after it.
+        func afterReplacing(_ range: NSRange, withLength length: Int) -> NSRange {
+            if self == range {
+                return NSRange(location: range.location, length: length)
+            }
+            return location < NSMaxRange(range) ? self : NSRange(location: location + length - range.length, length: self.length)
+        }
+    }
+
+    extension NSAttributedString {
+        /// Whether all of this is text with the same attributes, without images.
+        var isTextInOneStyle: Bool {
+            var range = NSRange()
+            let attributes = attributes(at: 0, longestEffectiveRange: &range, in: NSRange(location: 0, length: length))
+            return range.length == length && attributes[.attachment] == nil
+        }
+
+        /// This text with the letters of `changed`, or nil when they differ in more than their case.
+        func changingCase(to changed: String) -> NSAttributedString? {
+            let result = NSMutableAttributedString()
+            var rest = changed[...]
+            var location = 0
+            for character in string {
+                let letters = String(character)
+                // A letter can turn into several, such as ß into SS.
+                let forms = [letters, letters.uppercased(), letters.lowercased(), letters.capitalized]
+                // Others, such as Σ, have another lowercase form at the end of a word.
+                let sameLetter = rest.first.map(String.init).flatMap { $0.uppercased() == letters.uppercased() ? $0 : nil }
+                guard let form = forms.first(where: { rest.hasPrefix($0) }) ?? sameLetter else {
+                    return nil
+                }
+                result.append(NSAttributedString(string: form, attributes: attributes(at: location, effectiveRange: nil)))
+                rest = rest.dropFirst(form.count)
+                location += letters.utf16.count
+            }
+            return rest.isEmpty ? result : nil
         }
     }
 

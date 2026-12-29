@@ -240,6 +240,14 @@
                 deleteBackward(nil)
             }
 
+            /// Replaces a word that is not selected, as automatic spelling correction does.
+            func correctText(in range: NSRange, to correction: String) {
+                if shouldChangeText(in: range, replacementString: correction) {
+                    textStorage?.replaceCharacters(in: range, with: correction)
+                    didChangeText()
+                }
+            }
+
             func composeInCell(_ text: String) {
                 setMarkedText(
                     text,

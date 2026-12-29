@@ -1882,6 +1882,147 @@ import XCTest
     #endif
 
     #if os(macOS)
+        private var textSettings: [ReferenceWritableKeyPath<NSTextView, Bool>] {
+            [
+                \.isAutomaticQuoteSubstitutionEnabled, \.isAutomaticDashSubstitutionEnabled,
+                \.isAutomaticSpellingCorrectionEnabled, \.isAutomaticTextReplacementEnabled,
+                \.isAutomaticTextCompletionEnabled, \.isAutomaticDataDetectionEnabled,
+                \.isAutomaticLinkDetectionEnabled, \.isContinuousSpellCheckingEnabled,
+                \.isGrammarCheckingEnabled, \.smartInsertDeleteEnabled
+            ]
+        }
+
+        func testSettingsChangedInACellApplyToTheEditorAndItsOtherCells() throws {
+            let editor = MarkdownTextView(usingTextLayoutManager: true)
+            editor.document = MarkdownDocument(markdown: "| a |\n| - |\n| b |")
+            textSettings.forEach { editor[keyPath: $0] = true }
+            let window = show(editor)
+            defer { hide(window) }
+            layout(editor)
+            let cell = try XCTUnwrap(cellView("Table header, column 1", in: editor) as? NSTextView)
+            focus(cell, selecting: NSRange(location: 0, length: 0))
+
+            // What the commands of Edit > Substitutions and Edit > Spelling and Grammar change.
+            textSettings.forEach { cell[keyPath: $0] = false }
+
+            XCTAssertEqual(textSettings.map { editor[keyPath: $0] }, textSettings.map { _ in false })
+            let other = try XCTUnwrap(cellView("Table row 1, column 1", in: editor) as? NSTextView)
+            focus(other, selecting: NSRange(location: 0, length: 0))
+            XCTAssertEqual(textSettings.map { other[keyPath: $0] }, textSettings.map { _ in false })
+        }
+
+        func testSettingsChangedInTheEditorApplyToTheFocusedCell() throws {
+            let editor = showEditor("| a |\n| - |\n| b |")
+            textSettings.forEach { editor[keyPath: $0] = false }
+            let cell = try XCTUnwrap(cellView("Table header, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 0, length: 0))
+            for isEnabled in [true, false] {
+                textSettings.forEach { editor[keyPath: $0] = isEnabled }
+                XCTAssertEqual(textSettings.map { cell[keyPath: $0] }, textSettings.map { _ in isEnabled })
+            }
+
+            // The commands of the Edit menu.
+            let commands: [(ReferenceWritableKeyPath<NSTextView, Bool>, @MainActor (NSTextView) -> Void)] = [
+                (\.isAutomaticQuoteSubstitutionEnabled, { $0.toggleAutomaticQuoteSubstitution(nil) }),
+                (\.isAutomaticDashSubstitutionEnabled, { $0.toggleAutomaticDashSubstitution(nil) }),
+                (\.isAutomaticSpellingCorrectionEnabled, { $0.toggleAutomaticSpellingCorrection(nil) }),
+                (\.isAutomaticTextReplacementEnabled, { $0.toggleAutomaticTextReplacement(nil) }),
+                (\.isAutomaticDataDetectionEnabled, { $0.toggleAutomaticDataDetection(nil) }),
+                (\.isAutomaticLinkDetectionEnabled, { $0.toggleAutomaticLinkDetection(nil) }),
+                (\.isContinuousSpellCheckingEnabled, { $0.toggleContinuousSpellChecking(nil) }),
+                (\.isGrammarCheckingEnabled, { $0.toggleGrammarChecking(nil) }),
+                (\.smartInsertDeleteEnabled, { $0.toggleSmartInsertDelete(nil) })
+            ]
+            for (setting, toggle) in commands {
+                toggle(cell)
+                XCTAssertTrue(cell[keyPath: setting], "\(setting)")
+                XCTAssertTrue(editor[keyPath: setting], "\(setting)")
+            }
+
+            // A cell without focus takes the settings over when it gets it.
+            editor.window?.makeFirstResponder(editor)
+            textSettings.forEach { editor[keyPath: $0] = false }
+            focus(cell, selecting: NSRange(location: 0, length: 0))
+            XCTAssertEqual(textSettings.map { cell[keyPath: $0] }, textSettings.map { _ in false })
+        }
+
+        func testChangingCaseInACellKeepsInlineStyles() throws {
+            let cases: [(source: String, selection: NSRange, change: @MainActor (NSTextView) -> Void, expected: String)] = [
+                ("**ΑΣ** [ΟΣ](/u)", NSRange(location: 0, length: 5), { $0.lowercaseWord(nil) }, "**ας** [ος](/u)"),
+                ("a **b** [l](/u) `c`", NSRange(location: 0, length: 7), { $0.uppercaseWord(nil) }, "A **B** [L](/u) `C`"),
+                ("a **b** [l](/u)", NSRange(location: 2, length: 3), { $0.uppercaseWord(nil) }, "a **B** [L](/u)"),
+                ("stra\u{DF}e *c*<br>**d**", NSRange(location: 0, length: 10), { $0.uppercaseWord(nil) }, "STRASSE *C*<br />**D**"),
+                ("plain", NSRange(location: 0, length: 5), { $0.capitalizeWord(nil) }, "Plain")
+            ]
+            for (source, selection, change, expected) in cases {
+                for (label, table) in [("Table header, column 1", "| # |\n| - |\n| z |"), ("Table row 1, column 1", "| z |\n| - |\n| # |")] {
+                    try closingWindows {
+                        let editor = showEditor(table.replacingOccurrences(of: "#", with: source))
+                        let cell = try XCTUnwrap(cellView(label, in: editor))
+                        focus(cell, selecting: selection)
+                        change(cell)
+                        let changed = MarkdownDocument(markdown: table.replacingOccurrences(of: "#", with: expected))
+                        XCTAssertEqual(editor.document, changed, source)
+                        let reloaded = try XCTUnwrap(cellText(label, in: showEditor(changed)))
+                        XCTAssertEqual(withoutNodeIDs(cell.attributedString()), withoutNodeIDs(reloaded), source)
+                        // The text stays selected, so the command can be repeated.
+                        XCTAssertEqual(cell.selectedRange().location, selection.location, source)
+                        XCTAssertGreaterThanOrEqual(cell.selectedRange().length, selection.length, source)
+
+                        editor.undoManager?.undo()
+                        layout(editor)
+                        XCTAssertEqual(editor.document, MarkdownDocument(markdown: table.replacingOccurrences(of: "#", with: source)), source)
+                        XCTAssertEqual(cellView(label, in: editor)?.selectedRange(), selection, source)
+                    }
+                }
+            }
+        }
+
+        func testPastingTextThatDiffersOnlyInCaseIntoACellKeepsThePastedFormatting() throws {
+            let editor = showEditor("| a |\n| - |\n| **b**c |")
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 0, length: 2))
+            try paste(MarkdownClipboardPayload(markdown: "B*C*", plainText: "BC"), into: cell)
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| a |\n| - |\n| B*C* |"))
+        }
+
+        func testCorrectingTheCaseOfAStyledWordInACellKeepsTheCaretAfterIt() throws {
+            let editor = showEditor("| a |\n| - |\n| pa**ris** x |")
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 6, length: 0))
+            cell.correctText(in: NSRange(location: 0, length: 5), to: "Paris")
+            cell.typeInCell("y")
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| a |\n| - |\n| Pa**ris** yx |"))
+        }
+
+        func testCellsUseTheSubstitutionSettingsOfTheEditorOutsideCode() throws {
+            for isEnabled in [true, false] {
+                let editor = MarkdownTextView(usingTextLayoutManager: true)
+                editor.document = MarkdownDocument(markdown: "| ab `cd` |\n| - |")
+                textSettings.forEach { editor[keyPath: $0] = isEnabled }
+                let window = show(editor)
+                defer { hide(window) }
+                layout(editor)
+                let cell = try XCTUnwrap(cellView("Table header, column 1", in: editor) as? NSTextView)
+                focus(cell, selecting: NSRange(location: 0, length: 0))
+                XCTAssertEqual(textSettings.map { cell[keyPath: $0] }, textSettings.map { _ in isEnabled })
+
+                let results: [NSTextCheckingResult] = [
+                    .dashCheckingResult(range: NSRange(location: 0, length: 2), replacementString: "x"),
+                    .dashCheckingResult(range: NSRange(location: 3, length: 2), replacementString: "x")
+                ]
+                XCTAssertEqual(cell.delegate?.textView?(
+                    cell,
+                    didCheckTextIn: NSRange(location: 0, length: 5),
+                    types: NSTextCheckingAllTypes,
+                    options: [:],
+                    results: results,
+                    orthography: NSOrthography(dominantScript: "Latn", languageMap: [:]),
+                    wordCount: 2
+                ), [results[0]])
+            }
+        }
+
         func testResigningKeyKeepsTheCellSelection() throws {
             let editor = MarkdownTextView(usingTextLayoutManager: true)
             editor.frame = NSRect(x: 0, y: 0, width: 600, height: 400)

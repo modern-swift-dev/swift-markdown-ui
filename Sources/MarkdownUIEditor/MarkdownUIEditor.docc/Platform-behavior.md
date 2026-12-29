@@ -6,6 +6,8 @@ Dynamic Type applies on UIKit only. The built-in themes scale body, heading, cod
 
 On macOS, `MarkdownTextView` subclasses `NSTextView`. AppKit has no content size category, so theme fonts keep their sizes. `MarkdownEditor` places it in an `NSScrollView`. The view uses the responder chain for standard commands and supports the Format menu, keyboard shortcuts, find, spelling, substitutions, mouse selection, services, and native undo.
 
+Smart quotes, smart dashes, spelling correction, text completion, and data detection follow the settings in macOS, as in any `NSTextView`. Set properties such as `isAutomaticDashSubstitutionEnabled` on the view to change them. Table cells share these settings with the view, also when the user changes one in a cell. The editor never applies smart quotes, smart dashes, spelling correction, or text replacements in code or HTML.
+
 Both text views use TextKit 2. Their public editor APIs are the same where UIKit and AppKit permit it: set `document`, assign `editorTheme`, observe `markdownDelegate`, and call `canPerform(_:)` or `perform(_:)`.
 
 ## Languages

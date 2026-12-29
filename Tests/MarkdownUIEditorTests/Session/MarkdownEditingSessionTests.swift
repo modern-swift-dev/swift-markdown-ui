@@ -224,6 +224,24 @@ import XCTest
             }
         }
 
+        func testPastingTheSelectedTextTakesThePastedFormatting() {
+            let cases: [(source: String, markdown: String?, plainText: String, expected: String)] = [
+                ("hello **world**", "[hello world](/u)", "hello world", "[hello world](/u)"),
+                ("hello **world**", "HELLO *world*", "HELLO world", "HELLO *world*"),
+                ("hello **world**", nil, "hello world", "hello world"),
+                ("[a](/u) b", "[a](/v) b", "a b", "[a](/v) b"),
+                ("a\nb", "**a**\nb", "a\nb", "**a**\nb"),
+                ("a\n\nb", "**a**\\\n*b*", "a\nb", "**a**\\\n*b*")
+            ]
+            for (source, markdown, plainText, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = NSRange(location: 0, length: editor.markdownTextStorage.length - 1)
+                XCTAssertTrue(editor.editingSession.paste(MarkdownClipboardPayload(markdown: markdown, plainText: plainText)))
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), "\(source) \(markdown ?? plainText)")
+                editor.assertProjectsDocument(source)
+            }
+        }
+
         func testTypingInALinkKeepsTheTraitsOfItsFont() throws {
             #if canImport(UIKit)
                 let courier = try XCTUnwrap(UIFont(name: "Courier", size: 17))

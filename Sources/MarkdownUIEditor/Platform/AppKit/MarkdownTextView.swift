@@ -334,6 +334,7 @@
                event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift,
                handlesEditorShortcuts,
                editingSession.insertHardLineBreak() {
+                scrollToCaret()
                 return
             }
             super.keyDown(with: event)
@@ -565,6 +566,7 @@
                 super.paste(sender)
                 return
             }
+            scrollToCaret()
         }
     }
 
@@ -671,6 +673,13 @@
             return editingSession.acceptsEditorShortcuts
         }
 
+        /// Scrolls to the caret after an edit made by the session. AppKit does that only for its own edits.
+        func scrollToCaret() {
+            // Lines after the edit still have their old positions until they are laid out.
+            textLayoutManager?.textViewportLayoutController.layoutViewport()
+            scrollRangeToVisible(selectedRange())
+        }
+
         func attachEditingSessionIfNeeded() {
             guard !hasAttachedEditingSession else {
                 return
@@ -681,11 +690,6 @@
 
             allowsUndo = true
             linkTextAttributes = MarkdownEditorTheme.linkTextAttributes
-            isAutomaticSpellingCorrectionEnabled = true
-            isAutomaticTextCompletionEnabled = true
-            isAutomaticQuoteSubstitutionEnabled = true
-            isAutomaticDashSubstitutionEnabled = true
-            isAutomaticDataDetectionEnabled = true
             usesFindBar = true
             delegate = coordinator
             coordinator.observeUndoManager()
@@ -802,11 +806,27 @@
             guard let owner else {
                 return true
             }
-            return owner.recordingUndo {
+            let isNativeEdit = owner.recordingUndo {
                 ranges.count > 1
                     ? owner.editingSession.shouldReplaceCharacters(in: ranges, with: replacements)
                     : owner.editingSession.shouldReplaceCharacters(in: ranges[0], with: replacements[0])
             }
+            if !isNativeEdit, owner.isEditable {
+                owner.scrollToCaret()
+            }
+            return isNativeEdit
+        }
+
+        func textView(
+            _ textView: NSTextView,
+            didCheckTextIn range: NSRange,
+            types checkingTypes: NSTextCheckingTypes,
+            options: [NSSpellChecker.OptionKey: Any],
+            results: [NSTextCheckingResult],
+            orthography: NSOrthography,
+            wordCount: Int
+        ) -> [NSTextCheckingResult] {
+            textView.resultsThatKeepCode(results)
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -816,6 +836,30 @@
         func textDidEndEditing(_ notification: Notification) {
             owner?.editingSession.commitComposition()
             owner?.editingSession.endUndoRun()
+        }
+    }
+
+    extension NSTextView {
+        /// `results` without smart quotes, smart dashes, autocorrections and text replacements in code or HTML.
+        func resultsThatKeepCode(_ results: [NSTextCheckingResult]) -> [NSTextCheckingResult] {
+            let substitutions: NSTextCheckingResult.CheckingType = [.quote, .dash, .correction, .replacement]
+            return results.filter { result in
+                !substitutions.contains(result.resultType) || !containsCode(in: result.range)
+            }
+        }
+
+        private func containsCode(in range: NSRange) -> Bool {
+            guard let textStorage, NSMaxRange(range) <= textStorage.length else {
+                return false
+            }
+            var containsCode = false
+            textStorage.enumerateAttributes(in: range) { attributes, _, stop in
+                if attributes[.markdownEditorCode] != nil || attributes[.markdownEditorInlineHTML] != nil {
+                    containsCode = true
+                    stop.pointee = true
+                }
+            }
+            return containsCode
         }
     }
 
