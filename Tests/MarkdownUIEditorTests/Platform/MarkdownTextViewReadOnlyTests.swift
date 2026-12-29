@@ -247,10 +247,8 @@ import XCTest
                 manager.ensureLayout(for: manager.documentRange)
             }
             editor.layoutSubtreeIfNeeded()
-            let grid = try XCTUnwrap(subviews(of: NSGridView.self, in: editor).first)
-            return (0 ..< grid.numberOfRows).flatMap { row in
-                (0 ..< grid.numberOfColumns).compactMap { grid.cell(atColumnIndex: $0, rowIndex: row).contentView as? NSTextView }
-            }
+            let grid = try XCTUnwrap(subviews(of: AppKitMarkdownTableGridView.self, in: editor).first)
+            return grid.subviews.compactMap { $0 as? NSTextView }
         }
 
         private func rightClickMenu(on view: NSTextView) throws -> NSMenu {

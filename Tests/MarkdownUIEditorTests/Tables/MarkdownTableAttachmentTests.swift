@@ -66,6 +66,13 @@ import XCTest
         XCTAssertEqual(affected, [header, body], "Cached peers must determine the new maximum and rewrap when their column shrinks")
     }
 
+    func testCellLayoutSharesTheAvailableWidthInWholePoints() {
+        let positions = (0 ..< 4).map { MarkdownTableCellPosition(section: .header, column: $0) }
+        var layout = MarkdownTableCellLayoutCache(positions: positions, columnCount: 4)
+        _ = layout.update(availableWidth: 250) { position in position.column == 3 ? 50 : 150 }
+        XCTAssertEqual(layout.widths, [66, 67, 67, 50])
+    }
+
     func testCellLayoutRedistributesConstrainedWidthsAndRefreshesForConfigurationChanges() {
         let first = MarkdownTableCellPosition(section: .header, column: 0)
         let second = MarkdownTableCellPosition(section: .header, column: 1)
@@ -1166,6 +1173,34 @@ import XCTest
             }
         }
 
+        func testTextBelowATableMovesWhenTypingMakesTheTableHigher() throws {
+            let editor = showEditor("before\n\n| A | B |\n| - | - |\n| a | b |\n\nafter")
+            let length = editor.string.utf16.count
+            focus(try XCTUnwrap(cellView("Table row 1, column 2", in: editor)), selecting: NSRange(location: 1, length: 0))
+            for command in [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:))] {
+                _ = press(command, in: editor)
+                let grid = try XCTUnwrap(tableGrids(in: editor).first)
+                let after = editor.firstRect(forCharacterRange: NSRange(location: length - 1, length: 1), actualRange: nil)
+                let table = try XCTUnwrap(editor.window).convertToScreen(grid.convert(grid.bounds, to: nil))
+                XCTAssertLessThanOrEqual(after.maxY, table.minY, "\(command)")
+            }
+        }
+
+        func testCellsHiddenWhileTheirColumnGrowsAreLaidOutWhenTheyAppear() throws {
+            let editor = showInScrollView("| A | B |\n| - | -: |\n" + String(repeating: "| a | b |\n", count: 40))
+            let last = try XCTUnwrap(cellView("Table row 40, column 2", in: editor))
+            let cell = try XCTUnwrap(cellView("Table row 1, column 2", in: editor))
+            focus(cell, selecting: NSRange(location: 1, length: 0))
+            typeText(" and more text", into: cell)
+            layout(editor)
+            XCTAssertEqual(last.frame.width, cell.frame.width)
+
+            last.scrollToVisible(last.bounds)
+            editor.window?.layoutIfNeeded()
+            XCTAssertFalse(last.visibleRect.isEmpty)
+            XCTAssertEqual(last.subviews.map(\.frame.width), last.subviews.map { _ in cell.frame.width }, "The views that show the text are as wide as the cell")
+        }
+
         func testLeftAndRightArrowsFollowRightToLeftText() throws {
             let editor = showEditor("before\n\n| A | \u{5D0}\u{5D1} | C |\n| - | - | - |\n\nafter")
             focus(try XCTUnwrap(cellView("Table header, column 1", in: editor)), selecting: NSRange(location: 1, length: 0))
@@ -1193,6 +1228,106 @@ import XCTest
             XCTAssertEqual(press(#selector(NSResponder.moveDown(_:)), in: editor), "editor 8")
         }
     #endif
+
+    func testTheTimeForAKeyThatResizesATableGrowsNoFasterThanItsRows() throws {
+        let rowCounts = [40, 160]
+        let editors = rowCounts.map { rows in
+            showEditor("| a | b | c | d | e |\n| - | - | - | - | - |\n" + String(repeating: "| alpha | beta | gamma | delta | epsilon |\n", count: rows))
+        }
+        let cells = try editors.map { try XCTUnwrap(cellView("Table row 1, column 2", in: $0)) }
+        for (key, name) in [("i", "wider column"), ("\n", "higher row")] {
+            var fastest = rowCounts.map { _ in Duration.seconds(60) }
+            // Taking turns, and the fastest key of each table, leaves out what else the computer does.
+            for _ in 0 ..< 8 {
+                for (index, (editor, cell)) in zip(editors, cells).enumerated() {
+                    focus(cell, selecting: NSRange(location: 1, length: 0))
+                    let grid = try XCTUnwrap(tableGrids(in: editor).first)
+                    let size = grid.frame.size
+                    let duration = ContinuousClock().measure {
+                        typeText(key, into: cell)
+                        layout(editor)
+                    }
+                    XCTAssertNotEqual(grid.frame.size, size, "The key resizes the table: \(name)")
+                    fastest[index] = min(fastest[index], duration)
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+                }
+            }
+            // Four times the rows take up to four times as long, or sixteen times when growing with their square.
+            XCTAssertLessThan(fastest[1] / fastest[0], 8, "\(name): \(fastest)")
+        }
+    }
+
+    func testCellsFillTheTableFromTheSideWhereTheLayoutStarts() throws {
+        let source = "| A | Longer | C |\n| - | - | - |\n| a | b<br>b<br>b | c |\n| d | e | f |"
+        let grid = try XCTUnwrap(tableGrids(in: showEditor(source)).first)
+        for isRightToLeft in [false, true] {
+            #if os(macOS)
+                grid.userInterfaceLayoutDirection = isRightToLeft ? .rightToLeft : .leftToRight
+            #else
+                grid.semanticContentAttribute = isRightToLeft ? .forceRightToLeft : .forceLeftToRight
+                grid.setNeedsLayout()
+            #endif
+            let texts = gridText(in: grid).map { row in row.map(\.string) }
+            XCTAssertEqual(texts.map { isRightToLeft ? $0.reversed() : $0 }, [["A", "Longer", "C"], ["a", "b\nb\nb", "c"], ["d", "e", "f"]])
+            let rows = gridCells(in: grid).map { isRightToLeft ? $0.reversed() : $0 }
+            var top: CGFloat = 0
+            for row in rows {
+                var edge = isRightToLeft ? grid.bounds.maxX : 0
+                for cell in row {
+                    XCTAssertEqual(isRightToLeft ? cell.frame.maxX : cell.frame.minX, edge)
+                    XCTAssertEqual(cell.frame.minY, top)
+                    XCTAssertEqual(cell.frame.height, row[0].frame.height)
+                    edge += isRightToLeft ? -cell.frame.width : cell.frame.width
+                }
+                XCTAssertEqual(edge, isRightToLeft ? 0 : grid.bounds.maxX)
+                top += row[0].frame.height
+            }
+            XCTAssertEqual(top, grid.bounds.maxY)
+        }
+    }
+
+    func testCellsAreReadInOrderAfterInsertingAndRemovingRowsAndColumns() throws {
+        let editor = showEditor("| A | B |\n| - | - |\n| a | b |\n| c | d |")
+        let commands: [MarkdownEditorCommand] = [
+            .insertTableRow, .insertTableColumn, .deleteTableRow, .insertTableColumn, .deleteTableColumn, .insertTableRow
+        ]
+        for command in commands {
+            focus(try XCTUnwrap(cellView("Table row 1, column 1", in: editor)), selecting: NSRange(location: 0, length: 0))
+            editor.perform(command)
+            layout(editor)
+            let grid = try XCTUnwrap(tableGrids(in: editor).first)
+            let newGrid = try makeGrid(for: MarkdownTableAttachment(table: tableAttachments(in: editor)[0].controller.table))
+            XCTAssertEqual(cellLabels(in: grid), cellLabels(in: newGrid), "\(command)")
+        }
+    }
+
+    func testALineBreakTypedIntoAnEmptyCellMakesItAsHighAsANewOne() throws {
+        let editor = showEditor("| A | B |\n| - | - |\n| | b |")
+        typeText("\n", into: try XCTUnwrap(cellView("Table row 1, column 1", in: editor)))
+        layout(editor)
+        let newEditor = showEditor(editor.document)
+        XCTAssertEqual(tableGrids(in: editor).map(gridDescription), tableGrids(in: newEditor).map(gridDescription))
+    }
+
+    func testTypingInACellThatEndsWithLineBreaksMakesItAsHighAsANewOne() throws {
+        for (source, caret) in [("<br />", 0), ("<br />", 1), ("<br /><br />", 0), ("<br /><br />", 1), ("<br /><br />", 2), ("a<br />", 1)] {
+            for text in ["\n", "x"] {
+                try closingWindows {
+                    let editor = showEditor("| A | B |\n| - | - |\n| \(source) | b |")
+                    let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+                    focus(cell, selecting: NSRange(location: caret, length: 0))
+                    typeText(text, into: cell)
+                    layout(editor)
+                    XCTAssertEqual(selectedRange(of: cell), NSRange(location: caret + 1, length: 0))
+                    let newEditor = showEditor(editor.document)
+                    XCTAssertEqual(
+                        tableGrids(in: editor).map(gridDescription), tableGrids(in: newEditor).map(gridDescription),
+                        "\(text.debugDescription) at \(caret) in \(source)"
+                    )
+                }
+            }
+        }
+    }
 
     func testTypedCellTextLooksAsItDoesAfterAReload() throws {
         let theme = cellTheme(fontName: "Helvetica", size: 21, color: .systemRed)
@@ -1315,6 +1450,34 @@ import XCTest
         let paragraph = showEditor("")
         XCTAssertTrue(paragraph.editingSession.paste(payload))
         XCTAssertEqual(paragraph.document, MarkdownDocument(markdown: "**bold**\\\n[link](u)"))
+    }
+
+    func testAGridStaysOnScreenWhenAnOlderViewProviderGoesAway() throws {
+        let attachment = MarkdownTableAttachment(table: sizingTable())
+        let storage = NSTextContentStorage()
+        let container = NSTextContainer(size: CGSize(width: 240, height: 1000))
+        let manager = NSTextLayoutManager()
+        storage.addTextLayoutManager(manager)
+        manager.textContainer = container
+        func makeProvider() throws -> NSTextAttachmentViewProvider {
+            try XCTUnwrap(attachment.viewProvider(for: nil, location: storage.documentRange.location, textContainer: container))
+        }
+        #if os(macOS)
+            let line = NSView()
+        #else
+            let line = UIView()
+        #endif
+        var newest: NSTextAttachmentViewProvider?
+        try autoreleasepool {
+            let older = try makeProvider()
+            let grid = try XCTUnwrap(older.view)
+            newest = try makeProvider()
+            XCTAssertTrue(newest?.view === grid)
+            line.addSubview(grid)
+        }
+        XCTAssertEqual(line.subviews, [try XCTUnwrap(newest?.view)])
+        newest = nil
+        XCTAssertEqual(line.subviews, [])
     }
 
     func testSameDocumentLinksInCellsScrollToTheirHeading() throws {
@@ -1486,8 +1649,7 @@ import XCTest
             let container = NSTextContainer(size: NSSize(width: 240, height: 1000))
             let provider = try XCTUnwrap(attachment.viewProvider(for: nil, location: storage.documentRange.location, textContainer: container))
             let view = try XCTUnwrap(provider.view as? AppKitMarkdownTableGridView)
-            let grid = try XCTUnwrap(firstSubview(of: NSGridView.self, in: view))
-            let cell = try XCTUnwrap(grid.cell(atColumnIndex: 0, rowIndex: 1).contentView as? NSTextView)
+            let cell = gridCells(in: view)[1][0]
             let initialResizeCount = view.attachmentResizeCount
             let initialHeight = view.frame.height
 
@@ -1518,9 +1680,9 @@ import XCTest
                     manager.ensureLayout(for: manager.documentRange)
                 }
                 editor.layoutSubtreeIfNeeded()
-                let grid = try XCTUnwrap(firstSubview(of: NSGridView.self, in: editor))
-                let first = try XCTUnwrap(grid.cell(atColumnIndex: 0, rowIndex: 0).contentView as? NSTextView)
-                let second = try XCTUnwrap(grid.cell(atColumnIndex: 1, rowIndex: 0).contentView as? NSTextView)
+                let cells = gridCells(in: editor)
+                let first = cells[0][0]
+                let second = cells[0][1]
                 window.makeFirstResponder(first)
                 if selection.length > 0 {
                     window.makeFirstResponder(second)
@@ -1592,8 +1754,7 @@ import XCTest
             }
             func firstCell() throws -> NSTextView {
                 layout()
-                let grid = try XCTUnwrap(firstSubview(of: NSGridView.self, in: editor))
-                return try XCTUnwrap(grid.cell(atColumnIndex: 0, rowIndex: 0).contentView as? NSTextView)
+                return try XCTUnwrap(gridCells(in: editor).first?.first)
             }
             func table() throws -> MarkdownTable {
                 try XCTUnwrap(editor.document.blocks.compactMap { block -> MarkdownTable? in
@@ -1807,17 +1968,16 @@ import XCTest
                 )
             )
             let rootView = try XCTUnwrap(provider.view)
-            let gridView = try XCTUnwrap(firstSubview(of: NSGridView.self, in: rootView))
             rootView.frame.size = rootView.intrinsicContentSize
             rootView.layoutSubtreeIfNeeded()
 
-            let firstWidth = gridView.column(at: 0).width
-            let secondWidth = gridView.column(at: 1).width
+            let shortField = gridCells(in: rootView)[0][0]
+            let wrappingField = gridCells(in: rootView)[0][1]
+            let firstWidth = shortField.frame.width
+            let secondWidth = wrappingField.frame.width
             XCTAssertLessThanOrEqual(firstWidth + secondWidth, 180.001)
             XCTAssertGreaterThan(secondWidth, firstWidth)
 
-            let shortField = try XCTUnwrap(gridView.cell(atColumnIndex: 0, rowIndex: 0).contentView as? NSTextView)
-            let wrappingField = try XCTUnwrap(gridView.cell(atColumnIndex: 1, rowIndex: 0).contentView as? NSTextView)
             XCTAssertGreaterThan(wrappingField.intrinsicContentSize.height, shortField.intrinsicContentSize.height)
         }
 
@@ -1874,17 +2034,10 @@ import XCTest
             }
             textView.layoutSubtreeIfNeeded()
 
-            let gridView = try XCTUnwrap(firstSubview(of: NSGridView.self, in: textView))
-            let attachmentView = try XCTUnwrap(gridView.superview)
-            XCTAssertEqual(gridView.numberOfColumns, 2)
-            XCTAssertEqual(gridView.numberOfRows, 3)
-            XCTAssertGreaterThanOrEqual(attachmentView.bounds.width, gridView.frame.maxX)
-            XCTAssertGreaterThanOrEqual(attachmentView.bounds.height, gridView.frame.maxY)
-            let cellFrames = (0 ..< gridView.numberOfRows).flatMap { row in
-                (0 ..< gridView.numberOfColumns).map { column in
-                    gridView.cell(atColumnIndex: column, rowIndex: row).contentView?.frame ?? .zero
-                }
-            }
+            let grid = try XCTUnwrap(firstSubview(of: AppKitMarkdownTableGridView.self, in: textView))
+            XCTAssertEqual(gridCells(in: grid).map(\.count), [2, 2, 2])
+            let cellFrames = gridCells(in: grid).joined().map(\.frame)
+            XCTAssertTrue(cellFrames.allSatisfy(grid.bounds.contains))
             XCTAssertEqual(Set(cellFrames.map(\.origin)).count, 6)
             XCTAssertTrue(cellFrames.allSatisfy { $0.width > 0 && $0.height > 0 })
         }
@@ -1908,10 +2061,7 @@ import XCTest
             )
             window.contentView = rootView
             window.makeKeyAndOrderFront(nil)
-            let gridView = try XCTUnwrap(firstSubview(of: NSGridView.self, in: rootView))
-            let firstCell = try XCTUnwrap(
-                gridView.cell(atColumnIndex: 0, rowIndex: 0).contentView as? NSTextView
-            )
+            let firstCell = gridCells(in: rootView)[0][0]
             firstCell.setSelectedRange(NSRange(location: firstCell.string.utf16.count, length: 0))
             window.makeFirstResponder(firstCell)
 
@@ -2215,7 +2365,7 @@ import XCTest
             XCTAssertEqual(cells.count, 6)
             let formatCell = try XCTUnwrap(cells.first { $0.text == "Format" })
             let wrappingCell = try XCTUnwrap(cells.first { $0.text.hasPrefix("A longer destination") })
-            let wrappingRow = try XCTUnwrap(wrappingCell.superview as? UIStackView)
+            let neighboringCell = try XCTUnwrap(cells.first { $0.text == "Link" })
             XCTAssertGreaterThan(wrappingCell.bounds.width, formatCell.bounds.width)
             XCTAssertGreaterThan(wrappingCell.intrinsicContentSize.height, formatCell.intrinsicContentSize.height)
             XCTAssertEqual(
@@ -2223,8 +2373,9 @@ import XCTest
                 wrappingCell.intrinsicContentSize.height,
                 accuracy: 0.001
             )
-            XCTAssertEqual(wrappingRow.bounds.height, wrappingCell.bounds.height, accuracy: 0.001)
-            XCTAssertGreaterThan(wrappingRow.bounds.height, formatCell.bounds.height)
+            XCTAssertEqual(neighboringCell.frame.minY, wrappingCell.frame.minY)
+            XCTAssertEqual(neighboringCell.bounds.height, wrappingCell.bounds.height, accuracy: 0.001)
+            XCTAssertGreaterThan(wrappingCell.bounds.height, formatCell.bounds.height)
             XCTAssertGreaterThan(rootView.intrinsicContentSize.height, formatCell.intrinsicContentSize.height * 3)
             XCTAssertEqual(rootView.bounds.height, rootView.intrinsicContentSize.height, accuracy: 0.001)
         }
@@ -2402,6 +2553,13 @@ import XCTest
         )
     }
 
+    /// Cells in the order they are shown, row by row.
+    private func rowsFromTheTop<Cell: PlatformView>(of cells: [Cell]) -> [[Cell]] {
+        Dictionary(grouping: cells, by: \.frame.minY)
+            .sorted { $0.key < $1.key }
+            .map { $0.value.sorted { $0.frame.minX < $1.frame.minX } }
+    }
+
     /// Removes the node identifiers each projection assigns, which differ between grids.
     private func withoutNodeIDs(_ text: NSAttributedString) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: text)
@@ -2420,12 +2578,11 @@ import XCTest
         }
 
         private func gridCells(in rootView: NSView) -> [[NSTextView]] {
-            guard let gridView = firstSubview(of: NSGridView.self, in: rootView) else {
+            guard let grid = firstSubview(of: AppKitMarkdownTableGridView.self, in: rootView) else {
                 return []
             }
-            return (0 ..< gridView.numberOfRows).map { row in
-                (0 ..< gridView.numberOfColumns).compactMap { gridView.cell(atColumnIndex: $0, rowIndex: row).contentView as? NSTextView }
-            }
+            grid.layoutSubtreeIfNeeded()
+            return rowsFromTheTop(of: grid.subviews.compactMap { $0 as? NSTextView })
         }
 
         private func gridText(in rootView: NSView) -> [[NSAttributedString]] {
@@ -2435,12 +2592,16 @@ import XCTest
         private func gridDescription(_ rootView: NSView) -> [String] {
             rootView.frame.size = rootView.intrinsicContentSize
             rootView.layoutSubtreeIfNeeded()
-            // Text views in an existing grid keep their fitted height below the top of a taller row.
             return ["\(rootView.frame.size)"] + gridCells(in: rootView).map { row in
                 row.map { cell in
-                    "\(cell.string) \(cell.alignment.rawValue) \(cell.accessibilityLabel() ?? "") \(cell.frame.minX) \(cell.frame.maxY) \(cell.frame.width)"
+                    "\(cell.string) \(cell.alignment.rawValue) \(cell.accessibilityLabel() ?? "") \(cell.frame)"
                 }.joined(separator: " | ")
             }
+        }
+
+        /// The labels of a grid's cells in the order that assistive technologies read them.
+        private func cellLabels(in grid: NSView) -> [String?] {
+            grid.subviews.map { $0.accessibilityLabel() }
         }
 
         /// Shows an editor in a scroll view as high as a few rows of a table.
@@ -2585,12 +2746,11 @@ import XCTest
         }
 
         private func gridCells(in rootView: UIView) -> [[UITextView]] {
-            guard let stack = subviews(of: UIStackView.self, in: rootView).first(where: { $0.axis == .vertical }) else {
+            guard let grid = subviews(of: UIKitMarkdownTableGridView.self, in: rootView).first else {
                 return []
             }
-            return stack.arrangedSubviews.map { row in
-                ((row as? UIStackView)?.arrangedSubviews ?? []).compactMap { $0 as? UITextView }
-            }
+            grid.layoutIfNeeded()
+            return rowsFromTheTop(of: grid.subviews.compactMap { $0 as? UITextView })
         }
 
         private func gridText(in rootView: UIView) -> [[NSAttributedString]] {
@@ -2598,8 +2758,6 @@ import XCTest
         }
 
         private func gridDescription(_ rootView: UIView) -> [String] {
-            // A rebuilt stack reports its fitting size only after a layout pass.
-            rootView.layoutIfNeeded()
             rootView.bounds.size = rootView.intrinsicContentSize
             rootView.layoutIfNeeded()
             return ["\(rootView.bounds.size)"] + gridCells(in: rootView).map { row in
@@ -2607,6 +2765,11 @@ import XCTest
                     "\(cell.text ?? "") \(cell.textAlignment.rawValue) \(cell.accessibilityLabel ?? "") \(cell.frame)"
                 }.joined(separator: " | ")
             }
+        }
+
+        /// The labels of a grid's cells in the order that assistive technologies read them.
+        private func cellLabels(in grid: UIView) -> [String?] {
+            grid.subviews.map(\.accessibilityLabel)
         }
 
         private func show(_ editor: MarkdownTextView) -> UIWindow {

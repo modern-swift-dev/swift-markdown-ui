@@ -875,10 +875,10 @@ enum MarkdownTableCellSourceCodec {
                 preferredColumnWidths[column] = positionsByColumn[column]
                     .compactMap { preferredCellWidths[$0] }.max() ?? MarkdownTableColumnLayout.minimumColumnWidth
             }
-            let resolvedWidths = MarkdownTableColumnLayout.widths(
+            let resolvedWidths = MarkdownTableColumnLayout.aligned(MarkdownTableColumnLayout.widths(
                 preferredWidths: preferredColumnWidths,
                 availableWidth: availableWidth
-            )
+            ))
             var affected = Set(measuredPositions)
             for column in resolvedWidths.indices where !widths.indices.contains(column) || widths[column] != resolvedWidths[column] {
                 affected.formUnion(positionsByColumn[column])
@@ -984,6 +984,32 @@ enum MarkdownTableCellSourceCodec {
         return MarkdownProjectionBuilder.ReusableAttachments(in: text, range: NSRange(location: 0, length: text.length))
     }
 
+    /// Lays out the fragment holding a table again, which moves the later ones, and returns the table's range.
+    /// Without a table in the storage, everything is laid out again.
+    @MainActor private func invalidateMarkdownTableLayout(
+        of controller: MarkdownTableController?,
+        in storage: NSTextStorage,
+        manager: NSTextLayoutManager
+    ) -> NSRange? {
+        var attachmentRange: NSRange?
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            if let controller, (value as? MarkdownTableAttachment)?.controller === controller {
+                attachmentRange = NSRange(location: range.location, length: 1)
+                stop.pointee = true
+            }
+        }
+        guard let attachmentRange,
+              let contentManager = manager.textContentManager,
+              let start = contentManager.location(manager.documentRange.location, offsetBy: attachmentRange.location),
+              let end = contentManager.location(start, offsetBy: attachmentRange.length),
+              let textRange = NSTextRange(location: start, end: end) else {
+            manager.invalidateLayout(for: manager.documentRange)
+            return nil
+        }
+        manager.invalidateLayout(for: textRange)
+        return attachmentRange
+    }
+
     private func markdownTableAccessibilityLabel(for position: MarkdownTableCellPosition) -> String {
         switch position.section {
             case .header: localized("Table header, column \(position.column + 1)")
@@ -1086,6 +1112,15 @@ enum MarkdownTableCellSourceCodec {
     /// Creates the UIKit view used to edit a `MarkdownTableAttachment`.
     public final class MarkdownTableAttachmentViewProvider: NSTextAttachmentViewProvider {
         var availableWidth: CGFloat?
+        private var grid: UIKitMarkdownTableGridView?
+
+        deinit {
+            // UIKit removes the view of a provider that goes away from its superview, even if a newer provider shows it.
+            let id = ObjectIdentifier(self)
+            if let grid, MainActor.assumeIsolated({ grid.providerID != id }) {
+                view = nil
+            }
+        }
 
         /// Returns the grid's size for the available line width, or zero before the grid is loaded.
         override public func attachmentBounds(
@@ -1126,6 +1161,9 @@ enum MarkdownTableCellSourceCodec {
                 grid.layoutIfNeeded()
             }
             tracksTextAttachmentViewBounds = true
+            let id = ObjectIdentifier(self)
+            MainActor.assumeIsolated { grid.providerID = id }
+            self.grid = grid
             view = grid
         }
     }
@@ -1134,16 +1172,18 @@ enum MarkdownTableCellSourceCodec {
         private(set) var attachmentResizeCount = 0
         /// Character range whose layout the most recent resize invalidated.
         private(set) var invalidatedAttachmentRange: NSRange?
+        /// Identifies the newest of the attachment's view providers, which all show this grid.
+        var providerID: ObjectIdentifier?
         /// The attachment owns the controller, which keeps this grid for reuse.
         private weak var controller: MarkdownTableController?
         private var maximumWidth: CGFloat?
-        private let stack = UIStackView()
+        /// The cells of each row, starting with the header. Subviews have the same order.
+        private var rows: [[MarkdownTableCellTextView]] = []
         private var fields: [MarkdownTableCellPosition: MarkdownTableCellTextView] = [:]
-        private var columnWidthConstraints: [[NSLayoutConstraint]] = []
         private var isEditingCell = false
-        private var rowStacks: [MarkdownTableRowStackView] = []
         private var cellLayout = MarkdownTableCellLayoutCache(positions: [], columnCount: 0)
         private var cellHeights: [MarkdownTableCellPosition: CGFloat] = [:]
+        private var rowHeights: [MarkdownTableCellPosition.Section: CGFloat] = [:]
         /// The pasteboard that cells copy to and paste from.
         var pasteboard = UIPasteboard.general
         /// Projects cell text at this grid's text size when the table has no editor theme.
@@ -1157,16 +1197,9 @@ enum MarkdownTableCellSourceCodec {
             registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (grid: UIKitMarkdownTableGridView, _) in
                 grid.contentSizeCategoryDidChange()
             }
-            stack.axis = .vertical
-            stack.spacing = 0
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(stack)
-            NSLayoutConstraint.activate([
-                stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-                stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-                stack.topAnchor.constraint(equalTo: topAnchor),
-                stack.bottomAnchor.constraint(equalTo: bottomAnchor)
-            ])
+            registerForTraitChanges([UITraitLayoutDirection.self]) { (grid: UIKitMarkdownTableGridView, _) in
+                grid.setNeedsLayout()
+            }
             rebuild()
             controller.onPresentationChange = { [weak self] change in
                 guard let self, !self.isEditingCell else {
@@ -1207,7 +1240,23 @@ enum MarkdownTableCellSourceCodec {
         }
 
         override var intrinsicContentSize: CGSize {
-            stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            CGSize(width: cellLayout.widths.reduce(0, +), height: rowHeights.values.reduce(0, +))
+        }
+
+        /// Places the cells. Their sizes are known, and Auto Layout takes too long in tables with many rows.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            var widths = cellLayout.widths
+            // The last column fills a view that is wider than the table.
+            widths[widths.count - 1] += max(0, bounds.width - intrinsicContentSize.width)
+            let frames = MarkdownTableColumnLayout.cellFrames(
+                columnWidths: widths,
+                rowHeights: rows.indices.map { rowHeights[MarkdownTableCellPosition(row: $0, column: 0).section] ?? 0 },
+                isRightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft
+            )
+            for (field, frame) in zip(rows.joined(), frames) where field.frame != frame {
+                field.frame = frame
+            }
         }
 
         func textViewDidChange(_ textView: UITextView) {
@@ -1222,6 +1271,12 @@ enum MarkdownTableCellSourceCodec {
                 if controller.showStoredStyle(in: field.textStorage, at: field.position, defaultTheme: cellTheme) {
                     selectionDidChange(in: field)
                 }
+            }
+            // UIKit measures an empty last line in its default font, until the cell was laid out for a line break typed
+            // into an empty cell, and until its text changes after that for text typed before other line breaks.
+            field.layoutIfNeeded()
+            if field.markedTextRange == nil, field.textStorage.string.hasSuffix("\n") {
+                field.textStorage.edited(.editedCharacters, range: NSRange(location: 0, length: field.textStorage.length), changeInLength: 0)
             }
             if updateColumnWidths(changedCells: [field.position]) {
                 resizeAttachment()
@@ -1308,21 +1363,17 @@ enum MarkdownTableCellSourceCodec {
                 return
             }
             let images = markdownTableReusableImages(in: fields.values.map(\.attributedText))
-            stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            fields.values.forEach { $0.removeFromSuperview() }
             fields.removeAll()
-            columnWidthConstraints.removeAll()
-            rowStacks.removeAll()
             cellHeights.removeAll()
+            rowHeights.removeAll()
             let count = max(controller.columnCount, 1)
-            columnWidthConstraints = Array(repeating: [], count: count)
-            for row in -1 ..< controller.table.rows.count {
-                let rowStack = makeRow(section: row < 0 ? .header : .body(row: row), columnCount: count, reusing: images)
-                stack.addArrangedSubview(rowStack)
-                rowStacks.append(rowStack)
+            rows = (0 ... controller.table.rows.count).map { row in
+                makeRow(row, columnCount: count, reusing: images)
             }
-            for case let field as MarkdownTableCellTextView in rowStacks.flatMap(\.arrangedSubviews) {
+            for field in rows.joined() {
+                addSubview(field)
                 fields[field.position] = field
-                columnWidthConstraints[field.position.column].append(field.widthConstraint)
             }
             cellLayout = MarkdownTableCellLayoutCache(positions: Array(fields.keys), columnCount: count)
             updateColumnWidths()
@@ -1334,8 +1385,8 @@ enum MarkdownTableCellSourceCodec {
             guard let controller else {
                 return
             }
-            let columnCount = columnWidthConstraints.count
-            let rowCount = rowStacks.count
+            let columnCount = cellLayout.widths.count
+            let rowCount = rows.count
             let rowDelta = controller.table.rows.count + 1 - rowCount
             let columnDelta = max(controller.columnCount, 1) - columnCount
             switch change {
@@ -1345,22 +1396,19 @@ enum MarkdownTableCellSourceCodec {
                     }
                     updateColumnWidths(changedCells: [position])
                 case let .insertedRow(row) where rowDelta == 1 && columnDelta == 0 && row >= 0 && row < rowCount:
-                    let rowStack = makeRow(section: .body(row: row), columnCount: columnCount)
-                    stack.insertArrangedSubview(rowStack, at: row + 1)
-                    rowStacks.insert(rowStack, at: row + 1)
+                    rows.insert(makeRow(row + 1, columnCount: columnCount), at: row + 1)
                     reindex(previousColumns: Array(0 ..< columnCount))
                 case let .removedRow(row) where rowDelta == -1 && columnDelta == 0 && row >= 0 && row + 1 < rowCount:
-                    rowStacks.remove(at: row + 1).removeFromSuperview()
+                    rows.remove(at: row + 1).forEach { $0.removeFromSuperview() }
                     reindex(previousColumns: Array(0 ..< columnCount))
                 case let .insertedColumn(column) where rowDelta == 0 && columnDelta == 1 && column >= 0 && column <= columnCount:
-                    for (row, rowStack) in rowStacks.enumerated() {
-                        let section: MarkdownTableCellPosition.Section = row == 0 ? .header : .body(row: row - 1)
-                        rowStack.insertArrangedSubview(makeField(at: MarkdownTableCellPosition(section: section, column: column)), at: column)
+                    for row in rows.indices {
+                        rows[row].insert(makeField(at: MarkdownTableCellPosition(row: row, column: column)), at: column)
                     }
                     reindex(previousColumns: (0 ... columnCount).map { $0 < column ? $0 : $0 == column ? nil : $0 - 1 })
                 case let .removedColumn(column) where rowDelta == 0 && columnDelta == -1 && column >= 0 && column < columnCount:
-                    for rowStack in rowStacks {
-                        rowStack.arrangedSubviews[column].removeFromSuperview()
+                    for row in rows.indices {
+                        rows[row].remove(at: column).removeFromSuperview()
                     }
                     reindex(previousColumns: (0 ..< columnCount - 1).map { $0 < column ? $0 : $0 + 1 })
                 default:
@@ -1375,11 +1423,9 @@ enum MarkdownTableCellSourceCodec {
             var previousPositions: [MarkdownTableCellPosition: MarkdownTableCellPosition] = [:]
             var updatedHeights: [MarkdownTableCellPosition: CGFloat] = [:]
             var newCells: [MarkdownTableCellPosition] = []
-            columnWidthConstraints = Array(repeating: [], count: previousColumns.count)
-            for (row, rowStack) in rowStacks.enumerated() {
-                let section: MarkdownTableCellPosition.Section = row == 0 ? .header : .body(row: row - 1)
-                for case let (column, field as MarkdownTableCellTextView) in rowStack.arrangedSubviews.enumerated() {
-                    let position = MarkdownTableCellPosition(section: section, column: column)
+            for (row, cells) in rows.enumerated() {
+                for (column, field) in cells.enumerated() {
+                    let position = MarkdownTableCellPosition(row: row, column: column)
                     if fields[field.position] === field {
                         previousPositions[position] = field.position
                         updatedHeights[position] = cellHeights[field.position]
@@ -1387,16 +1433,17 @@ enum MarkdownTableCellSourceCodec {
                             controller?.updateSelection(at: position, range: field.selectedRange)
                         }
                     } else {
+                        insertSubview(field, at: updatedFields.count)
                         newCells.append(position)
                     }
                     field.position = position
                     field.accessibilityLabel = markdownTableAccessibilityLabel(for: position)
                     updatedFields[position] = field
-                    columnWidthConstraints[column].append(field.widthConstraint)
                 }
             }
             fields = updatedFields
             cellHeights = updatedHeights
+            rowHeights.removeAll()
             cellLayout.reindex(
                 positions: Array(updatedFields.keys),
                 columnCount: previousColumns.count,
@@ -1406,21 +1453,16 @@ enum MarkdownTableCellSourceCodec {
             updateColumnWidths(changedCells: newCells, remeasuringAllRows: true)
         }
 
-        /// Makes a row's cells, whose images keep the attachments in `images` that show them.
+        /// Makes the cells of a row, where row zero is the header. Their images keep the attachments in
+        /// `images` that show them.
         private func makeRow(
-            section: MarkdownTableCellPosition.Section,
+            _ row: Int,
             columnCount: Int,
             reusing images: MarkdownProjectionBuilder.ReusableAttachments? = nil
-        ) -> MarkdownTableRowStackView {
-            let rowStack = MarkdownTableRowStackView()
-            rowStack.axis = .horizontal
-            rowStack.spacing = 0
-            rowStack.distribution = .fill
-            for column in 0 ..< columnCount {
-                rowStack.addArrangedSubview(makeField(at: MarkdownTableCellPosition(section: section, column: column), reusing: images))
+        ) -> [MarkdownTableCellTextView] {
+            (0 ..< columnCount).map { column in
+                makeField(at: MarkdownTableCellPosition(row: row, column: column), reusing: images)
             }
-            rowStack.heightConstraint.isActive = true
-            return rowStack
         }
 
         private func makeField(
@@ -1436,7 +1478,6 @@ enum MarkdownTableCellSourceCodec {
             field.isScrollEnabled = false
             field.textContainerInset = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
             field.textContainer.lineFragmentPadding = 0
-            field.setContentHuggingPriority(.required, for: .vertical)
             field.accessibilityLabel = markdownTableAccessibilityLabel(for: position)
             field.isEditable = controller?.isEditable ?? false
             field.grid = self
@@ -1452,7 +1493,6 @@ enum MarkdownTableCellSourceCodec {
                     self.rebuildIfNeededAndFocus(destination)
                 }
             }
-            field.widthConstraint.isActive = true
             return field
         }
 
@@ -1493,38 +1533,20 @@ enum MarkdownTableCellSourceCodec {
                 return markdownTableCellTextWidth(field.attributedText) + field.textContainerInset.left + field.textContainerInset.right + 2
             }
             let widths = cellLayout.widths
-            for column in widths.indices where !previousWidths.indices.contains(column) || previousWidths[column] != widths[column] {
-                for constraint in columnWidthConstraints[column] where constraint.constant != widths[column] {
-                    constraint.constant = widths[column]
-                }
-            }
-            var affectedRows = remeasuringAllRows ? Set(rowStacks.indices) : []
+            var affectedRows = remeasuringAllRows ? Set(rows.compactMap(\.first?.position.section)) : []
             for position in affected {
                 guard let field = fields[position] else {
                     continue
                 }
-                // Cells inserted into an existing column take its width here.
-                if field.widthConstraint.constant != widths[position.column] {
-                    field.widthConstraint.constant = widths[position.column]
-                }
                 field.layoutWidth = widths[position.column]
-                let height = field.measuredHeight
-                if cellHeights[position] != height {
-                    cellHeights[position] = height
-                    field.invalidateIntrinsicContentSize()
-                }
-                let row = switch position.section {
-                    case .header: 0
-                    case let .body(row): row + 1
-                }
-                affectedRows.insert(row)
+                cellHeights[position] = field.intrinsicContentSize.height
+                affectedRows.insert(position.section)
             }
             var heightChanged = false
-            for row in affectedRows {
-                let section: MarkdownTableCellPosition.Section = row == 0 ? .header : .body(row: row - 1)
+            for section in affectedRows {
                 let height = widths.indices.compactMap { cellHeights[.init(section: section, column: $0)] }.max() ?? 28
-                if rowStacks[row].heightConstraint.constant != height {
-                    rowStacks[row].heightConstraint.constant = height
+                if rowHeights[section] != height {
+                    rowHeights[section] = height
                     heightChanged = true
                 }
             }
@@ -1556,7 +1578,7 @@ enum MarkdownTableCellSourceCodec {
                 while let view = ancestor {
                     if let editor = view as? MarkdownTextView {
                         if let manager = editor.textLayoutManager {
-                            invalidateAttachmentLayout(in: editor, manager: manager)
+                            invalidatedAttachmentRange = invalidateMarkdownTableLayout(of: controller, in: editor.textStorage, manager: manager)
                         }
                         editor.setNeedsLayout()
                         break
@@ -1564,29 +1586,6 @@ enum MarkdownTableCellSourceCodec {
                     ancestor = view.superview
                 }
             }
-        }
-
-        /// Invalidates only the fragment holding this table; later fragments move during relayout.
-        private func invalidateAttachmentLayout(in editor: MarkdownTextView, manager: NSTextLayoutManager) {
-            let storage = editor.textStorage
-            var attachmentRange: NSRange?
-            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
-                if let controller = self.controller, (value as? MarkdownTableAttachment)?.controller === controller {
-                    attachmentRange = NSRange(location: range.location, length: 1)
-                    stop.pointee = true
-                }
-            }
-            guard let attachmentRange,
-                  let contentManager = manager.textContentManager,
-                  let start = contentManager.location(manager.documentRange.location, offsetBy: attachmentRange.location),
-                  let end = contentManager.location(start, offsetBy: attachmentRange.length),
-                  let textRange = NSTextRange(location: start, end: end) else {
-                invalidatedAttachmentRange = nil
-                manager.invalidateLayout(for: manager.documentRange)
-                return
-            }
-            invalidatedAttachmentRange = attachmentRange
-            manager.invalidateLayout(for: textRange)
         }
 
         /// The text that pasting a pasteboard's contents adds to a cell.
@@ -1622,17 +1621,11 @@ enum MarkdownTableCellSourceCodec {
         }
     }
 
-    @MainActor private final class MarkdownTableRowStackView: UIStackView {
-        private(set) lazy var heightConstraint = heightAnchor.constraint(equalToConstant: 28)
-    }
-
     @MainActor private final class MarkdownTableCellTextView: UITextView {
         var position: MarkdownTableCellPosition
         var onTab: ((Bool) -> Void)?
         weak var grid: UIKitMarkdownTableGridView?
         var layoutWidth: CGFloat = MarkdownTableColumnLayout.minimumColumnWidth
-        private(set) lazy var widthConstraint = widthAnchor.constraint(equalToConstant: MarkdownTableColumnLayout.minimumColumnWidth)
-        private var lastLayoutWidth: CGFloat = 0
 
         init(position: MarkdownTableCellPosition) {
             self.position = position
@@ -1652,19 +1645,8 @@ enum MarkdownTableCellSourceCodec {
         }
 
         override var intrinsicContentSize: CGSize {
-            CGSize(width: UIView.noIntrinsicMetric, height: measuredHeight)
-        }
-
-        var measuredHeight: CGFloat {
-            ceil(sizeThatFits(CGSize(width: layoutWidth, height: .greatestFiniteMagnitude)).height)
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            if abs(bounds.width - lastLayoutWidth) > 0.5 {
-                lastLayoutWidth = bounds.width
-                invalidateIntrinsicContentSize()
-            }
+            let height = sizeThatFits(CGSize(width: layoutWidth, height: .greatestFiniteMagnitude)).height
+            return CGSize(width: UIView.noIntrinsicMetric, height: ceil(height))
         }
 
         /// UIKit applies text input to a text view that is not editable.
@@ -1830,6 +1812,15 @@ enum MarkdownTableCellSourceCodec {
     /// Creates the AppKit view used to edit a `MarkdownTableAttachment`.
     public final class MarkdownTableAttachmentViewProvider: NSTextAttachmentViewProvider {
         var availableWidth: CGFloat?
+        private var grid: AppKitMarkdownTableGridView?
+
+        deinit {
+            // AppKit removes the view of a provider that goes away from its superview, even if a newer provider shows it.
+            let id = ObjectIdentifier(self)
+            if let grid, MainActor.assumeIsolated({ grid.providerID != id }) {
+                view = nil
+            }
+        }
 
         /// Returns the grid's size for the available line width, or zero before the grid is loaded.
         override public func attachmentBounds(
@@ -1870,16 +1861,22 @@ enum MarkdownTableCellSourceCodec {
                 grid.layoutSubtreeIfNeeded()
             }
             tracksTextAttachmentViewBounds = true
+            let id = ObjectIdentifier(self)
+            MainActor.assumeIsolated { grid.providerID = id }
+            self.grid = grid
             view = grid
         }
     }
 
     @MainActor final class AppKitMarkdownTableGridView: NSView, NSTextViewDelegate {
         private(set) var attachmentResizeCount = 0
+        /// Identifies the newest of the attachment's view providers, which all show this grid.
+        var providerID: ObjectIdentifier?
         /// The attachment owns the controller, which keeps this grid for reuse.
         private weak var controller: MarkdownTableController?
         private var maximumWidth: CGFloat?
-        private var gridView = NSGridView()
+        /// The cells of each row, starting with the header. Subviews have the same order.
+        private var rows: [[AppKitMarkdownTableCellTextView]] = []
         private var fields: [MarkdownTableCellPosition: AppKitMarkdownTableCellTextView] = [:]
         private var isEditingCell = false
         private var cellLayout = MarkdownTableCellLayoutCache(positions: [], columnCount: 0)
@@ -1933,7 +1930,27 @@ enum MarkdownTableCellSourceCodec {
         }
 
         override var intrinsicContentSize: NSSize {
-            gridView.fittingSize
+            CGSize(width: cellLayout.widths.reduce(0, +), height: rowHeights.values.reduce(0, +))
+        }
+
+        /// Places the cells. Their sizes are known, and Auto Layout takes too long in tables with many rows.
+        override func layout() {
+            super.layout()
+            let frames = MarkdownTableColumnLayout.cellFrames(
+                columnWidths: cellLayout.widths,
+                rowHeights: rows.indices.map { rowHeights[MarkdownTableCellPosition(row: $0, column: 0).section] ?? 0 },
+                isRightToLeft: userInterfaceLayoutDirection == .rightToLeft
+            )
+            for (field, frame) in zip(rows.joined(), frames) where field.frame != frame {
+                field.frame = frame
+            }
+        }
+
+        /// Rows run from the top.
+        override var isFlipped: Bool { true }
+
+        override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
+            didSet { needsLayout = true }
         }
 
         func textDidChange(_ notification: Notification) {
@@ -2075,34 +2092,19 @@ enum MarkdownTableCellSourceCodec {
                 return
             }
             let images = markdownTableReusableImages(in: fields.values.map { $0.attributedString() })
-            gridView.removeFromSuperview()
             fields.removeAll()
             cellHeights.removeAll()
             rowHeights.removeAll()
             let count = max(controller.columnCount, 1)
-            var rows: [[NSView]] = []
-            rows.append(makeRow(section: .header, columnCount: count, reusing: images))
-            for row in controller.table.rows.indices {
-                rows.append(makeRow(section: .body(row: row), columnCount: count, reusing: images))
+            rows = (0 ... controller.table.rows.count).map { row in
+                makeRow(row, columnCount: count, reusing: images)
             }
-            for case let field as AppKitMarkdownTableCellTextView in rows.joined() {
+            for field in rows.joined() {
                 fields[field.position] = field
             }
-            gridView = NSGridView(views: rows)
-            gridView.rowSpacing = 0
-            gridView.columnSpacing = 0
-            gridView.xPlacement = .fill
-            gridView.yPlacement = .fill
+            subviews = Array(rows.joined())
             cellLayout = MarkdownTableCellLayoutCache(positions: Array(fields.keys), columnCount: count)
             updateColumnWidths()
-            gridView.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(gridView)
-            // The column widths and cell heights size the grid, and this view takes its
-            // fitting size, so the grid is not also sized from this view's frame.
-            NSLayoutConstraint.activate([
-                gridView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                gridView.topAnchor.constraint(equalTo: topAnchor)
-            ])
             invalidateIntrinsicContentSize()
         }
 
@@ -2112,8 +2114,8 @@ enum MarkdownTableCellSourceCodec {
             guard let controller else {
                 return
             }
-            let columnCount = gridView.numberOfColumns
-            let rowCount = gridView.numberOfRows
+            let columnCount = cellLayout.widths.count
+            let rowCount = rows.count
             let rowDelta = controller.table.rows.count + 1 - rowCount
             let columnDelta = max(controller.columnCount, 1) - columnCount
             switch change {
@@ -2123,25 +2125,20 @@ enum MarkdownTableCellSourceCodec {
                     }
                     updateColumnWidths(changedCells: [position])
                 case let .insertedRow(row) where rowDelta == 1 && columnDelta == 0 && row >= 0 && row < rowCount:
-                    gridView.insertRow(at: row + 1, with: makeRow(section: .body(row: row), columnCount: columnCount))
+                    rows.insert(makeRow(row + 1, columnCount: columnCount), at: row + 1)
                     reindex(previousColumns: Array(0 ..< columnCount))
                 case let .removedRow(row) where rowDelta == -1 && columnDelta == 0 && row >= 0 && row + 1 < rowCount:
-                    let removed = gridView.row(at: row + 1)
-                    let views = (0 ..< columnCount).compactMap { removed.cell(at: $0).contentView }
-                    gridView.removeRow(at: row + 1)
-                    views.forEach { $0.removeFromSuperview() }
+                    rows.remove(at: row + 1)
                     reindex(previousColumns: Array(0 ..< columnCount))
                 case let .insertedColumn(column) where rowDelta == 0 && columnDelta == 1 && column >= 0 && column <= columnCount:
-                    let views = (0 ..< rowCount).map { row in
-                        makeField(at: MarkdownTableCellPosition(section: row == 0 ? .header : .body(row: row - 1), column: column))
+                    for row in rows.indices {
+                        rows[row].insert(makeField(at: MarkdownTableCellPosition(row: row, column: column)), at: column)
                     }
-                    gridView.insertColumn(at: column, with: views)
                     reindex(previousColumns: (0 ... columnCount).map { $0 < column ? $0 : $0 == column ? nil : $0 - 1 })
                 case let .removedColumn(column) where rowDelta == 0 && columnDelta == -1 && column >= 0 && column < columnCount:
-                    let removed = gridView.column(at: column)
-                    let views = (0 ..< rowCount).compactMap { removed.cell(at: $0).contentView }
-                    gridView.removeColumn(at: column)
-                    views.forEach { $0.removeFromSuperview() }
+                    for row in rows.indices {
+                        rows[row].remove(at: column)
+                    }
                     reindex(previousColumns: (0 ..< columnCount - 1).map { $0 < column ? $0 : $0 + 1 })
                 default:
                     rebuild()
@@ -2155,13 +2152,10 @@ enum MarkdownTableCellSourceCodec {
             var previousPositions: [MarkdownTableCellPosition: MarkdownTableCellPosition] = [:]
             var updatedHeights: [MarkdownTableCellPosition: CGFloat] = [:]
             var newCells: [MarkdownTableCellPosition] = []
-            for row in 0 ..< gridView.numberOfRows {
-                let section: MarkdownTableCellPosition.Section = row == 0 ? .header : .body(row: row - 1)
-                for column in 0 ..< gridView.numberOfColumns {
-                    guard let field = gridView.cell(atColumnIndex: column, rowIndex: row).contentView as? AppKitMarkdownTableCellTextView else {
-                        continue
-                    }
-                    let position = MarkdownTableCellPosition(section: section, column: column)
+            subviews = Array(rows.joined())
+            for (row, cells) in rows.enumerated() {
+                for (column, field) in cells.enumerated() {
+                    let position = MarkdownTableCellPosition(row: row, column: column)
                     if fields[field.position] === field {
                         previousPositions[position] = field.position
                         updatedHeights[position] = cellHeights[field.position]
@@ -2189,14 +2183,15 @@ enum MarkdownTableCellSourceCodec {
             invalidateIntrinsicContentSize()
         }
 
-        /// Makes a row's cells, whose images keep the attachments in `images` that show them.
+        /// Makes the cells of a row, where row zero is the header. Their images keep the attachments in
+        /// `images` that show them.
         private func makeRow(
-            section: MarkdownTableCellPosition.Section,
+            _ row: Int,
             columnCount: Int,
             reusing images: MarkdownProjectionBuilder.ReusableAttachments? = nil
-        ) -> [NSView] {
+        ) -> [AppKitMarkdownTableCellTextView] {
             (0 ..< columnCount).map { column in
-                makeField(at: MarkdownTableCellPosition(section: section, column: column), reusing: images)
+                makeField(at: MarkdownTableCellPosition(row: row, column: column), reusing: images)
             }
         }
 
@@ -2227,7 +2222,7 @@ enum MarkdownTableCellSourceCodec {
             field.isRichText = true
             field.allowsUndo = false
             field.isHorizontallyResizable = false
-            field.isVerticallyResizable = true
+            field.isVerticallyResizable = false
             field.textContainerInset = NSSize(width: 8, height: 4)
             field.textContainer?.lineFragmentPadding = 0
             field.textContainer?.widthTracksTextView = true
@@ -2263,28 +2258,13 @@ enum MarkdownTableCellSourceCodec {
                 return markdownTableCellTextWidth(field.attributedString()) + 16
             }
             let widths = cellLayout.widths
-            guard gridView.numberOfColumns == widths.count else {
-                return false
-            }
-            for column in widths.indices where !previousWidths.indices.contains(column) || previousWidths[column] != widths[column] {
-                // Cells fill their column, so the column width sets their width.
-                gridView.column(at: column).width = widths[column]
-            }
-            var affectedRows = Set<MarkdownTableCellPosition.Section>()
-            if remeasuringAllRows, let controller {
-                affectedRows.insert(.header)
-                affectedRows.formUnion(controller.table.rows.indices.map { .body(row: $0) })
-            }
+            var affectedRows = remeasuringAllRows ? Set(rows.compactMap(\.first?.position.section)) : []
             for position in affected {
                 guard let field = fields[position] else {
                     continue
                 }
                 field.layoutWidth = widths[position.column]
-                let height = field.intrinsicContentSize.height
-                if cellHeights[position] != height {
-                    cellHeights[position] = height
-                    field.invalidateIntrinsicContentSize()
-                }
+                cellHeights[position] = field.intrinsicContentSize.height
                 affectedRows.insert(position.section)
             }
             var heightChanged = false
@@ -2308,15 +2288,23 @@ enum MarkdownTableCellSourceCodec {
             }
             maximumWidth = width
             updateColumnWidths()
-            resizeAttachment()
+            // TextKit asks for the new size with the width, so it knows it already.
+            resizeAttachment(invalidatingLayout: false)
         }
 
-        private func resizeAttachment() {
+        private func resizeAttachment(invalidatingLayout: Bool = true) {
             attachmentResizeCount += 1
             invalidateIntrinsicContentSize()
             let size = intrinsicContentSize
-            if frame.size != size {
-                frame.size = size
+            guard frame.size != size else {
+                return
+            }
+            frame.size = size
+            // AppKit does not move the text below when an attachment view grows during a nested text edit.
+            if invalidatingLayout, let editor = rows.first?.first?.markdownEditor,
+               let storage = editor.textStorage, let manager = editor.textLayoutManager {
+                _ = invalidateMarkdownTableLayout(of: controller, in: storage, manager: manager)
+                editor.needsLayout = true
             }
         }
 
@@ -2376,12 +2364,27 @@ enum MarkdownTableCellSourceCodec {
             layoutManager.textContainer = textContainer
             self.cellContentStorage = contentStorage
             super.init(frame: .zero, textContainer: textContainer)
+            postsFrameChangedNotifications = false
             // Without clipping, the visible rectangle of a cell outside the visible part of the table is not empty.
             clipsToBounds = true
         }
 
         required init?(coder: NSCoder) {
             nil
+        }
+
+        /// Cells that a scroll view hides wait, because AppKit asks for their layout again when they appear.
+        override func layout() {
+            if !visibleRect.isEmpty {
+                super.layout()
+            }
+        }
+
+        /// Every text view observes the frame changes of all views, so resizing a table whose cells, and
+        /// the views AppKit adds to them, posted theirs would take time with the square of its rows.
+        override func didAddSubview(_ subview: NSView) {
+            super.didAddSubview(subview)
+            subview.postsFrameChangedNotifications = false
         }
 
         /// Always `nil`, so AppKit's own formatting, such as underline, colors and fonts, changes nothing.
