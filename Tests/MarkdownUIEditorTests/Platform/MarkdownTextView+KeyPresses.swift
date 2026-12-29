@@ -5,8 +5,14 @@
 
     #if os(macOS)
         import AppKit
+
+        typealias CellTextView = NSTextView
+        private typealias PlatformView = NSView
     #else
         import UIKit
+
+        typealias CellTextView = UITextView
+        private typealias PlatformView = UIView
     #endif
 
     /// Delivers key presses to a text view the way each platform's keyboard does.
@@ -128,7 +134,6 @@
         /// Cancels a composition the way deleting all of its marked text does.
         func cancelComposition() {
             compose([""])
-            unmarkText()
         }
 
         /// Asserts that the native text is the projection of the document, without stray object characters.
@@ -136,6 +141,147 @@
             let expected = MarkdownProjectionBuilder().build(document: document, theme: editorTheme)
             XCTAssertEqual(projectedText, expected.attributedString.string, message, file: file, line: line)
             XCTAssertFalse(document.markdown.contains("\u{fffc}"), message, file: file, line: line)
+        }
+    }
+
+    @MainActor extension MarkdownTextView {
+        /// The table cells that the editor shows, in reading order.
+        func cells() -> [CellTextView] {
+            if let textLayoutManager {
+                textLayoutManager.ensureLayout(for: textLayoutManager.documentRange)
+            }
+            #if os(macOS)
+                layoutSubtreeIfNeeded()
+            #else
+                layoutIfNeeded()
+            #endif
+            func cells(in view: PlatformView) -> [CellTextView] {
+                view.subviews.flatMap { subview in
+                    ((subview as? CellTextView).map { [$0] } ?? []) + cells(in: subview)
+                }
+            }
+            return cells(in: self)
+        }
+
+        /// The first body cell of a table with two columns.
+        func firstCell() throws -> CellTextView {
+            let cells = cells()
+            return try XCTUnwrap(cells.count > 2 ? cells[2] : nil)
+        }
+
+        /// Focuses the first body cell of a table with two columns, with the caret at the end.
+        func focusFirstCell() throws -> CellTextView {
+            let cell = try firstCell()
+            cell.focusCell()
+            return cell
+        }
+
+        /// The table cell that has keyboard focus.
+        var focusedCell: CellTextView? {
+            cells().first { cell in
+                #if os(macOS)
+                    window?.firstResponder === cell
+                #else
+                    cell.isFirstResponder
+                #endif
+            }
+        }
+
+        // Whether the editor or one of its cells has keyboard focus in a window that may no longer show it.
+        #if os(macOS)
+            func isFirstResponderInWindow(_ window: NSWindow) -> Bool {
+                (window.firstResponder as? NSView)?.isDescendant(of: self) ?? false
+            }
+        #else
+            func isFirstResponderInWindow(_: UIWindow) -> Bool {
+                isFirstResponder || focusedCell != nil
+            }
+        #endif
+
+        /// Asserts that the grids show the text of the document's tables.
+        func assertCellsShowDocument(_ message: String, file: StaticString = #filePath, line: UInt = #line) {
+            func contents(of blocks: [MarkdownBlock]) -> [[MarkdownInline]] {
+                blocks.flatMap { block -> [[MarkdownInline]] in
+                    switch block {
+                        case let .table(table): ([table.header] + table.rows).flatMap { $0.cells.map(\.content) }
+                        case let .blockquote(children): contents(of: children)
+                        case let .list(list): list.items.flatMap { contents(of: $0.blocks) }
+                        default: []
+                    }
+                }
+            }
+            let expected = contents(of: document.blocks).map { content in
+                String(MarkdownProjectionBuilder().build(document: MarkdownDocument(blocks: [.paragraph(content)])).string.dropLast())
+            }
+            XCTAssertEqual(cells().map(\.cellText).sorted(), expected.sorted(), message, file: file, line: line)
+        }
+    }
+
+    /// Delivers key presses to a table cell. The names differ from the editor's, which is a text view too.
+    @MainActor extension CellTextView {
+        #if os(macOS)
+            var cellText: String {
+                string
+            }
+
+            var cellStorage: NSTextStorage? {
+                textStorage
+            }
+
+            var isComposing: Bool {
+                hasMarkedText()
+            }
+
+            func typeInCell(_ text: String) {
+                insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+
+            func composeInCell(_ text: String) {
+                setMarkedText(
+                    text,
+                    selectedRange: NSRange(location: text.utf16.count, length: 0),
+                    replacementRange: NSRange(location: NSNotFound, length: 0)
+                )
+            }
+        #else
+            var cellText: String {
+                text
+            }
+
+            var cellStorage: NSTextStorage? {
+                textStorage
+            }
+
+            var isComposing: Bool {
+                markedTextRange != nil
+            }
+
+            func typeInCell(_ text: String) {
+                insertText(text)
+            }
+
+            func composeInCell(_ text: String) {
+                setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+            }
+        #endif
+
+        /// Focuses the cell with the caret at the end.
+        func focusCell() {
+            #if os(macOS)
+                window?.makeFirstResponder(self)
+            #else
+                becomeFirstResponder()
+            #endif
+            selectedRange = NSRange(location: cellText.utf16.count, length: 0)
+        }
+    }
+
+    /// Keeps every document that the host receives.
+    @MainActor final class RecordingHost: MarkdownTextViewDelegate {
+        var published: [MarkdownDocument] = []
+
+        func markdownTextView(_ textView: MarkdownTextView, didChange document: MarkdownDocument) {
+            published.append(document)
         }
     }
 #endif

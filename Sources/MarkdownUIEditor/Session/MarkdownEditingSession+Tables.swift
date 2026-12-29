@@ -80,7 +80,8 @@ import Foundation
         }
 
         func replaceTable(at path: EditorNodePath, with table: MarkdownTable) {
-            guard isEditable, let replacement = replacingBlock(at: path, with: .table(table)) else {
+            // Composed text that the session discards still changes its cell.
+            guard isEditable, !isUpdatingBridge, let replacement = replacingBlock(at: path, with: .table(table)) else {
                 return
             }
             var editedCell: MarkdownTableCellPosition?

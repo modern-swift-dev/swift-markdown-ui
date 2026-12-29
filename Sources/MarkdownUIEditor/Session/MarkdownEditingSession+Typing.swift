@@ -23,13 +23,19 @@ import Foundation
             } else {
                 min(clampedOffset, textStorage.length - 1)
             }
-            var attributes = textStorage.attributes(at: index, effectiveRange: nil)
-            attributes.removeValue(forKey: .attachment)
-            attributes.removeValue(forKey: .markdownEditorNodeID)
-            attributes.removeValue(forKey: .markdownEditorObjectKind)
+            var attributes = typingAttributes(ofTextAt: index, in: textStorage)
             if index < clampedOffset {
                 removeSemanticsEnding(at: clampedOffset, from: &attributes, in: textStorage)
             }
+            return attributes
+        }
+
+        /// The attributes of a character, for text typed in its place.
+        func typingAttributes(ofTextAt offset: Int, in textStorage: NSTextStorage) -> [NSAttributedString.Key: Any] {
+            var attributes = textStorage.attributes(at: offset, effectiveRange: nil)
+            attributes.removeValue(forKey: .attachment)
+            attributes.removeValue(forKey: .markdownEditorNodeID)
+            attributes.removeValue(forKey: .markdownEditorObjectKind)
             return attributes
         }
 

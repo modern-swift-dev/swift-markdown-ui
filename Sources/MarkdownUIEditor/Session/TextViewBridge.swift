@@ -26,6 +26,8 @@ import Foundation
         /// Native undo manager used to group document changes.
         var undoManager: UndoManager? { get }
 
+        /// Commits marked text as it is.
+        func unmarkText()
         /// Replaces projection text while the session restores its own state.
         func replaceAttributedCharacters(in range: NSRange, with replacement: NSAttributedString)
     }

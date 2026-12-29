@@ -457,49 +457,155 @@
 
         func testRandomEditsUndoAndRedoKeepTextAndDocumentTogether() throws {
             for seed in 1 ... 12 as ClosedRange<UInt64> {
-                var random = SeededGenerator(state: seed)
-                let (editor, undoManager) = try makeEditor("# Title\n\nSome **bold** text\n\n- one\n- two\n\n> quote\n\nlast words")
-                editor.convertsMarkdownShortcuts = true
-                let original = editor.document
-                for step in 0 ..< 60 {
-                    let length = editor.projectedText.utf16.count
-                    let location = Int.random(in: 0 ..< length, using: &random)
-                    if Bool.random(using: &random) {
-                        let selected = Int.random(in: 0 ... 3, using: &random) == 0 ? Int.random(in: 0 ... min(12, length - location - 1), using: &random) : 0
-                        editor.selectedRange = NSRange(location: location, length: selected)
-                    }
-                    switch Int.random(in: 0 ..< 12, using: &random) {
-                        case 0 ..< 4: event(undoManager) { editor.type(["a", "b", " ", "-", "#"].randomElement(using: &random) ?? "a") }
-                        case 4: event(undoManager) { editor.pressBackspace() }
-                        case 5: event(undoManager) { editor.pressReturn() }
-                        case 6: event(undoManager) { editor.perform(.toggleInline(.strong)) }
-                        case 7: event(undoManager) { editor.perform(.convertList(.unordered)) }
-                        case 8:
-                            event(undoManager) {
-                                editor.type("x")
-                                editor.pressReturn()
-                                editor.type("y")
-                            }
-                        case 9 ..< 11: undoManager.undo()
-                        default: undoManager.redo()
-                    }
-                    editor.assertProjectsDocument("seed \(seed), step \(step)")
-                }
-                while undoManager.canRedo {
-                    undoManager.redo()
-                }
-                let final = editor.document
-                while undoManager.canUndo {
-                    undoManager.undo()
-                    editor.assertProjectsDocument("undo, seed \(seed)")
-                }
-                XCTAssertEqual(editor.document, original, "seed \(seed)")
-                while undoManager.canRedo {
-                    undoManager.redo()
-                    editor.assertProjectsDocument("redo, seed \(seed)")
-                }
-                XCTAssertEqual(editor.document, final, "seed \(seed)")
+                try editRandomly(seed: seed, steps: 60)
             }
+        }
+
+        /// Edits, composes, undoes and redoes at random, as a host that sometimes replaces the document
+        /// or theme. After every step the text, the document, the grids and the host's copy agree.
+        private func editRandomly(seed: UInt64, steps: Int) throws {
+            var random = SeededGenerator(state: seed)
+            let (editor, undoManager) = try makeEditor(
+                "# Title\n\nSome **bold** text\n\n- one\n- two\n\n|A|B|\n|-|-|\n|c|d|\n\n> quote\n\n---\n\nlast [words](u)"
+            )
+            #if os(macOS)
+                // Corrections arrive in a later event, outside the test's undo groups.
+                editor.enabledTextCheckingTypes = 0
+            #endif
+            editor.convertsMarkdownShortcuts = true
+            var original = editor.document
+            let host = RecordingHost()
+            editor.markdownDelegate = host
+
+            var hostDocument = original
+            var themes = [MarkdownEditorTheme.basic, .gitHub]
+            var changedTheme = false
+
+            func assertAgreement(_ message: String) {
+                // Composed text that wasn't committed never reaches the host.
+                XCTAssertFalse(host.published.contains { $0.markdown.contains("ni") }, message)
+                hostDocument = host.published.last ?? hostDocument
+                XCTAssertEqual(hostDocument, editor.document, message)
+                editor.assertProjectsDocument(message)
+                editor.assertCellsShowDocument(message)
+                host.published = []
+            }
+            // Composes with `compose` and ends the composition in one of the ways a user or host can.
+            func endComposition(_ message: String, compose: (String) -> Void, commit: (String) -> Void) {
+                let before = editor.document
+                if Int.random(in: 0 ..< 8, using: &random) == 0 {
+                    // Empty marked text starts no composition.
+                    event(undoManager) { compose("") }
+                    return
+                }
+                compose("n")
+                compose("ni")
+                XCTAssertEqual(host.published, [], message)
+                if Int.random(in: 0 ..< 3, using: &random) == 0 {
+                    themes.swapAt(0, 1)
+                    editor.editorTheme = themes[0]
+                    changedTheme = true
+                    XCTAssertEqual(host.published, [], message)
+                }
+                switch Int.random(in: 0 ..< 10, using: &random) {
+                    case 0,
+                         1: event(undoManager) { compose("") }
+                    case 2:
+                        undoManager.undo()
+                        if ([editor] + editor.cells()).contains(where: \.isComposing) {
+                            // The undone event changed nothing.
+                            event(undoManager) { compose("") }
+                        }
+                    case 3:
+                        editor.document = MarkdownDocument(blocks: [.paragraph([.text("new")])] + before.blocks)
+                        XCTAssertEqual(host.published, [], message)
+                        original = editor.document
+                        hostDocument = original
+                    case 4,
+                         5:
+                        compose("é")
+                        let cells = editor.cells()
+                        let index = Int.random(in: 0 ... cells.count, using: &random)
+                        let destination = index < cells.count ? cells[index] : editor
+                        guard !destination.isComposing else {
+                            event(undoManager) { commit("é") }
+                            return
+                        }
+                        event(undoManager) { destination === editor ? editor.focus() : destination.focusCell() }
+                        RunLoop.current.run(until: Date())
+                        let shown = editor.cells()
+                        XCTAssertTrue(editor.focusedCell === (index < shown.count ? shown[index] : nil), message)
+                    default: event(undoManager) { commit("你") }
+                }
+            }
+
+            for step in 0 ..< steps {
+                let message = "seed \(seed), step \(step)"
+                changedTheme = false
+                let length = editor.projectedText.utf16.count
+                let location = Int.random(in: 0 ... length, using: &random)
+                if Bool.random(using: &random) {
+                    let selected = Int.random(in: 0 ... 3, using: &random) == 0 ? Int.random(in: 0 ... min(12, length - location), using: &random) : 0
+                    editor.focus()
+                    editor.selectedRange = NSRange(location: location, length: selected)
+                }
+                let cell = editor.cells().randomElement(using: &random)
+                switch Int.random(in: 0 ..< 20, using: &random) {
+                    case 0 ..< 4: event(undoManager) { editor.type(["a", "b", " ", "-", "#"].randomElement(using: &random) ?? "a") }
+                    case 4: event(undoManager) { editor.pressBackspace() }
+                    case 5: event(undoManager) { editor.pressReturn() }
+                    case 6: event(undoManager) { editor.perform(.toggleInline(.strong)) }
+                    case 7: event(undoManager) { editor.perform(.convertList(.unordered)) }
+                    case 8:
+                        event(undoManager) {
+                            editor.type("x")
+                            editor.pressReturn()
+                            editor.type("y")
+                        }
+                    case 9 ..< 11: undoManager.undo()
+                    case 11 ..< 15:
+                        editor.focus()
+                        endComposition(message, compose: { editor.compose([$0]) }, commit: { editor.commitComposition($0) })
+                    case 15:
+                        event(undoManager) {
+                            cell?.focusCell()
+                            cell?.typeInCell("t")
+                        }
+                    case 16 ..< 19:
+                        if let cell {
+                            cell.focusCell()
+                            endComposition(message, compose: { cell.composeInCell($0) }, commit: { cell.typeInCell($0) })
+                        }
+                    default: undoManager.redo()
+                }
+                assertAgreement(message)
+                if Bool.random(using: &random) {
+                    RunLoop.current.run(until: Date())
+                    assertAgreement(message)
+                    if changedTheme {
+                        let expected = MarkdownProjectionBuilder().build(document: editor.document, theme: editor.editingSession.theme)
+                        XCTAssertEqual(
+                            editor.markdownTextStorage.attribute(.font, at: 0, effectiveRange: nil) as? NSObject,
+                            expected.attributedString.attribute(.font, at: 0, effectiveRange: nil) as? NSObject,
+                            message
+                        )
+                    }
+                }
+            }
+            while undoManager.canRedo {
+                undoManager.redo()
+            }
+            let final = editor.document
+            while undoManager.canUndo {
+                undoManager.undo()
+                assertAgreement("undo, seed \(seed)")
+            }
+            XCTAssertEqual(editor.document, original, "seed \(seed)")
+            while undoManager.canRedo {
+                undoManager.redo()
+                assertAgreement("redo, seed \(seed)")
+            }
+            XCTAssertEqual(editor.document, final, "seed \(seed)")
         }
 
         private func assertShows(_ document: MarkdownDocument, _ editor: MarkdownTextView, line: UInt = #line) {
@@ -546,6 +652,14 @@
     }
 
     private extension MarkdownTextView {
+        func focus() {
+            #if os(macOS)
+                window?.makeFirstResponder(self)
+            #else
+                becomeFirstResponder()
+            #endif
+        }
+
         func loseAndRegainFocus() {
             #if os(macOS)
                 window?.makeFirstResponder(nil)

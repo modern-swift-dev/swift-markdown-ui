@@ -148,6 +148,12 @@ private func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     var onTypingAttributesChange: (([NSAttributedString.Key: Any]) -> Void)?
     /// Focuses the active selection's cell in a grid that stayed on screen.
     var onFocusRequest: (() -> Void)?
+    /// Commits text that an input method is composing in a cell of the grid.
+    var commitComposition: (() -> Void)?
+    /// Whether an input method is composing text in a cell of the grid.
+    var isComposing: (() -> Bool)?
+    /// Runs once, after the text being composed in a cell is committed or cancelled.
+    var onCompositionEnd: (() -> Void)?
     /// Whether the grid's cells accept edits, following the enclosing text view.
     var isEditable = true {
         didSet {
@@ -263,6 +269,13 @@ private func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
         }
         activeSelection = nil
         onSelectionChange?(nil)
+    }
+
+    /// Reports that a cell holds no text being composed.
+    func compositionDidEnd() {
+        let action = onCompositionEnd
+        onCompositionEnd = nil
+        action?()
     }
 
     /// Number of columns after considering every row and alignment marker.
@@ -1196,6 +1209,12 @@ private enum MarkdownTableCellSourceCodec {
             controller.onFocusRequest = { [weak self] in
                 self?.focusActiveSelection()
             }
+            controller.commitComposition = { [weak self] in
+                self?.fields.values.forEach { $0.unmarkText() }
+            }
+            controller.isComposing = { [weak self] in
+                self?.fields.values.contains { $0.markedTextRange != nil } ?? false
+            }
             controller.onEditabilityChange = { [weak self] in
                 guard let self, let controller = self.controller else {
                     return
@@ -1236,6 +1255,9 @@ private enum MarkdownTableCellSourceCodec {
             if updateColumnWidths(changedCells: [field.position]) {
                 resizeAttachment()
             }
+            if field.markedTextRange == nil {
+                controller.compositionDidEnd()
+            }
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -1250,6 +1272,7 @@ private enum MarkdownTableCellSourceCodec {
             guard let field = textView as? MarkdownTableCellTextView else {
                 return
             }
+            field.unmarkText()
             controller?.endSelection(at: field.position)
         }
 
@@ -1663,6 +1686,35 @@ private enum MarkdownTableCellSourceCodec {
             }
         }
 
+        override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+            if isEditable {
+                super.setMarkedText(markedText, selectedRange: selectedRange)
+            }
+        }
+
+        override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+            if isEditable {
+                super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+            }
+        }
+
+        /// Stores committed marked text, for which UIKit doesn't report a text change.
+        override func unmarkText() {
+            let hadMarkedText = markedTextRange != nil
+            super.unmarkText()
+            if hadMarkedText {
+                delegate?.textViewDidChange?(self)
+            }
+        }
+
+        /// Commits a composition still in progress when the cell leaves its window.
+        override func willMove(toWindow newWindow: UIWindow?) {
+            if newWindow !== window {
+                unmarkText()
+            }
+            super.willMove(toWindow: newWindow)
+        }
+
         override var undoManager: UndoManager? {
             var ancestor = superview
             while let view = ancestor {
@@ -1795,6 +1847,12 @@ private enum MarkdownTableCellSourceCodec {
             controller.onFocusRequest = { [weak self] in
                 self?.focusActiveSelection()
             }
+            controller.commitComposition = { [weak self] in
+                self?.fields.values.forEach { $0.unmarkText() }
+            }
+            controller.isComposing = { [weak self] in
+                self?.fields.values.contains { $0.hasMarkedText() } ?? false
+            }
             controller.onEditabilityChange = { [weak self] in
                 guard let self, let controller = self.controller else {
                     return
@@ -1835,6 +1893,9 @@ private enum MarkdownTableCellSourceCodec {
             if updateColumnWidths(changedCells: [field.position]) {
                 resizeAttachment()
             }
+            if !field.hasMarkedText() {
+                controller.compositionDidEnd()
+            }
         }
 
         func textDidBeginEditing(_ notification: Notification) {
@@ -1852,6 +1913,7 @@ private enum MarkdownTableCellSourceCodec {
                   window?.firstResponder === field else {
                 return
             }
+            field.unmarkText()
             controller?.endSelection(at: field.position)
         }
 
@@ -2156,6 +2218,8 @@ private enum MarkdownTableCellSourceCodec {
     @MainActor private final class AppKitMarkdownTableCellTextView: NSTextView {
         var position: MarkdownTableCellPosition
         var onContextSelection: ((NSRange) -> Void)?
+        /// Whether AppKit is committing marked text, which it first replaces with empty marked text.
+        private var isUnmarkingText = false
         var layoutWidth: CGFloat = MarkdownTableColumnLayout.minimumColumnWidth
         private let cellContentStorage: NSTextContentStorage
 
@@ -2193,6 +2257,34 @@ private enum MarkdownTableCellSourceCodec {
             if stillSelecting {
                 NotificationCenter.default.post(name: .markdownSelectionIsChanging, object: self)
             }
+        }
+
+        /// Deleting all of its marked text cancels a composition. AppKit reports that text change while
+        /// the cell still counts as composing.
+        override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+            if !isUnmarkingText, !hasMarkedText() {
+                didChangeText()
+            }
+        }
+
+        /// Stores committed marked text, for which AppKit doesn't report a text change.
+        override func unmarkText() {
+            let hadMarkedText = hasMarkedText()
+            isUnmarkingText = true
+            super.unmarkText()
+            isUnmarkingText = false
+            if hadMarkedText {
+                didChangeText()
+            }
+        }
+
+        /// Commits a composition still in progress when the cell leaves its window.
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow !== window {
+                unmarkText()
+            }
+            super.viewWillMove(toWindow: newWindow)
         }
 
         override func viewDidChangeEffectiveAppearance() {

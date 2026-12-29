@@ -65,6 +65,11 @@
         /// still select and copy text and open links. The undo history is kept, so Undo
         /// works again once the editor is editable.
         override public var isEditable: Bool {
+            willSet {
+                if !newValue, hasAttachedEditingSession {
+                    editingSession.commitComposition()
+                }
+            }
             didSet {
                 guard isEditable != oldValue, hasAttachedEditingSession else {
                     return
@@ -207,6 +212,7 @@
         /// Applies a markdown editing command to the current selection.
         public func perform(_ command: MarkdownEditorCommand) {
             attachEditingSessionIfNeeded()
+            editingSession.commitComposition()
             guard canPerform(command) else {
                 return
             }
@@ -226,8 +232,15 @@
 
         override public func insertText(_ text: String) {
             attachEditingSessionIfNeeded()
-            guard !isHandlingNativeInput, markedTextRange == nil else {
+            guard !isHandlingNativeInput else {
                 super.insertText(text)
+                return
+            }
+            guard markedTextRange == nil else {
+                // Inserting committed text over marked text would lose attributes that only the editor
+                // knows, such as a link's destination. Marked text keeps them.
+                super.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+                unmarkText()
                 return
             }
             guard editingSession.shouldReplaceCharacters(in: selectedRange, with: text) else {
@@ -238,11 +251,28 @@
             super.insertText(text)
         }
 
-        /// UIKit does not ask the delegate before marked text changes storage.
         override public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-            attachEditingSessionIfNeeded()
-            editingSession.compositionWillChangeCharacters(in: self.selectedRange)
+            guard makeRoomForMarkedText() else {
+                return
+            }
             super.setMarkedText(markedText, selectedRange: selectedRange)
+            notifyCompositionEndIfNeeded()
+        }
+
+        /// Some input methods style their marked text.
+        override public func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+            guard makeRoomForMarkedText() else {
+                return
+            }
+            super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+            notifyCompositionEndIfNeeded()
+        }
+
+        /// Announces marked text, since UIKit does not ask the delegate before it changes storage.
+        /// Returns whether the text can be composed.
+        private func makeRoomForMarkedText() -> Bool {
+            attachEditingSessionIfNeeded()
+            return editingSession.makeRoomForMarkedText(replacing: selectedRange) != nil
         }
 
         /// Ends the composition when its marked text is committed, rather than at the next text or
@@ -679,6 +709,7 @@
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            owner?.editingSession.commitComposition()
             owner?.editingSession.endUndoRun()
         }
 

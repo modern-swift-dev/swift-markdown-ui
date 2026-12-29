@@ -1855,6 +1855,10 @@ import XCTest
         self.markdownSelectedRanges = selectedRanges
     }
 
+    func unmarkText() {
+        markdownHasMarkedText = false
+    }
+
     func replaceAttributedCharacters(in range: NSRange, with replacement: NSAttributedString) {
         replacementCount += 1
         markdownTextStorage.replaceCharacters(in: range, with: replacement)

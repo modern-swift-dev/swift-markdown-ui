@@ -186,16 +186,15 @@ import Foundation
         /// Tables, horizontal rules and HTML blocks are atomic: an edit removes the whole
         /// block or leaves it unchanged, and their text is never decoded as inline content.
         /// Only an edit strictly inside an HTML block's text changes it, as HTML text.
-        /// Returns whether the edit was handled, so the platform must not apply it.
-        func handleAtomicBlockEdit(in range: NSRange, with replacement: String, startingIn unit: ProjectionUnit) -> Bool {
+        func resolveAtomicBlockEdit(in range: NSRange, with replacement: String, startingIn unit: ProjectionUnit) -> EditResolution {
             let contentEnd = unit.projectionRange.upperBound - 1
             // Text typed after an atomic block, or at the end of a document ending with one, starts a paragraph.
             if !replacement.isEmpty, startsParagraphAfter(range, unit) {
-                return insertParagraph(replacement, after: unit)
+                return insertParagraph(replacement, after: unit) ? handledEdit : .native
             }
             // Text typed, or Return pressed, at the start of a table or rule line starts a paragraph before it.
             if !replacement.isEmpty, isAtStartOfTableOrRule(range, unit) {
-                return insertBlocks([.paragraph(replacement == "\n" ? [] : [.text(replacement)])], before: unit)
+                return insertBlocks([.paragraph(replacement == "\n" ? [] : [.text(replacement)])], before: unit) ? handledEdit : .native
             }
             // Deleting the line break next to an atomic block selects the block, so a second press removes it.
             if replacement.isEmpty, range.length == 1, range.location == contentEnd,
@@ -207,16 +206,15 @@ import Foundation
                 bridge.markdownSelectedRanges = [
                     NSRange(location: block.projectionRange.location, length: block.projectionRange.length - 1)
                 ]
-                return true
+                return handledEdit
             }
             guard unit.kind.isAtomic else {
-                return false
+                return .native
             }
             if covers(range, unit) {
-                replaceProjectedRange(range, with: attributedInsertion(replacement))
-                return true
+                return replaceProjectedRange(range, with: attributedInsertion(replacement))
             }
-            return unit.kind != .htmlBlock
+            return unit.kind == .htmlBlock ? .native : .rejected
         }
 
         /// Applies the code-block rule to an edit at a code block's edge.
@@ -331,16 +329,16 @@ import Foundation
         }
 
         /// Replaces a projected selection without guessing a single leaf from the resulting caret.
-        @discardableResult func replaceProjectedRange(_ range: NSRange, with insertion: NSAttributedString) -> Bool {
+        func replaceProjectedRange(_ range: NSRange, with insertion: NSAttributedString) -> EditResolution {
             // Atomic blocks the range covers are replaced; the others stay unchanged.
             let touchedUnits = replacementUnits(in: range)
             let units = touchedUnits.filter { !$0.kind.isAtomic || covers(range, $0) }
             if units.isEmpty, !touchedUnits.isEmpty {
-                return true
+                return .rejected
             }
             guard let bridge, let first = units.first,
                   let last = units.last, let firstBlock = leafBlock(at: first.path) else {
-                return false
+                return .native
             }
             let firstStart = first.projectionRange.location
             let firstEnd = max(firstStart, first.projectionRange.upperBound - 1)
@@ -363,7 +361,7 @@ import Foundation
                 applyStructuralReplacement(rewritingDocument(replacements)) {
                     NSRange(location: firstStart, length: 0)
                 }
-                return true
+                return handledEdit
             }
             if first.path != last.path, first.kind == .codeBlock || last.kind == .codeBlock,
                let lastBlock = leafBlock(at: last.path), let logical = logicalPath(for: first.path) {
@@ -387,11 +385,11 @@ import Foundation
                     rewritingDocument(replacements),
                     selection: MarkdownLogicalSelection(path: logical, utf16Offset: leading.length)
                 )
-                return true
+                return handledEdit
             }
             if insertion.string == "\n", first.path == last.path,
                handleReturn(in: first, replacing: NSRange(location: beforeEnd, length: afterStart - beforeEnd)) {
-                return true
+                return handledEdit
             }
             if insertion.string == "\n", first.kind != .codeBlock {
                 let leading = MarkdownAttributedInlineDecoder.decode(before)
@@ -409,7 +407,7 @@ import Foundation
                 applyStructuralReplacement(rewritingDocument(replacements)) {
                     NSRange(location: firstStart + before.length + 1, length: 0)
                 }
-                return true
+                return handledEdit
             }
             if joined.length == 0, first.kind.isAtomic, last.kind.isAtomic {
                 // Deleting only atomic blocks removes them without leaving an empty paragraph.
@@ -419,7 +417,7 @@ import Foundation
                 applyStructuralReplacement(rewritingDocument(Dictionary(uniqueKeysWithValues: units.map { ($0.path, []) }))) {
                     NSRange(location: caret, length: 0)
                 }
-                return true
+                return handledEdit
             }
             let content = MarkdownAttributedInlineDecoder.decode(joined)
             let block: MarkdownBlock = switch firstBlock {
@@ -435,10 +433,10 @@ import Foundation
             replacements[first.path] = [block] + children.blocks
             let replacement = rewritingDocument(replacements)
             guard let logical = logicalPath(for: first.path) else {
-                return false
+                return .native
             }
             applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: logical, utf16Offset: before.length + insertion.length))
-            return true
+            return handledEdit
         }
 
         /// The blocks after a leaf in the list items it starts, which move with its text when it joins a

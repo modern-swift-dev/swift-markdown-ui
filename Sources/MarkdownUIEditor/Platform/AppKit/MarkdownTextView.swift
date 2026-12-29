@@ -73,6 +73,11 @@
         /// still select and copy text and open links. The undo history is kept, so Undo
         /// works again once the editor is editable.
         override public var isEditable: Bool {
+            willSet {
+                if !newValue, hasAttachedEditingSession {
+                    editingSession.commitComposition()
+                }
+            }
             didSet {
                 guard isEditable != oldValue, hasAttachedEditingSession else {
                     return
@@ -108,6 +113,8 @@
 
         /// The undo manager that records nothing while AppKit asks whether text may change.
         private var mutedUndoManager: UndoManager?
+        /// Whether AppKit is committing marked text, which it first replaces with empty marked text.
+        private var isUnmarkingText = false
 
         /// Forwards AppKit delegate callbacks to the editing session.
         private lazy var coordinator = Coordinator(owner: self)
@@ -193,6 +200,7 @@
         /// Applies a structural Markdown editing command to the current selection.
         public func perform(_ command: MarkdownEditorCommand) {
             attachEditingSessionIfNeeded()
+            editingSession.commitComposition()
             guard canPerform(command) else {
                 return
             }
@@ -477,17 +485,24 @@
         /// text, so the composition is announced first, as on UIKit.
         override public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
             attachEditingSessionIfNeeded()
-            editingSession.compositionWillChangeCharacters(
-                in: replacementRange.location == NSNotFound
-                    ? (hasMarkedText() ? markedRange() : self.selectedRange())
-                    : replacementRange
-            )
-            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+            let replacesSelection = replacementRange.location == NSNotFound
+            guard let range = editingSession.makeRoomForMarkedText(
+                replacing: replacesSelection ? self.selectedRange() : replacementRange
+            ) else {
+                return
+            }
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacesSelection ? replacementRange : range)
+            if !isUnmarkingText {
+                // Deleting all of its marked text cancels a composition.
+                notifyCompositionEndIfNeeded()
+            }
         }
 
         /// AppKit commits marked text here without posting a text change.
         override public func unmarkText() {
+            isUnmarkingText = true
             super.unmarkText()
+            isUnmarkingText = false
             notifyCompositionEndIfNeeded()
         }
 
@@ -501,12 +516,10 @@
 
         /// Removes the undo steps of an editor that goes away, after committing marked text without a step.
         func discardUndoSteps() {
-            if hasMarkedText() {
-                let undoManager = undoManager
-                undoManager?.disableUndoRegistration()
-                unmarkText()
-                undoManager?.enableUndoRegistration()
-            }
+            let undoManager = undoManager
+            undoManager?.disableUndoRegistration()
+            editingSession.commitComposition()
+            undoManager?.enableUndoRegistration()
             editingSession.removeUndoSteps()
         }
 
@@ -717,7 +730,7 @@
         }
 
         func textDidEndEditing(_ notification: Notification) {
-            owner?.editingSession.compositionDidEnd()
+            owner?.editingSession.commitComposition()
             owner?.editingSession.endUndoRun()
         }
     }

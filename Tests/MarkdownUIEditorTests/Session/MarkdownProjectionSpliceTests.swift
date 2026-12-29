@@ -551,6 +551,10 @@ import XCTest
         replacedWholeText = false
     }
 
+    func unmarkText() {
+        markdownHasMarkedText = false
+    }
+
     func replaceAttributedCharacters(in range: NSRange, with replacement: NSAttributedString) {
         replacements.append(range)
         if range.location == 0, range.length == markdownTextStorage.length, range.length > 0 {

@@ -41,7 +41,7 @@ test-ios:
 # A Mac Catalyst test bundle has no host app, so UIKit can't create the windows these
 # editor test classes put an editor in. They run on iOS instead.
 CATALYST_SKIPPED_TESTS := MarkdownAtomicBlockEditingTests MarkdownCodeBlockEditingTests \
-	MarkdownEditorAppearanceTests MarkdownEditorListBindingTests MarkdownTableAttachmentTests \
+	MarkdownCompositionTests MarkdownEditorAppearanceTests MarkdownEditorListBindingTests MarkdownTableAttachmentTests \
 	MarkdownTextViewDynamicTypeTests MarkdownTextViewReadOnlyTests MarkdownTextViewSnapshotTests \
 	MarkdownTextViewTests MarkdownUndoTests
 

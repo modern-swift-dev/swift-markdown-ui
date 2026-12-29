@@ -32,13 +32,23 @@ internal import MarkdownUICore
         var cell: MarkdownTableCellSelection
     }
 
-    /// An input method composition that started a paragraph where typed text would,
-    /// next to a table, horizontal rule or HTML block.
-    private struct CompositionParagraph {
+    /// An input method composition whose text TextKit can't put in place by itself, for example
+    /// because it replaces a selection across blocks or starts a paragraph next to a table.
+    private struct StructuralComposition {
         /// The state before the composition, which cancelling it or one Undo restores.
         var origin: MarkdownEditingSession.Snapshot
-        /// The document with the composition's paragraph still empty.
+        /// The document with the composed text still empty.
         var started: MarkdownDocument
+    }
+
+    /// What becomes of an edit that the platform is about to make.
+    enum EditResolution: Equatable {
+        /// The platform makes the edit, and the session reconciles it afterwards.
+        case native
+        /// The session made the edit itself, leaving the caret after its text.
+        case handled(caret: Int)
+        /// The edit changes nothing, like one that covers only part of a table.
+        case rejected
     }
 
     /// A native text edit that TextKit is about to apply, kept until it is reconciled.
@@ -119,11 +129,13 @@ internal import MarkdownUICore
         /// Suppresses delayed binding echoes of documents the session recently published.
         private var pendingLocalEchoes: [LocalEcho] = []
         /// Prevents bridge callbacks from treating projection installation as user input.
-        private var isUpdatingBridge = false
+        private(set) var isUpdatingBridge = false
         /// Defers parsing until an IME composition completes.
         private var needsCompositionFlush = false
-        /// The paragraph the current composition started next to an atomic block.
-        private var compositionParagraph: CompositionParagraph?
+        /// The current composition, when the session made room for its text.
+        private var structuralComposition: StructuralComposition?
+        /// Whether an edit only makes room for a composition, so it isn't published or undone by itself.
+        private var isStartingComposition = false
         /// Native text was rendered with a previous configuration, so no block of it can be kept.
         private var needsFullProjection = false
         /// Native edit captured before TextKit mutates the attributed storage.
@@ -188,31 +200,41 @@ internal import MarkdownUICore
             installProjection(projection, selectedRanges: bridge.markdownSelectedRanges)
         }
 
+        /// Whether the platform makes an edit itself, which records it before TextKit mutates storage.
+        func shouldReplaceCharacters(in range: NSRange, with replacement: String) -> Bool {
+            resolveEdit(replacing: range, with: replacement) == .native
+        }
+
+        /// The resolution of an edit that the session just made.
+        var handledEdit: EditResolution {
+            .handled(caret: bridge?.markdownSelectedRanges.first?.location ?? 0)
+        }
+
         /// Records a native edit before TextKit mutates storage.
         ///
         /// Structural edits are intercepted here. Ordinary text edits proceed and
         /// are reconciled from the attributed leaf in `storageDidChange()`.
-        func shouldReplaceCharacters(in range: NSRange, with replacement: String) -> Bool {
+        private func resolveEdit(replacing range: NSRange, with replacement: String) -> EditResolution {
             guard !isUpdatingBridge else {
-                return true
+                return .native
             }
             guard isEditable else {
-                return false
+                return .rejected
             }
             // AppKit reports each marked-text step here, but the index is not updated
             // until the composition ends, so its units cannot locate structural edits.
             if needsCompositionFlush || bridge?.markdownHasMarkedText == true {
-                compositionWillChangeCharacters(in: range)
-                return true
+                recordComposition(in: range)
+                return .native
             }
             guard let downstreamUnit = projection.index.unit(
                 atProjectionUTF16Offset: min(range.location, projection.index.projectionUTF16Length)
             ) else {
-                return true
+                return .native
             }
             if convertsMarkdownShortcuts, !isPasting, range.length == 0,
                convertMarkdownShortcut(typing: replacement, at: range.location) {
-                return false
+                return handledEdit
             }
             let unit: ProjectionUnit = if replacement == "\n",
                                           range.length == 0,
@@ -231,43 +253,92 @@ internal import MarkdownUICore
                 downstreamUnit
             }
             guard NSMaxRange(range) <= unit.projectionRange.upperBound else {
-                return !replaceProjectedRange(range, with: attributedInsertion(replacement))
+                return replaceProjectedRange(range, with: attributedInsertion(replacement))
             }
-            if handleAtomicBlockEdit(in: range, with: replacement, startingIn: unit) {
-                return false
+            let atomicBlockEdit = resolveAtomicBlockEdit(in: range, with: replacement, startingIn: unit)
+            guard atomicBlockEdit == .native else {
+                return atomicBlockEdit
             }
             if handleCodeBlockEdgeEdit(in: range, with: replacement, startingIn: unit) {
-                return false
+                return handledEdit
             }
             if replacement == "\n", unit.kind != .codeBlock, handleReturn(in: unit, replacing: range) {
-                return false
+                return handledEdit
             }
             if range.location == projection.index.projectionUTF16Length, range.length == 0 {
                 let end = NSRange(location: max(0, range.location - 1), length: 0)
-                return !replaceProjectedRange(end, with: attributedInsertion(replacement))
+                return replaceProjectedRange(end, with: attributedInsertion(replacement))
             }
             if range.length > 0, NSMaxRange(range) == unit.projectionRange.upperBound {
-                return !replaceProjectedRange(range, with: attributedInsertion(replacement))
+                return replaceProjectedRange(range, with: attributedInsertion(replacement))
             }
             pendingNativeEdit = NativeEdit(origin: currentSnapshot, range: range, leaves: [PendingNativeEdit(
                 path: unit.path,
                 unitRange: unit.projectionRange.nsRange,
                 projectionDelta: replacement.utf16.count - range.length
             )])
-            return true
+            return .native
         }
 
-        /// Records the leaf a marked-text composition edits before its first step changes storage.
+        /// Prepares for marked text to replace a range, before the composition's first step changes storage.
+        ///
+        /// Marked text goes where typed text would. When TextKit can't put it there by itself, the
+        /// session first makes room for it with a structural edit. Returns the range that the marked
+        /// text replaces, or nil when typed text would be rejected.
+        func makeRoomForMarkedText(replacing range: NSRange) -> NSRange? {
+            guard !isUpdatingBridge, !needsCompositionFlush else {
+                return range
+            }
+            guard isEditable, let bridge else {
+                return nil
+            }
+            let origin = currentSnapshot
+            pendingNativeEdit = nil
+            isStartingComposition = true
+            defer { isStartingComposition = false }
+            let start: NSRange
+            switch resolveEdit(replacing: range, with: "\u{E000}") {
+                case .native:
+                    recordComposition(in: range)
+                    return range
+                case .rejected:
+                    return nil
+                case let .handled(caret):
+                    start = NSRange(location: caret - 1, length: 0)
+            }
+            // The structural edit typed a placeholder, whose place and style the marked text takes.
+            guard let unit = projection.index.unit(atProjectionUTF16Offset: start.location) else {
+                return nil
+            }
+            let typingAttributes = typingAttributes(ofTextAt: start.location, in: bridge.markdownTextStorage)
+            isUpdatingBridge = true
+            bridge.replaceAttributedCharacters(in: NSRange(location: start.location, length: 1), with: NSAttributedString())
+            bridge.markdownSelectedRanges = [start]
+            isUpdatingBridge = false
+            reconcileRichEdit(
+                PendingNativeEdit(path: unit.path, unitRange: unit.projectionRange.nsRange, projectionDelta: -1),
+                bridge: bridge,
+                isOnlyEdit: true
+            )
+            bridge.markdownTypingAttributes = typingAttributes
+            recordComposition(in: start)
+            // One undo step reverts the composed text along with the structural edit.
+            pendingNativeEdit?.origin = origin
+            pendingNativeEdit?.range = nil
+            structuralComposition = StructuralComposition(origin: origin, started: document)
+            return start
+        }
+
+        /// Records the leaf that a composition edits.
         ///
         /// Platforms report each composition step's own length change, or none at
         /// all, so the edit is reconciled from the storage length when it ends.
-        func compositionWillChangeCharacters(in range: NSRange) {
-            guard !isUpdatingBridge, !needsCompositionFlush else {
+        private func recordComposition(in range: NSRange) {
+            guard !needsCompositionFlush else {
                 return
             }
-            let location = startCompositionParagraph(at: range)?.location ?? range.location
             needsCompositionFlush = true
-            let unit = projection.index.unit(atProjectionUTF16Offset: min(location, projection.index.projectionUTF16Length))
+            let unit = projection.index.unit(atProjectionUTF16Offset: min(range.location, projection.index.projectionUTF16Length))
             pendingNativeEdit = NativeEdit(
                 origin: currentSnapshot,
                 range: range,
@@ -275,51 +346,28 @@ internal import MarkdownUICore
             )
         }
 
-        /// Starts a composition where typed text starts a paragraph next to an atomic block, by
-        /// adding an empty paragraph there and moving the caret into it, so the platform shows the
-        /// marked text in it. Returns the caret, or nil when the composition goes where it is.
-        ///
-        /// The composition is one undo step when it ends, or none at all if it was cancelled.
-        private func startCompositionParagraph(at range: NSRange) -> NSRange? {
-            guard compositionParagraph == nil, isEditable, let bridge,
-                  let unit = projection.index.unit(atProjectionUTF16Offset: min(range.location, projection.index.projectionUTF16Length)),
-                  let block = leafBlock(at: unit.path), let logical = logicalPath(for: unit.path) else {
-                return nil
+        /// Commits text still being composed, here or in a table cell, before another edit.
+        func commitComposition() {
+            activeTableController?.commitComposition?()
+            if let bridge, bridge.markdownHasMarkedText {
+                bridge.unmarkText()
             }
-            let blocks: [MarkdownBlock]
-            let offset: Int
-            if startsParagraphAfter(range, unit) {
-                (blocks, offset) = ([block, .paragraph([])], 1)
-            } else if isAtStartOfTableOrRule(range, unit) {
-                (blocks, offset) = ([.paragraph([]), block], 0)
-            } else {
-                return nil
-            }
-            let origin = currentSnapshot
-            document = rewritingDocument([unit.path: blocks])
-            pendingNativeEdit = nil
-            refreshProjection(selectedRanges: [
-                projectionRange(for: MarkdownLogicalSelection(path: siblingPath(logical, offset: offset))) ?? range
-            ])
-            compositionParagraph = CompositionParagraph(origin: origin, started: document)
-            return bridge.markdownSelectedRanges.first
         }
 
-        /// Ends a composition that started a paragraph. Committed text stays in the paragraph as
-        /// one undo step. A cancelled composition leaves the document as it was before.
-        private func finishCompositionParagraph() {
-            guard let paragraph = compositionParagraph, let bridge, !bridge.markdownHasMarkedText else {
-                return
+        /// Ends a composition without keeping its text, because the whole document is about to change.
+        private func discardComposition() {
+            // Nothing is left to reconcile when the composition ends, so its text isn't published.
+            needsFullProjection = needsFullProjection || needsCompositionFlush
+            needsCompositionFlush = false
+            pendingNativeEdit = nil
+            structuralComposition = nil
+            isUpdatingBridge = true
+            commitComposition()
+            if let active = activeTableSelection, let controller = activeTableController,
+               case let .table(table)? = leafBlock(at: active.path), controller.table != table {
+                controller.present(table)
             }
-            compositionParagraph = nil
-            guard document != paragraph.started else {
-                document = paragraph.origin.document
-                pendingNativeEdit = nil
-                refreshProjection(selectedRanges: paragraph.origin.selectedRanges)
-                bridge.markdownTypingAttributes = paragraph.origin.typingAttributes
-                return
-            }
-            registerUndo(from: currentSnapshot, to: paragraph.origin)
+            isUpdatingBridge = false
         }
 
         /// Records an AppKit multi-selection edit without collapsing its ranges.
@@ -406,15 +454,14 @@ internal import MarkdownUICore
         @discardableResult func replaceDocument(_ replacement: MarkdownDocument) -> Bool {
             pendingLocalEchoes.removeAll()
 
-            guard Self.editableDocument(replacement) != document else {
+            let shownDocument = structuralComposition?.origin.document ?? document
+            guard Self.editableDocument(replacement) != shownDocument else {
                 return false
             }
-            pendingNativeEdit = nil
+            discardComposition()
             document = Self.editableDocument(replacement)
             activeTableSelection = validated(activeTableSelection, in: replacement)
             refreshProjection(selectedRanges: restoredRanges(bridge?.markdownSelectedRanges ?? [], in: projection))
-            needsCompositionFlush = false
-            compositionParagraph = nil
             removeUndoSteps()
             return true
         }
@@ -442,7 +489,7 @@ internal import MarkdownUICore
             guard themeChanged || objectsChanged else {
                 return
             }
-            installFullProjection(selectedRanges: bridge?.markdownSelectedRanges ?? [])
+            renderConfiguration()
         }
 
         /// Applies the text view's editability to table cells and command state.
@@ -458,7 +505,7 @@ internal import MarkdownUICore
                 return
             }
             configure(replacement)
-            installFullProjection(selectedRanges: bridge?.markdownSelectedRanges ?? [])
+            renderConfiguration()
         }
 
         #if os(iOS) || os(visionOS)
@@ -472,7 +519,7 @@ internal import MarkdownUICore
                     return
                 }
                 theme = configuredTheme.scaled(to: category)
-                installFullProjection(selectedRanges: bridge?.markdownSelectedRanges ?? [])
+                renderConfiguration()
             }
         #endif
 
@@ -495,13 +542,26 @@ internal import MarkdownUICore
             }
             self.baseURL = baseURL
             self.imageProvider = imageProvider
-            installFullProjection(selectedRanges: bridge?.markdownSelectedRanges ?? [])
+            renderConfiguration()
         }
 
         /// Replaces the image loading policy and redraws the document with it. Policies can't be
         /// compared, so this always redraws.
         func replaceImageLoadingPolicy(_ policy: MarkdownEditorImageLoadingPolicy) {
             imageLoadingPolicy = policy
+            needsFullProjection = true
+            renderConfiguration()
+        }
+
+        /// Renders the document with a new configuration, once text still being composed is committed.
+        private func renderConfiguration() {
+            guard !needsCompositionFlush else {
+                return
+            }
+            if let controller = activeTableController, controller.isComposing?() == true {
+                controller.onCompositionEnd = { [weak self] in self?.compositionDidEnd() }
+                return
+            }
             installFullProjection(selectedRanges: bridge?.markdownSelectedRanges ?? [])
         }
 
@@ -559,7 +619,23 @@ internal import MarkdownUICore
             if needsCompositionFlush {
                 reconcileRichStorageChange()
             }
-            finishCompositionParagraph()
+            if needsFullProjection, !isUpdatingBridge, let bridge, !bridge.markdownHasMarkedText {
+                renderConfigurationAfterCurrentEvent()
+            }
+        }
+
+        /// Renders a configuration that changed during a composition. The composition may end because
+        /// focus moves or the view leaves its window, which replacing table cells would disturb, so
+        /// this waits until that event, including any mouse tracking, is over.
+        private func renderConfigurationAfterCurrentEvent() {
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.needsFullProjection else {
+                        return
+                    }
+                    self.renderConfiguration()
+                }
+            }
         }
 
         /// Applies a structural command and registers the result as one undo operation.
@@ -729,6 +805,7 @@ internal import MarkdownUICore
         /// document mutation belong here so taps and clicks use normal undo and
         /// change publication.
         @discardableResult func toggleTask(atProjectionUTF16Offset offset: Int) -> Bool {
+            commitComposition()
             guard isEditable, let bridge,
                   offset >= 0,
                   offset <= projection.index.projectionUTF16Length,
@@ -813,6 +890,7 @@ internal import MarkdownUICore
             guard isEditable else {
                 return true
             }
+            commitComposition()
             guard let bridge, let range = bridge.markdownSelectedRanges.first else {
                 return false
             }
@@ -855,7 +933,7 @@ internal import MarkdownUICore
                NSMaxRange(range) > unit.projectionRange.upperBound || range.location == projection.index.projectionUTF16Length {
                 let effective = range.location == projection.index.projectionUTF16Length
                     ? NSRange(location: max(0, range.location - 1), length: range.length) : range
-                return replaceProjectedRange(effective, with: insertion)
+                return replaceProjectedRange(effective, with: insertion) != .native
             }
             guard shouldReplaceCharacters(in: range, with: insertion.string) else {
                 return true
@@ -1130,10 +1208,22 @@ internal import MarkdownUICore
             // The document still holds the state before an edit that wasn't announced.
             let edit = pendingNativeEdit ?? NativeEdit(origin: currentSnapshot, range: nil, leaves: [])
             pendingNativeEdit = nil
+            let composition = structuralComposition
+            structuralComposition = nil
+            if composition != nil {
+                // Making room for the composition changed text around it as well, so all is rendered again.
+                needsFullProjection = true
+            }
             let previousLength = projection.index.projectionUTF16Length
             reconcileNativeText(edit.leaves)
-            // A composition that started a paragraph records its own step when it ends.
-            guard document != edit.origin.document, compositionParagraph == nil else {
+            if let composition, document == composition.started {
+                // Cancelling a composition also takes back the edit that made room for it.
+                document = composition.origin.document
+                refreshProjection(selectedRanges: composition.origin.selectedRanges)
+                bridge?.markdownTypingAttributes = composition.origin.typingAttributes
+                return
+            }
+            guard document != edit.origin.document else {
                 return
             }
             guard let range = edit.range, !isPasting else {
@@ -1281,6 +1371,9 @@ internal import MarkdownUICore
         }
 
         func publishDocumentChange() {
+            guard !isStartingComposition else {
+                return
+            }
             onCommandStateChange?()
             pendingLocalEchoes.append(LocalEcho(document: document))
             if pendingLocalEchoes.count > 32 {
@@ -1410,6 +1503,9 @@ internal import MarkdownUICore
         /// Registers an undo step that restores `previous`, with a redo step back to
         /// the state `current` returns when the undo runs. Ends the open undo step.
         func registerUndo(to previous: Snapshot, using undoManager: UndoManager? = nil, from current: @escaping @MainActor () -> Snapshot) {
+            guard !isStartingComposition else {
+                return
+            }
             openUndoStep = nil
             guard let manager = undoManager ?? bridge?.undoManager else {
                 return
@@ -1435,12 +1531,10 @@ internal import MarkdownUICore
         }
 
         func restore(_ snapshot: Snapshot, inverse: Snapshot, undoManager: UndoManager?) {
+            discardComposition()
             document = snapshot.document
             activeTableSelection = validated(snapshot.tableSelection, in: snapshot.document)
-            pendingNativeEdit = nil
             refreshProjection(selectedRanges: snapshot.selectedRanges)
-            needsCompositionFlush = false
-            compositionParagraph = nil
             // After a theme change, the caret keeps the attributes of the text around it.
             if snapshot.theme === theme {
                 bridge?.markdownTypingAttributes = snapshot.typingAttributes
