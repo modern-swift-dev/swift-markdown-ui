@@ -14,11 +14,12 @@ internal import MarkdownUICore
         var projectionDelta: Int
     }
 
-    /// A published document that a binding may still echo back.
-    private struct LocalEcho {
-        var document: MarkdownDocument
+    /// A published edit that a binding may still echo back.
+    struct LocalEcho {
+        /// The state right after the edit.
+        fileprivate var state: MarkdownEditingSession.Snapshot
         /// The document as a Markdown source binding reads it back, parsed on first use.
-        var sourceDocument: MarkdownDocument?
+        fileprivate var sourceDocument: MarkdownDocument?
     }
 
     /// The projected rich text of one table cell's content.
@@ -130,6 +131,8 @@ internal import MarkdownUICore
         private let onDocumentChange: (MarkdownDocument) -> Void
         /// Suppresses delayed binding echoes of documents the session recently published.
         private var pendingLocalEchoes: [LocalEcho] = []
+        /// The state before the edit that is being published, which taking it back restores.
+        private var publishedOrigin: Snapshot?
         /// Prevents bridge callbacks from treating projection installation as user input.
         private(set) var isUpdatingBridge = false
         /// Defers parsing until an IME composition completes.
@@ -423,26 +426,30 @@ internal import MarkdownUICore
             return true
         }
 
-        /// Acknowledges a value read back from a binding after publication.
-        /// Once acknowledged, the same value can later be restored intentionally.
-        @discardableResult func acknowledgeBindingDocument(_ value: MarkdownDocument) -> Bool {
+        /// Acknowledges a value read back from a binding after publication and returns the edit it
+        /// came from, if any. Once acknowledged, the same value can later be restored intentionally.
+        ///
+        /// The same text may have been typed twice. A value that was there before the last edit was
+        /// published can only be the first of them, so the later edits stay unstored.
+        @discardableResult func acknowledgeBindingDocument(_ value: MarkdownDocument, isLastEdit: Bool = false) -> LocalEcho? {
             // A binding that stores the published value returns it unchanged, which
             // compares by storage identity. Only a normalized read-back needs the
             // echo's source round trip, and each echo computes it at most once.
-            for index in pendingLocalEchoes.indices.reversed() {
-                if value == pendingLocalEchoes[index].document {
-                    pendingLocalEchoes.removeFirst(index + 1)
-                    return true
+            let indices = pendingLocalEchoes.indices
+            for index in isLastEdit ? Array(indices.reversed()) : Array(indices) {
+                if value == pendingLocalEchoes[index].state.document {
+                    defer { pendingLocalEchoes.removeFirst(index + 1) }
+                    return pendingLocalEchoes[index]
                 }
                 let sourceDocument = pendingLocalEchoes[index].sourceDocument ??
-                    MarkdownDocument(markdown: pendingLocalEchoes[index].document.markdown)
+                    MarkdownDocument(markdown: pendingLocalEchoes[index].state.document.markdown)
                 pendingLocalEchoes[index].sourceDocument = sourceDocument
                 if value == sourceDocument {
-                    pendingLocalEchoes.removeFirst(index + 1)
-                    return true
+                    defer { pendingLocalEchoes.removeFirst(index + 1) }
+                    return pendingLocalEchoes[index]
                 }
             }
-            return false
+            return nil
         }
 
         /// Removes the undo and redo steps of this editor, which belong to a document it no longer
@@ -454,28 +461,99 @@ internal import MarkdownUICore
             }
         }
 
+        /// Whether a binding has not returned the last published document yet.
+        var hasUnstoredEdit: Bool {
+            !pendingLocalEchoes.isEmpty
+        }
+
+        /// Whether a binding has not returned a document from before the last published one yet.
+        var hasEarlierUnstoredEdit: Bool {
+            pendingLocalEchoes.count > 1
+        }
+
         /// Synchronizes a binding without letting delayed echoes overwrite newer edits.
         @discardableResult func replaceDocumentFromBinding(_ replacement: MarkdownDocument) -> Bool {
-            guard !acknowledgeBindingDocument(replacement) else {
+            guard acknowledgeBindingDocument(replacement) == nil else {
                 return false
             }
-            return replaceDocument(replacement)
+            return replaceDocument(replacement, isStoredInBinding: true)
         }
 
         /// Replaces the document from an external owner, preserving selection where possible.
-        @discardableResult func replaceDocument(_ replacement: MarkdownDocument) -> Bool {
+        ///
+        /// A document that answers an edit, or that a binding stored, may come from Markdown source.
+        /// White space or an empty paragraph at the caret stays then, although the source can't hold it.
+        @discardableResult func replaceDocument(_ replacement: MarkdownDocument, isStoredInBinding: Bool = false) -> Bool {
             pendingLocalEchoes.removeAll()
 
-            let shownDocument = structuralComposition?.origin.document ?? document
-            guard Self.editableDocument(replacement) != shownDocument else {
+            let replacement = Self.editableDocument(replacement)
+            guard replacement != structuralComposition?.origin.document ?? document else {
                 return false
             }
+            if replacement == publishedOrigin?.document {
+                takeBackEdit()
+                return true
+            }
             discardComposition()
-            document = Self.editableDocument(replacement)
-            activeTableSelection = validated(activeTableSelection, in: replacement)
-            refreshProjection(selectedRanges: restoredRanges(bridge?.markdownSelectedRanges ?? [], in: projection))
+            let answersEdit = publishedOrigin != nil
+            let typed = answersEdit || isStoredInBinding ? caretText : nil
+            document = replacement
+            let focusedCell = focusedTableCell
+            activeTableSelection = nil
+            let ranges = bridge?.markdownSelectedRanges ?? []
+            let text = bridge.map { String($0.markdownTextStorage.string) }
+            refreshProjection(selectedRanges: ranges)
+            let position = text.flatMap { text in
+                bridge.map { TextPositionMap(from: text, to: $0.markdownTextStorage.string) }
+            }
+            if let bridge, let position {
+                isUpdatingBridge = true
+                bridge.markdownSelectedRanges = restoredRanges(ranges.map { position($0) }, in: projection)
+                isUpdatingBridge = false
+                selectionDidChange()
+            }
             removeUndoSteps()
+            if let focusedCell {
+                restoreFocus(to: focusedCell)
+            }
+            if let typed, let position, let kept = documentKeeping(typed, movedBy: position, onlyInSameText: !answersEdit) {
+                document = kept.document
+                activeTableSelection = tableSelection(for: kept.selection)
+                refreshProjection(selectedRanges: projectionRange(for: kept.selection).map { [$0] } ?? [])
+            }
+            onCommandStateChange?()
             return true
+        }
+
+        /// Takes back the edit that is being published, because its owner didn't store it. The
+        /// steps before it can still be undone, and a binding may still return it later.
+        func takeBackEdit() {
+            guard let origin = publishedOrigin else {
+                return
+            }
+            show(origin)
+            onCommandStateChange?()
+        }
+
+        /// Shows an edit again that was taken back, because its binding stored it later after all.
+        func showTakenBackEdit(_ edit: LocalEcho) {
+            pendingLocalEchoes.removeAll()
+            discardComposition()
+            show(edit.state)
+            removeUndoSteps()
+            onCommandStateChange?()
+        }
+
+        /// Shows the document, selection and typing attributes of another state.
+        private func show(_ snapshot: Snapshot) {
+            document = snapshot.document
+            activeTableSelection = validated(snapshot.tableSelection, in: snapshot.document)
+            pendingNativeEdit = nil
+            refreshProjection(selectedRanges: snapshot.selectedRanges)
+            // After a theme change, the caret keeps the attributes of the text around it.
+            if snapshot.theme === theme {
+                bridge?.markdownTypingAttributes = snapshot.typingAttributes
+            }
         }
 
         /// Applies one representable update using at most one projection rebuild.
@@ -1008,7 +1086,12 @@ internal import MarkdownUICore
         func installFullProjection(selectedRanges: @autoclosure () -> [NSRange]) {
             let attachments = bridge.map { bridge in
                 let text = bridge.markdownTextStorage
-                return MarkdownProjectionBuilder.ReusableAttachments(in: text, range: NSRange(location: 0, length: text.length))
+                return MarkdownProjectionBuilder.ReusableAttachments(
+                    in: text,
+                    range: NSRange(location: 0, length: text.length),
+                    replacements: MarkdownProjectionBuilder.tables(in: document.blocks.indices, of: document),
+                    insertedBlocks: document.blocks.count - projection.sourceDocument.blocks.count
+                )
             }
             projection = MarkdownProjectionBuilder().build(
                 document: document,
@@ -1083,11 +1166,14 @@ internal import MarkdownUICore
                 if let edit, let editedBlock, change.old.contains(editedBlock) {
                     range.length += edit.projectionDelta
                 }
+                let changeDelta = change.new.count - change.old.count
                 // Tables and images in the replaced text keep their attachments, grids and image requests.
                 let attachments = MarkdownProjectionBuilder.ReusableAttachments(
                     in: textStorage,
                     range: NSRange(location: range.location - lengthDelta, length: range.length),
-                    blockDelta: blockDelta
+                    replacements: MarkdownProjectionBuilder.tables(in: change.new, of: document),
+                    blockDelta: blockDelta,
+                    insertedBlocks: changeDelta
                 )
                 let fragment = MarkdownProjectionBuilder().build(
                     blocks: change.new,
@@ -1102,7 +1188,6 @@ internal import MarkdownUICore
                     reusing: attachments
                 )
                 lengthDelta += fragment.attributedString.length - range.length
-                let changeDelta = change.new.count - change.old.count
                 replacements.append(Replacement(range: range, text: fragment.attributedString, blockDelta: changeDelta))
                 projection.index.replaceBlocks(
                     span,
@@ -1210,10 +1295,24 @@ internal import MarkdownUICore
             if !projection.reconcileTable(at: path, document: replacement) {
                 refreshProjection(selectedRanges: before.selectedRanges)
             }
-            publishDocumentChange()
+            publishDocumentChange(from: stateBeforeCellEdit(before))
             let after = currentSnapshot
             let run = editedCell.map { UndoRun.tableCell(path, $0) }
             recordEdit(from: before, to: after, as: run, joining: joinableUndoStep.flatMap { $0.run == run ? $0 : nil })
+        }
+
+        /// The state before a table reported an edit. The caret of the edited cell already moved with
+        /// the edit, so this moves it back.
+        private func stateBeforeCellEdit(_ captured: Snapshot) -> Snapshot {
+            guard let active = captured.tableSelection,
+                  case let .table(previous)? = leafBlock(at: active.path, in: captured.document),
+                  case let .table(edited)? = leafBlock(at: active.path, in: document),
+                  previous.content(at: active.cell.position) != nil else {
+                return captured
+            }
+            var state = captured
+            state.tableSelection?.cell.range = movedRange(active.cell, in: edited, to: active.cell.position, in: previous)
+            return state
         }
 
         /// Brings the document up to date with a native edit and records it as an undo step.
@@ -1227,14 +1326,19 @@ internal import MarkdownUICore
                 // Making room for the composition changed text around it as well, so all is rendered again.
                 needsFullProjection = true
             }
+            let previousDocument = document
             let previousLength = projection.index.projectionUTF16Length
             reconcileNativeText(edit.leaves)
+            let delta = projection.index.projectionUTF16Length - previousLength
             if let composition, document == composition.started {
                 // Cancelling a composition also takes back the edit that made room for it.
                 document = composition.origin.document
                 refreshProjection(selectedRanges: composition.origin.selectedRanges)
                 bridge?.markdownTypingAttributes = composition.origin.typingAttributes
                 return
+            }
+            if document != previousDocument {
+                publishDocumentChange(from: edit.origin)
             }
             guard document != edit.origin.document else {
                 return
@@ -1243,7 +1347,6 @@ internal import MarkdownUICore
                 registerUndo(from: currentSnapshot, to: edit.origin)
                 return
             }
-            let delta = projection.index.projectionUTF16Length - previousLength
             // UIKit may remove only the last mark of a character, or also a space next to a word.
             let replacedRange = edit.isDeletion ? NSRange(location: NSMaxRange(range) + delta, length: -delta) : range
             recordTextReplacement(from: edit.origin, to: currentSnapshot, replacing: replacedRange, withLength: replacedRange.length + delta)
@@ -1270,7 +1373,6 @@ internal import MarkdownUICore
                         if document != groupStart {
                             document = groupStart
                             installFullProjection(selectedRanges: bridge.markdownSelectedRanges)
-                            publishDocumentChange()
                         }
                         break
                     }
@@ -1320,14 +1422,10 @@ internal import MarkdownUICore
             ) else {
                 document = replacement
                 rebuildAfterUnsafeNativeEdit(selectedRanges: bridge.markdownSelectedRanges)
-                publishDocumentChange()
                 return
             }
 
-            if replacement != document {
-                document = replacement
-                publishDocumentChange()
-            }
+            document = replacement
             selectionDidChange()
         }
 
@@ -1360,10 +1458,7 @@ internal import MarkdownUICore
                 rebuildAfterUnsafeNativeEdit(selectedRanges: bridge.markdownSelectedRanges, rejecting: isOnlyEdit ? edit : nil)
                 return false
             }
-            if replacement != document {
-                document = replacement
-                publishDocumentChange()
-            }
+            document = replacement
             return true
         }
 
@@ -1379,16 +1474,23 @@ internal import MarkdownUICore
             refreshProjection(selectedRanges: selectedRanges, rejecting: edit)
         }
 
-        func publishDocumentChange() {
+        /// Reports the document to its owner, who may replace it before this returns. So an edit
+        /// is published once, when the text and the index show all of it.
+        ///
+        /// - Parameter origin: The state before the edit.
+        func publishDocumentChange(from origin: Snapshot) {
             guard !isStartingComposition else {
                 return
             }
             onCommandStateChange?()
-            pendingLocalEchoes.append(LocalEcho(document: document))
+            pendingLocalEchoes.append(LocalEcho(state: currentSnapshot))
             if pendingLocalEchoes.count > 32 {
                 pendingLocalEchoes.removeFirst(pendingLocalEchoes.count - 32)
             }
+            let outerOrigin = publishedOrigin
+            publishedOrigin = origin
             onDocumentChange(document)
+            publishedOrigin = outerOrigin
         }
 
         func installProjection(_ projection: DocumentProjection, selectedRanges: [NSRange]) {
@@ -1441,10 +1543,18 @@ internal import MarkdownUICore
         ///   - selectedRanges: The ranges to select, resolved against the refreshed projection.
         func commit(_ replacement: MarkdownDocument, undoingTo previous: Snapshot? = nil, selectedRanges: @autoclosure () -> [NSRange]) {
             let previous = previous ?? currentSnapshot
+            // Typing a shortcut's marker is an undo step that the owner never gets.
+            let origin = previous.document == document ? previous : currentSnapshot
             document = replacement
             pendingNativeEdit = nil
             refreshProjection(selectedRanges: selectedRanges())
-            publishDocumentChange()
+            publishDocumentChange(from: origin)
+            guard document != origin.document else {
+                if previous.document != origin.document {
+                    removeUndoSteps()
+                }
+                return
+            }
             registerUndo(from: currentSnapshot, to: previous)
         }
 
@@ -1481,7 +1591,7 @@ internal import MarkdownUICore
 
         /// Records an edit as an undo step that later edits of `run` can join, or as part of an open step.
         private func recordEdit(from previous: Snapshot, to current: Snapshot, as run: UndoRun?, joining step: OpenUndoStep?) {
-            guard let run else {
+            guard let run, current.document != previous.document else {
                 registerUndo(from: current, to: previous)
                 return
             }
@@ -1505,7 +1615,11 @@ internal import MarkdownUICore
             undoManager.beginUndoGrouping()
         }
 
+        /// Registers an undo step between two states, unless the owner took the edit back.
         func registerUndo(from current: Snapshot, to previous: Snapshot, using undoManager: UndoManager? = nil) {
+            guard current.document != previous.document else {
+                return
+            }
             registerUndo(to: previous, using: undoManager) { current }
         }
 
@@ -1541,15 +1655,12 @@ internal import MarkdownUICore
 
         func restore(_ snapshot: Snapshot, inverse: Snapshot, undoManager: UndoManager?) {
             discardComposition()
-            document = snapshot.document
-            activeTableSelection = validated(snapshot.tableSelection, in: snapshot.document)
-            refreshProjection(selectedRanges: snapshot.selectedRanges)
-            // After a theme change, the caret keeps the attributes of the text around it.
-            if snapshot.theme === theme {
-                bridge?.markdownTypingAttributes = snapshot.typingAttributes
+            let origin = currentSnapshot
+            show(snapshot)
+            publishDocumentChange(from: origin)
+            if document != inverse.document {
+                registerUndo(from: snapshot, to: inverse, using: undoManager)
             }
-            publishDocumentChange()
-            registerUndo(from: snapshot, to: inverse, using: undoManager)
         }
 
         func themesAreEqual(_ lhs: MarkdownEditorTheme, _ rhs: MarkdownEditorTheme) -> Bool {

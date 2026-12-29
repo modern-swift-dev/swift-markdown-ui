@@ -102,6 +102,63 @@ enum MarkdownTablePresentationChange: Equatable {
     }
 }
 
+/// The texts of some table cells without regard to case, which tell how alike rows, columns or tables are.
+struct MarkdownTableCellTexts {
+    private let counts: [String: Int]
+    private let total: Int
+
+    init(_ cells: [MarkdownTableCell]) {
+        self.counts = cells.reduce(into: [:]) { $0[MarkdownEditingEngine.plainText($1.content).lowercased(), default: 0] += 1 }
+        self.total = cells.count
+    }
+
+    init(_ table: MarkdownTable) {
+        self.init(table.header.cells + table.rows.flatMap(\.cells))
+    }
+
+    private func sharedCount(with other: Self) -> Int {
+        counts.reduce(0) { $0 + min($1.value, other.counts[$1.key] ?? 0) }
+    }
+
+    func isMostly(in other: Self) -> Bool {
+        total > 0 && sharedCount(with: other) * 2 >= total
+    }
+
+    func similarity(to other: Self) -> Int {
+        max(PairSimilarity.weak, PairSimilarity.partial(sharedCount(with: other), of: max(total, other.total)))
+    }
+}
+
+extension MarkdownTable {
+    /// Where a cell of this table is in a changed version of the table, or nil when it was removed.
+    func position(of position: MarkdownTableCellPosition, in changed: Self) -> MarkdownTableCellPosition? {
+        var table = self
+        var changed = changed
+        table.pad(toColumnCount: columnCount)
+        changed.pad(toColumnCount: changed.columnCount)
+        guard table.content(at: position) != nil,
+              let column = Self.paired(table.columns, changed.columns, cells: \.cells)[position.column] else {
+            return nil
+        }
+        switch position.section {
+            case .header:
+                return MarkdownTableCellPosition(section: .header, column: column)
+            case let .body(row):
+                return Self.paired(table.rows, changed.rows, cells: \.cells)[row].map {
+                    MarkdownTableCellPosition(section: .body(row: $0), column: column)
+                }
+        }
+    }
+
+    private static func paired<Part: Equatable>(_ old: [Part], _ new: [Part], cells: (Part) -> [MarkdownTableCell]) -> [Int?] {
+        let oldTexts = old.map { MarkdownTableCellTexts(cells($0)) }
+        let newTexts = new.map { MarkdownTableCellTexts(cells($0)) }
+        return pairedIndices(old.count, new.count) {
+            old[$0] == new[$1] ? PairSimilarity.same : oldTexts[$0].similarity(to: newTexts[$1])
+        }
+    }
+}
+
 private struct MarkdownTableColumn: Equatable {
     var alignment: MarkdownTableAlignment
     var cells: [MarkdownTableCell]
@@ -171,7 +228,7 @@ func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     /// Whether a presented table still needs its owner's cell selection focused.
     private var needsFocusAfterPresentation = false
     /// Cells whose text is replaced move their carets, which is not a user selection.
-    private var isPresenting = false
+    fileprivate private(set) var isPresenting = false
     /// The grid most recently loaded for this table and the layout showing it.
     private var loadedGrid: (view: AnyObject, textLayoutManager: ObjectIdentifier)?
     #if os(iOS) || os(visionOS) || canImport(AppKit)
@@ -1207,7 +1264,8 @@ enum MarkdownTableCellSourceCodec {
             }
             rebuild()
             controller.onPresentationChange = { [weak self] change in
-                guard let self, !self.isEditingCell else {
+                // The grid already shows its own edit, but not a table its owner presents during it.
+                guard let self, !self.isEditingCell || self.controller?.isPresenting == true else {
                     return
                 }
                 self.apply(change)
@@ -1273,7 +1331,8 @@ enum MarkdownTableCellSourceCodec {
                 isEditingCell = true
                 controller.updateRichCell(at: field.position, text: field.textStorage)
                 isEditingCell = false
-                if controller.showStoredStyle(in: field.textStorage, at: field.position, defaultTheme: cellTheme) {
+                // The owner may have replaced the table, and this cell with it, during the edit.
+                if fields[field.position] === field, controller.showStoredStyle(in: field.textStorage, at: field.position, defaultTheme: cellTheme) {
                     selectionDidChange(in: field)
                 }
             }
@@ -1283,7 +1342,7 @@ enum MarkdownTableCellSourceCodec {
             if field.markedTextRange == nil, field.textStorage.string.hasSuffix("\n") {
                 field.textStorage.edited(.editedCharacters, range: NSRange(location: 0, length: field.textStorage.length), changeInLength: 0)
             }
-            if updateColumnWidths(changedCells: [field.position]) {
+            if fields[field.position] === field, updateColumnWidths(changedCells: [field.position]) {
                 resizeAttachment()
             }
             if field.markedTextRange == nil {
@@ -1894,7 +1953,8 @@ enum MarkdownTableCellSourceCodec {
             super.init(frame: .zero)
             rebuild()
             controller.onPresentationChange = { [weak self] change in
-                guard let self, !self.isEditingCell else {
+                // The grid already shows its own edit, but not a table its owner presents during it.
+                guard let self, !self.isEditingCell || self.controller?.isPresenting == true else {
                     return
                 }
                 self.apply(change)
@@ -1967,11 +2027,12 @@ enum MarkdownTableCellSourceCodec {
                 isEditingCell = true
                 controller.updateRichCell(at: field.position, text: field.attributedString())
                 isEditingCell = false
-                if let textStorage = field.textStorage, controller.showStoredStyle(in: textStorage, at: field.position, defaultTheme: .basic) {
+                // The owner may have replaced the table, and this cell with it, during the edit.
+                if fields[field.position] === field, let textStorage = field.textStorage, controller.showStoredStyle(in: textStorage, at: field.position, defaultTheme: .basic) {
                     selectionDidChange(in: field)
                 }
             }
-            if updateColumnWidths(changedCells: [field.position]) {
+            if fields[field.position] === field, updateColumnWidths(changedCells: [field.position]) {
                 resizeAttachment()
             }
             if !field.hasMarkedText() {

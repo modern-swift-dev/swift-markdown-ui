@@ -535,6 +535,23 @@ extension MarkdownEditingEngine {
         }
     }
 
+    static func plainText(_ inlines: [MarkdownInline]) -> String {
+        inlines.map { inline in
+            switch inline {
+                case let .text(text),
+                     let .code(text),
+                     let .html(text): text
+                case .softBreak,
+                     .lineBreak: "\n"
+                case let .emphasis(children),
+                     let .strong(children),
+                     let .strikethrough(children): plainText(children)
+                case let .link(_, _, children): plainText(children)
+                case .image: "\u{FFFC}"
+            }
+        }.joined()
+    }
+
     /// The part of a range that can have an inline style: all of it, except an HTML tag at either end that
     /// is only partly in the range. Tags can't be split.
     static func withoutPartialHTML(_ range: Range<Int>, in inlines: [MarkdownInline]) -> Range<Int> {
@@ -932,23 +949,6 @@ private extension MarkdownEditingEngine {
                  let .strikethrough(children),
                  let .link(_, _, children): children.reduce(0) { $0 + inlineLength($1) }
         }
-    }
-
-    static func plainText(_ inlines: [MarkdownInline]) -> String {
-        inlines.map { inline in
-            switch inline {
-                case let .text(text),
-                     let .code(text),
-                     let .html(text): text
-                case .softBreak,
-                     .lineBreak: "\n"
-                case let .emphasis(children),
-                     let .strong(children),
-                     let .strikethrough(children): plainText(children)
-                case let .link(_, _, children): plainText(children)
-                case .image: "\u{FFFC}"
-            }
-        }.joined()
     }
 
     /// The plain text with other characters in place of inlines that have delimiters of their own,

@@ -25,6 +25,23 @@ need to retain empty paragraphs during editing; Markdown source normalizes them.
 Replacing the document removes the editor's undo and redo steps, so Undo never
 changes another note. Assigning the value the editor just wrote keeps them.
 
+The editor shows what the binding holds. When a binding changes an edit, such as
+one that limits the length of the text, the editor shows the changed value right
+away and keeps the caret at the same text.
+
+Markdown source can't hold a space at the end of a paragraph or an empty
+paragraph. When a changed value lacks one of them at the caret, the editor keeps
+it on screen, so the next word doesn't join the previous one.
+
+A binding can also reject an edit by keeping its earlier value. Once a binding
+has stored an edit right away, the editor takes rejected edits back at once.
+Until then it keeps the text on screen, because the binding may only be slow:
+one that saves after a pause, for example, can store the text later. So a
+binding that rejects every edit from the first one on keeps showing them. A
+binding that stores its first edit right away and later ones after a delay can
+lose what is typed before its first delayed store; store every edit right away
+and delay only the saving instead.
+
 ```swift
 import MarkdownUIEditor
 import SwiftUI

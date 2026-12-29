@@ -22,7 +22,7 @@ import Foundation
         /// Attributed text shown by the native editor.
         var attributedString: NSAttributedString
         /// A value snapshot sharing the document's unchanged blocks and inline storage.
-        private var sourceDocument: MarkdownDocument
+        private(set) var sourceDocument: MarkdownDocument
         /// Mapping between visible TextKit positions and Markdown source positions.
         var index: ProjectionIndex
         /// Native typing defers source mapping reconstruction until it is needed.
@@ -211,26 +211,72 @@ import Foundation
         ///
         /// Keeping a table's attachment keeps its loaded grid, so an unchanged table inside
         /// rebuilt text is not measured and laid out from scratch, and a changed table
-        /// at the same path updates only the cells that differ. Keeping an image's
-        /// attachment keeps its image request, so the image is not requested again.
+        /// updates only the cells that differ. Keeping an image's attachment keeps its image
+        /// request, so the image is not requested again.
         @MainActor final class ReusableAttachments {
-            private var attachments: [MarkdownTable: [MarkdownTableAttachment]] = [:]
-            private var attachmentsByPath: [EditorNodePath: MarkdownTableAttachment] = [:]
-            private var paths: [ObjectIdentifier: EditorNodePath] = [:]
+            /// The attachments of the tables that render with a kept one, by the paths of those tables.
+            private var tables: [EditorNodePath: MarkdownTableAttachment] = [:]
             private var images: [MarkdownImageMetadata: [MarkdownImageAttachment]] = [:]
 
+            /// `replacements` are the tables that replace those of the text, in order.
             /// `blockDelta` moves the paths of the replaced text's attachments to the
             /// paths their blocks have after earlier blocks were inserted or removed.
-            init(in text: NSAttributedString, range: NSRange, blockDelta: Int = 0) {
+            /// `insertedBlocks` is how many more blocks the replacement has.
+            init(
+                in text: NSAttributedString,
+                range: NSRange,
+                replacements: [LocatedTable] = [],
+                blockDelta: Int = 0,
+                insertedBlocks: Int = 0
+            ) {
+                var attachments: [(attachment: MarkdownTableAttachment, path: EditorNodePath)] = []
                 text.enumerateAttribute(.attachment, in: range) { value, _, _ in
                     if let attachment = value as? MarkdownTableAttachment, let reference = attachment.pathReference {
-                        let path = reference.path.shiftingRootBlock(by: blockDelta)
-                        attachments[attachment.table, default: []].append(attachment)
-                        attachmentsByPath[path] = attachment
-                        paths[ObjectIdentifier(attachment)] = path
+                        attachments.append((attachment, reference.path.shiftingRootBlock(by: blockDelta)))
                     } else if let attachment = value as? MarkdownImageAttachment {
                         images[attachment.metadata, default: []].append(attachment)
                     }
+                }
+                keepTables(attachments, for: replacements, insertedBlocks: insertedBlocks)
+            }
+
+            /// Decides which table keeps which attachment for all tables at once, so a new table
+            /// can't take the attachment of one that only moved or changed.
+            private func keepTables(
+                _ attachments: [(attachment: MarkdownTableAttachment, path: EditorNodePath)],
+                for replacements: [LocatedTable],
+                insertedBlocks: Int
+            ) {
+                var oldCells: [Int: MarkdownTableCellTexts] = [:]
+                var newCells: [Int: MarkdownTableCellTexts] = [:]
+                let pairs = pairedIndices(attachments.count, replacements.count) { old, new in
+                    let table = attachments[old].attachment.table
+                    guard table != replacements[new].table else {
+                        return PairSimilarity.same
+                    }
+                    let cells = oldCells[old] ?? MarkdownTableCellTexts(table)
+                    let replacementCells = newCells[new] ?? MarkdownTableCellTexts(replacements[new].table)
+                    oldCells[old] = cells
+                    newCells[new] = replacementCells
+                    if cells.isMostly(in: replacementCells) || replacementCells.isMostly(in: cells) {
+                        return cells.similarity(to: replacementCells)
+                    }
+                    // Blocks are more likely inserted before a table than after it.
+                    let path = attachments[old].path
+                    return path.shiftingRootBlock(by: insertedBlocks) == replacements[new].path ? PairSimilarity.weak
+                        : path == replacements[new].path ? PairSimilarity.weak - 1 : PairSimilarity.none
+                }
+                var unused: [MarkdownTable: [MarkdownTableAttachment]] = [:]
+                for (old, new) in pairs.enumerated() {
+                    if let new {
+                        tables[replacements[new].path] = attachments[old].attachment
+                    } else {
+                        unused[attachments[old].attachment.table, default: []].append(attachments[old].attachment)
+                    }
+                }
+                // A table that moved past another one.
+                for replacement in replacements where tables[replacement.path] == nil && unused[replacement.table]?.isEmpty == false {
+                    tables[replacement.path] = unused[replacement.table]?.removeFirst()
                 }
             }
 
@@ -250,23 +296,51 @@ import Foundation
                 return images[metadata]?.remove(at: index)
             }
 
-            /// Removes and returns an attachment showing `table`, or else the attachment
-            /// at `path` updated to show it.
+            /// Removes and returns the attachment that the table at `path` keeps, updated to show it.
             func take(_ table: MarkdownTable, at path: EditorNodePath) -> MarkdownTableAttachment? {
-                if let attachment = attachments[table]?.first {
-                    attachments[table]?.removeFirst()
-                    if let path = paths[ObjectIdentifier(attachment)], attachmentsByPath[path] === attachment {
-                        attachmentsByPath[path] = nil
-                    }
-                    return attachment
+                let attachment = tables.removeValue(forKey: path)
+                if let attachment, attachment.table != table {
+                    attachment.controller.present(table)
                 }
-                guard let attachment = attachmentsByPath.removeValue(forKey: path) else {
-                    return nil
-                }
-                attachments[attachment.table]?.removeAll { $0 === attachment }
-                attachment.controller.present(table)
                 return attachment
             }
+        }
+
+        /// A table and its place in the document.
+        struct LocatedTable {
+            var path: EditorNodePath
+            var table: MarkdownTable
+        }
+
+        /// The tables in consecutive top-level blocks, in the order they are rendered.
+        static func tables(in blocks: Range<Int>, of document: MarkdownDocument) -> [LocatedTable] {
+            var tables: [LocatedTable] = []
+            func visit(_ block: MarkdownBlock, at path: EditorNodePath) {
+                switch block {
+                    case let .table(table):
+                        tables.append(LocatedTable(path: path, table: table))
+                    case let .blockquote(blocks):
+                        for (index, child) in blocks.enumerated() {
+                            visit(child, at: path.appending(.blockquoteBlock(index)))
+                        }
+                    case let .list(list):
+                        for (itemIndex, item) in list.items.enumerated() {
+                            for (index, child) in item.blocks.enumerated() {
+                                visit(child, at: path.appending(.listItem(itemIndex)).appending(.itemBlock(index)))
+                            }
+                        }
+                    case .codeBlock,
+                         .heading,
+                         .html,
+                         .paragraph,
+                         .thematicBreak:
+                        break
+                }
+            }
+            for index in blocks {
+                visit(document.blocks[index], at: EditorNodePath([.block(index)]))
+            }
+            return tables
         }
 
         /// Renders a complete document. Full builds are reserved for structural or configuration changes.

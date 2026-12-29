@@ -40,7 +40,7 @@ import XCTest
 
         XCTAssertEqual(bridge.replacementCount, count + 1)
         XCTAssertEqual(bridge.markdownTextStorage.string, "x\n")
-        XCTAssertEqual(bridge.markdownSelectedRanges, [NSRange(location: 2, length: 0)])
+        XCTAssertEqual(bridge.markdownSelectedRanges, [NSRange(location: 1, length: 0)])
         session.synchronizeFromBinding(document: nil, theme: .docC, baseURL: url, imageProvider: provider)
         XCTAssertEqual(bridge.replacementCount, count + 1, "Equivalent theme and identical provider must not rebuild")
 
@@ -1182,9 +1182,9 @@ import XCTest
         session.attach(to: bridge)
         session.perform(.convertBlock(.heading(.one)))
         let saved = session.document
-        XCTAssertTrue(session.acknowledgeBindingDocument(MarkdownDocument(markdown: saved.markdown)))
+        XCTAssertNotNil(session.acknowledgeBindingDocument(MarkdownDocument(markdown: saved.markdown)))
         session.perform(.convertBlock(.heading(.two)))
-        XCTAssertTrue(session.acknowledgeBindingDocument(session.document))
+        XCTAssertNotNil(session.acknowledgeBindingDocument(session.document))
 
         session.replaceDocumentFromBinding(saved)
 
@@ -1199,7 +1199,7 @@ import XCTest
 
         session.replaceDocument(MarkdownDocument(markdown: "x"))
 
-        XCTAssertEqual(bridge.markdownSelectedRanges, [NSRange(location: 2, length: 0)])
+        XCTAssertEqual(bridge.markdownSelectedRanges, [NSRange(location: 1, length: 0)])
     }
 
     func testCommandRegistersOneUndoUnitWithSelectionSnapshot() throws {

@@ -7,6 +7,13 @@ import Foundation
 #endif
 
 #if os(iOS) || os(visionOS) || canImport(AppKit)
+    /// A table cell with keyboard focus, and its table as it was then.
+    @MainActor struct FocusedTableCell {
+        let controller: MarkdownTableController
+        let table: MarkdownTable
+        let selection: MarkdownTableCellSelection
+    }
+
     /// Selection and edits inside table cells.
     extension MarkdownEditingSession {
         /// Gives kept tables the cell focus a full projection would give their new attachments.
@@ -19,6 +26,60 @@ import Foundation
                 }
                 attachment.controller.restoreSelection(activeTableSelection?.path == path ? activeTableSelection?.cell : nil)
             }
+        }
+
+        /// The cell with keyboard focus and the table it is in, before the owner replaces the document.
+        var focusedTableCell: FocusedTableCell? {
+            guard let active = activeTableSelection, let controller = activeTableController else {
+                return nil
+            }
+            return FocusedTableCell(controller: controller, table: controller.table, selection: active.cell)
+        }
+
+        /// Keeps the focus in a cell after the owner replaced the document, wherever its table and
+        /// the cell are now. The selection ends when either is gone.
+        func restoreFocus(to focused: FocusedTableCell) {
+            guard let textStorage = bridge?.markdownTextStorage else {
+                return
+            }
+            let controller = focused.controller
+            var path: EditorNodePath?
+            textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { value, _, stop in
+                if let attachment = value as? MarkdownTableAttachment, attachment.controller === controller {
+                    path = attachment.pathReference?.path
+                    stop.pointee = true
+                }
+            }
+            guard let path, let position = focused.table.position(of: focused.selection.position, in: controller.table) else {
+                return
+            }
+            let cell = MarkdownTableCellSelection(
+                position: position,
+                range: movedRange(focused.selection, in: focused.table, to: position, in: controller.table)
+            )
+            guard let active = validated(ActiveTableSelection(path: path, cell: cell), in: document) else {
+                return
+            }
+            controller.restoreSelection(active.cell)
+            tableSelectionDidChange(at: path, selection: active.cell)
+            if controller.table != focused.table {
+                controller.onFocusRequest?()
+            }
+        }
+
+        /// Where the selection in a cell is after the cell's text changed.
+        func movedRange(
+            _ selection: MarkdownTableCellSelection,
+            in table: MarkdownTable,
+            to position: MarkdownTableCellPosition,
+            in changed: MarkdownTable
+        ) -> NSRange {
+            guard let old = table.content(at: selection.position), let new = changed.content(at: position), old != new else {
+                return selection.range
+            }
+            let text = MarkdownEditingEngine.plainText(old.map(MarkdownTableCellSourceCodec.editableInline))
+            let changedText = MarkdownEditingEngine.plainText(new.map(MarkdownTableCellSourceCodec.editableInline))
+            return TextPositionMap(from: text, to: changedText)(selection.range)
         }
 
         /// Gives table cells the text view's editability. New table attachments start editable.

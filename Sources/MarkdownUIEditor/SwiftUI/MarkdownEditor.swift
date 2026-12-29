@@ -102,6 +102,10 @@
         private let parse: (String) -> MarkdownDocument
         private let serialize: (MarkdownDocument) -> String
 
+        /// The last written source, while the binding hasn't returned it. The binding may still store it,
+        /// so it must also hear of an edit that leads back to the source it returns now.
+        private var unstored: String?
+
         init(
             parse: @escaping (String) -> MarkdownDocument = { MarkdownDocument(markdown: $0) },
             serialize: @escaping (MarkdownDocument) -> String = { $0.markdown }
@@ -116,9 +120,12 @@
                 get: { self.document(for: markdown.wrappedValue) },
                 set: { document in
                     let normalized = self.source(for: document)
-                    if markdown.wrappedValue != normalized {
-                        markdown.wrappedValue = normalized
+                    let stored = markdown.wrappedValue
+                    guard stored != normalized || self.unstored != nil && self.unstored != normalized else {
+                        return
                     }
+                    markdown.wrappedValue = normalized
+                    self.unstored = markdown.wrappedValue == stored ? normalized : nil
                 }
             )
         }
@@ -136,6 +143,9 @@
         }
 
         func document(for source: String) -> MarkdownDocument {
+            if source == unstored {
+                unstored = nil
+            }
             if let cached, cached.source == source {
                 return cached.document
             }
@@ -147,6 +157,7 @@
 
         func clear() {
             cached = nil
+            unstored = nil
         }
     }
 
@@ -255,6 +266,105 @@
         }
     }
 
+    /// Keeps the native text view and the owner's binding in step.
+    @MainActor final class MarkdownEditorCoordinator: NSObject, MarkdownTextViewDelegate {
+        /// When a binding stores edits, as far as it has shown.
+        private enum Storing {
+            /// It hasn't stored an edit right away yet, so it may be late or never store any.
+            case unknown
+            /// It returns an edit as soon as it is set, so an edit it doesn't return was rejected.
+            case rightAway
+            /// It returned an edit only later, so it may still store any edit.
+            case late
+        }
+
+        /// The binding updated after native text edits.
+        private var document: Binding<MarkdownDocument>
+        /// The command context bound to this native text view.
+        let context: MarkdownEditorContext
+        /// The value last read from the owner. Markdown source cannot retain
+        /// empty editing paragraphs, so it need not equal the native document.
+        private var lastBindingValue: MarkdownDocument
+        private var storing = Storing.unknown
+
+        init(document: Binding<MarkdownDocument>, context: MarkdownEditorContext) {
+            self.document = document
+            self.context = context
+            self.lastBindingValue = document.wrappedValue
+        }
+
+        func update(
+            _ binding: Binding<MarkdownDocument>,
+            theme: MarkdownEditorTheme,
+            baseURL: URL?,
+            imageProvider: any MarkdownEditorImageProvider?,
+            in textView: MarkdownTextView
+        ) {
+            document = binding
+            let incoming = binding.wrappedValue
+            var replacement = incoming != lastBindingValue ? incoming : nil
+            lastBindingValue = incoming
+            if let incoming = replacement, let edit = textView.editingSession.acknowledgeBindingDocument(incoming) {
+                didStoreLate(edit, in: textView)
+                replacement = nil
+            }
+            textView.editingSession.synchronizeFromBinding(
+                document: replacement, theme: theme, baseURL: baseURL, imageProvider: imageProvider
+            )
+        }
+
+        func markdownTextView(_ textView: MarkdownTextView, didChange document: MarkdownDocument) {
+            let session = textView.editingSession
+            let before = self.document.wrappedValue
+            // A host that hasn't stored an earlier edit yet must also hear that this one led back to
+            // the stored text.
+            let isWaiting = storing != .rightAway && session.hasEarlierUnstoredEdit
+            if before != document || isWaiting {
+                self.document.wrappedValue = document
+            }
+            // Read back the binding's representation, which may normalize the
+            // published document. Repeated view updates are not external edits.
+            let stored = self.document.wrappedValue
+            let previous = lastBindingValue
+            lastBindingValue = stored
+            if isWaiting, haveSameSource(stored, before), haveSameSource(stored, previous) {
+                return
+            }
+            let edit = session.acknowledgeBindingDocument(stored, isLastEdit: !isWaiting || !haveSameSource(stored, before))
+            if edit != nil, !session.hasUnstoredEdit {
+                // Markdown can't hold every edit, such as an empty paragraph, and typing can lead back
+                // to the stored text. So only a changed value shows that the binding stored the edit.
+                if storing == .unknown, !haveSameSource(stored, before) {
+                    storing = .rightAway
+                }
+            } else if haveSameSource(stored, previous) {
+                if storing == .rightAway {
+                    session.takeBackEdit()
+                }
+            } else if let edit {
+                didStoreLate(edit, in: textView)
+            } else {
+                // The binding rewrote the edit, or its owner changed the value.
+                session.replaceDocument(stored)
+            }
+        }
+
+        /// Whether a source binding may return both documents for the same source, once as it was
+        /// published and once parsed.
+        private func haveSameSource(_ first: MarkdownDocument, _ second: MarkdownDocument) -> Bool {
+            first == second || MarkdownDocument(markdown: first.markdown) == MarkdownDocument(markdown: second.markdown)
+        }
+
+        /// Handles a binding that returns an edit only after a later one, or after it was taken back.
+        /// Only the latter is not on screen anymore.
+        private func didStoreLate(_ edit: LocalEcho, in textView: MarkdownTextView) {
+            if storing == .rightAway {
+                textView.editingSession.showTakenBackEdit(edit)
+            }
+            storing = .late
+        }
+    }
+
     #if os(iOS) || os(visionOS)
         private struct PlatformMarkdownEditor: UIViewRepresentable {
             /// The binding synchronized with the UIKit editor.
@@ -276,8 +386,8 @@
             /// Presents the editor's link dialog for ⌘K.
             let presentLinkEditor: () -> Void
 
-            func makeCoordinator() -> Coordinator {
-                Coordinator(document: document, context: editorContext)
+            func makeCoordinator() -> MarkdownEditorCoordinator {
+                MarkdownEditorCoordinator(document: document, context: editorContext)
             }
 
             func makeUIView(context: Context) -> MarkdownTextView {
@@ -310,52 +420,10 @@
                 textView.convertsMarkdownShortcuts = convertsMarkdownShortcuts
             }
 
-            static func dismantleUIView(_ textView: MarkdownTextView, coordinator: Coordinator) {
+            static func dismantleUIView(_ textView: MarkdownTextView, coordinator: MarkdownEditorCoordinator) {
                 textView.markdownDelegate = nil
                 textView.presentLinkEditor = nil
                 coordinator.context.setTextView(nil)
-            }
-
-            @MainActor final class Coordinator: NSObject, MarkdownTextViewDelegate {
-                /// The binding updated after native text edits.
-                var document: Binding<MarkdownDocument>
-                /// The command context bound to this native text view.
-                let context: MarkdownEditorContext
-                /// The value last read from the owner. Markdown source cannot retain
-                /// empty editing paragraphs, so it need not equal the native document.
-                private var lastBindingValue: MarkdownDocument
-
-                init(document: Binding<MarkdownDocument>, context: MarkdownEditorContext) {
-                    self.document = document
-                    self.context = context
-                    self.lastBindingValue = document.wrappedValue
-                }
-
-                func update(
-                    _ binding: Binding<MarkdownDocument>,
-                    theme: MarkdownEditorTheme,
-                    baseURL: URL?,
-                    imageProvider: any MarkdownEditorImageProvider?,
-                    in textView: MarkdownTextView
-                ) {
-                    document = binding
-                    let incoming = binding.wrappedValue
-                    let replacement = incoming != lastBindingValue ? incoming : nil
-                    lastBindingValue = incoming
-                    textView.editingSession.synchronizeFromBinding(
-                        document: replacement, theme: theme, baseURL: baseURL, imageProvider: imageProvider
-                    )
-                }
-
-                func markdownTextView(_ textView: MarkdownTextView, didChange document: MarkdownDocument) {
-                    if self.document.wrappedValue != document {
-                        self.document.wrappedValue = document
-                    }
-                    // Read back the binding's representation, which may normalize the
-                    // published document. Repeated view updates are not external edits.
-                    lastBindingValue = self.document.wrappedValue
-                    textView.editingSession.acknowledgeBindingDocument(lastBindingValue)
-                }
             }
         }
 
@@ -380,8 +448,8 @@
             /// Presents the editor's link dialog for ⌘K.
             let presentLinkEditor: () -> Void
 
-            func makeCoordinator() -> Coordinator {
-                Coordinator(document: document, context: editorContext)
+            func makeCoordinator() -> MarkdownEditorCoordinator {
+                MarkdownEditorCoordinator(document: document, context: editorContext)
             }
 
             func makeNSView(context: Context) -> NSScrollView {
@@ -435,7 +503,7 @@
                 textView.convertsMarkdownShortcuts = convertsMarkdownShortcuts
             }
 
-            static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+            static func dismantleNSView(_ scrollView: NSScrollView, coordinator: MarkdownEditorCoordinator) {
                 let textView = scrollView.documentView as? MarkdownTextView
                 textView?.markdownDelegate = nil
                 textView?.presentLinkEditor = nil
@@ -443,48 +511,6 @@
                 // Leaving the window would commit marked text as another step.
                 textView?.discardUndoSteps()
                 coordinator.context.setTextView(nil)
-            }
-
-            @MainActor final class Coordinator: NSObject, MarkdownTextViewDelegate {
-                /// The binding updated after native text edits.
-                var document: Binding<MarkdownDocument>
-                /// The command context bound to this native text view.
-                let context: MarkdownEditorContext
-                /// The value last read from the owner. Markdown source cannot retain
-                /// empty editing paragraphs, so it need not equal the native document.
-                private var lastBindingValue: MarkdownDocument
-
-                init(document: Binding<MarkdownDocument>, context: MarkdownEditorContext) {
-                    self.document = document
-                    self.context = context
-                    self.lastBindingValue = document.wrappedValue
-                }
-
-                func update(
-                    _ binding: Binding<MarkdownDocument>,
-                    theme: MarkdownEditorTheme,
-                    baseURL: URL?,
-                    imageProvider: any MarkdownEditorImageProvider?,
-                    in textView: MarkdownTextView
-                ) {
-                    document = binding
-                    let incoming = binding.wrappedValue
-                    let replacement = incoming != lastBindingValue ? incoming : nil
-                    lastBindingValue = incoming
-                    textView.editingSession.synchronizeFromBinding(
-                        document: replacement, theme: theme, baseURL: baseURL, imageProvider: imageProvider
-                    )
-                }
-
-                func markdownTextView(_ textView: MarkdownTextView, didChange document: MarkdownDocument) {
-                    if self.document.wrappedValue != document {
-                        self.document.wrappedValue = document
-                    }
-                    // Read back the binding's representation, which may normalize the
-                    // published document. Repeated view updates are not external edits.
-                    lastBindingValue = self.document.wrappedValue
-                    textView.editingSession.acknowledgeBindingDocument(lastBindingValue)
-                }
             }
         }
     #endif
