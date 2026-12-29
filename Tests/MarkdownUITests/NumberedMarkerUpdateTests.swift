@@ -69,7 +69,7 @@
                 items: items,
                 start: start,
                 markerStyle: Theme.basic.numberedListMarker,
-                readsMarkerWidth: true
+                markerKind: .number
             )
             .markdownTextStyle { FontSize(fontSize) }
             .onMarkerWidthChange { recorder.width = $0 }

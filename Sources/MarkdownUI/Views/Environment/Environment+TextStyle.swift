@@ -27,6 +27,19 @@ extension View {
         }
     }
 
+    /// Gives a list marker the font and the color of the text around it.
+    func markerTextStyle() -> some View {
+        TextStyleAttributesReader { attributes in
+            // Without a theme color the marker keeps any inherited style, including a level such as `.secondary`.
+            if let color = attributes.foregroundColor {
+                self.foregroundStyle(color)
+            } else {
+                self
+            }
+        }
+        .textStyleFont()
+    }
+
     /// Applies the color of a text style. Without one, `.primary` keeps the inherited color or
     /// gradient, though not an inherited level such as `.secondary`: `foregroundColor(nil)` would
     /// reset the style. The modifier is applied either way, because adding or removing it would

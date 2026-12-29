@@ -32,7 +32,7 @@ struct TaskListItemLabel: View {
             ListItemBlocks(self.item.children, renderingMode: self.blockRenderingMode.nestedRenderingMode)
         } icon: {
             self.taskListMarker.makeBody(configuration: .init(isCompleted: self.item.isCompleted))
-                .textStyleFont()
+                .markerTextStyle()
                 .accessibilityLabel(localized(self.item.isCompleted ? "Completed task" : "Incomplete task"))
         }
         .accessibilityValue(localized(self.item.isCompleted ? "Completed" : "Incomplete"))

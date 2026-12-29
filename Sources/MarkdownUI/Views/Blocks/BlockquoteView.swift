@@ -13,9 +13,15 @@ struct BlockquoteView: View {
     var body: some View {
         self.blockquote.makeBody(
             configuration: .init(
-                label: .init(BlockSequence(self.children, renderingMode: self.blockRenderingMode.nestedRenderingMode)),
+                label: .init(self.label),
                 content: .init(configurationBlock: .blockquote(children: self.children))
             )
         )
+    }
+
+    private var label: some View {
+        BlockSequence(self.children, renderingMode: self.blockRenderingMode.nestedRenderingMode)
+            // An enclosing tight list doesn't affect the paragraphs of a quote.
+            .environment(\.tightSpacingEnabled, false)
     }
 }

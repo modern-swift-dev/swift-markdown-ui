@@ -9,18 +9,25 @@ struct BlockSequence<Data: Sequence, Content: View>: View {
     private let data: [Data.Element]
     private let renderingMode: MarkdownBlockRenderingMode
     private let scrollTarget: (Int, Data.Element) -> BlockScrollTarget?
+    private let losesBottomMargin: (Data.Element) -> Bool
     private let content: (Int, Data.Element) -> Content
 
+    /// Creates a sequence of blocks or list items.
+    ///
+    /// Pass `losesBottomMarginInTightLists` to choose the elements that a tight list moves next to their successor.
+    ///
     /// - Parameter scrollTarget: What a scroll view can find a row by before a lazy stack creates it.
     init(
         _ data: Data,
         renderingMode: MarkdownBlockRenderingMode = .eager,
         scrollTarget: @escaping (_ index: Int, _ element: Data.Element) -> BlockScrollTarget? = { _, _ in nil },
+        losesBottomMarginInTightLists losesBottomMargin: @escaping (Data.Element) -> Bool = { _ in true },
         @ViewBuilder content: @escaping (_ index: Int, _ element: Data.Element) -> Content
     ) {
         self.data = Array(data)
         self.renderingMode = renderingMode
         self.scrollTarget = scrollTarget
+        self.losesBottomMargin = losesBottomMargin
         self.content = content
     }
 
@@ -88,8 +95,8 @@ struct BlockSequence<Data: Sequence, Content: View>: View {
         }
 
         let topSpacing = self.blockMargins[index]?.top
-        let predecessorBottomSpacing =
-            self.tightSpacingEnabled ? 0 : self.blockMargins[index - 1]?.bottom
+        let predecessorBottomSpacing = self.tightSpacingEnabled && self.losesBottomMargin(self.data[index - 1])
+            ? 0 : self.blockMargins[index - 1]?.bottom
 
         return BlockMargin.maximum(topSpacing, predecessorBottomSpacing)
     }
@@ -120,7 +127,29 @@ extension BlockSequence where Data == [BlockNode], Content == BlockNode {
                      .thematicBreak:
                     nil
             }
+        } losesBottomMarginInTightLists: {
+            $0.isParagraphOrList
         } content: { $1 }
+    }
+}
+
+private extension BlockNode {
+    /// Tight lists only remove the spacing of paragraphs, and of the lists nested between them.
+    var isParagraphOrList: Bool {
+        switch self {
+            case .paragraph,
+                 .htmlBlock,
+                 .bulletedList,
+                 .numberedList,
+                 .taskList:
+                true
+            case .blockquote,
+                 .codeBlock,
+                 .heading,
+                 .table,
+                 .thematicBreak:
+                false
+        }
     }
 }
 

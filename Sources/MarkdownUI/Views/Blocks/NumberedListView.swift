@@ -38,7 +38,7 @@ struct NumberedListView: View {
             start: self.start,
             markerStyle: self.numberedListMarker,
             markerWidth: self.markerWidth,
-            readsMarkerWidth: true
+            markerKind: .number
         )
         .environment(\.listLevel, self.listLevel + 1)
         .environment(\.tightSpacingEnabled, self.isTight)

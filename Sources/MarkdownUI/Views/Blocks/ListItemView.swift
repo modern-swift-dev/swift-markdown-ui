@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// The kind of marker that the items of a list have.
+enum ListMarkerKind {
+    case bullet
+    /// A number. Its width is published through ``MarkerWidthPreference`` to align the markers of a list.
+    case number
+}
+
 struct ListItemView: View {
     @Environment(\.theme.listItem) private var listItem
     @Environment(\.listLevel) private var listLevel
@@ -9,20 +16,20 @@ struct ListItemView: View {
     private let number: Int
     private let markerStyle: BlockStyle<ListMarkerConfiguration>
     private let markerWidth: CGFloat?
-    private let readsMarkerWidth: Bool
+    private let markerKind: ListMarkerKind
 
     init(
         item: RawListItem,
         number: Int,
         markerStyle: BlockStyle<ListMarkerConfiguration>,
         markerWidth: CGFloat?,
-        readsMarkerWidth: Bool
+        markerKind: ListMarkerKind
     ) {
         self.item = item
         self.number = number
         self.markerStyle = markerStyle
         self.markerWidth = markerWidth
-        self.readsMarkerWidth = readsMarkerWidth
+        self.markerKind = markerKind
     }
 
     var body: some View {
@@ -34,27 +41,41 @@ struct ListItemView: View {
         )
     }
 
-    private var label: some View {
+    @ViewBuilder private var label: some View {
+        // Numbered lists show the number and the checkbox of a task, bulleted lists only its checkbox.
+        if let task, self.markerKind == .bullet {
+            TaskListItemLabel(item: task)
+        } else {
+            self.markedLabel
+        }
+    }
+
+    private var task: RawTaskListItem? {
+        self.item.isCompleted.map { .init(isCompleted: $0, children: self.item.children) }
+    }
+
+    private var markedLabel: some View {
         Label {
-            if let isCompleted = self.item.isCompleted {
-                TaskListItemLabel(item: .init(isCompleted: isCompleted, children: self.item.children))
+            if let task {
+                TaskListItemLabel(item: task)
             } else {
                 ListItemBlocks(self.item.children, renderingMode: self.blockRenderingMode.nestedRenderingMode)
             }
         } icon: {
             let marker = self.markerStyle
                 .makeBody(configuration: .init(listLevel: self.listLevel, itemNumber: self.number))
-                .textStyleFont()
+                .markerTextStyle()
                 .fixedSize(horizontal: true, vertical: false)
 
             // Only numbered lists align their markers to a shared width; bulleted
             // items skip the measuring and framing layers entirely.
-            if self.readsMarkerWidth {
-                marker
-                    .readMarkerWidth()
-                    .frame(width: self.markerWidth, alignment: .trailing)
-            } else {
-                marker
+            switch self.markerKind {
+                case .number:
+                    marker
+                        .readMarkerWidth()
+                        .frame(width: self.markerWidth, alignment: .trailing)
+                case .bullet:
+                    marker
             }
         }
         #if os(visionOS)

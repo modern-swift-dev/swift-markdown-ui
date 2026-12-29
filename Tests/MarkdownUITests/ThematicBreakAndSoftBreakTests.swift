@@ -32,6 +32,17 @@ import XCTest
         XCTAssertEqual(redRows.last.map { $0 - redRows[0] }, 5, "The break must be a contiguous band")
     }
 
+    func testABreakThatIsAListItemsOnlyBlockIsDrawnAcrossTheItem() throws {
+        for theme in [Theme.basic, .gitHub, .docC] {
+            let bitmap = try Bitmap(RenderedImage.render(
+                MarkdownView("- ***").markdownTheme(theme).frame(width: 200, alignment: .leading).background(Color.white)
+            ))
+            let rule = (0 ..< bitmap.height).filter { bitmap.rgb(150, $0) != bitmap.rgb(150, 0) }
+            XCTAssertFalse(rule.isEmpty, "Only a horizontal rule can draw in the right half of the item")
+            XCTAssertLessThan(rule.count, 6)
+        }
+    }
+
     func testABreakTagOnItsOwnLineIsABlankLine() throws {
         func size(_ markdown: String) throws -> CGSize {
             try RenderedImage.size(of: RenderedImage.render(MarkdownView(markdown), width: 300))

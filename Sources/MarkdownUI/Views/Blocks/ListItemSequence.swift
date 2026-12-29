@@ -7,24 +7,23 @@ struct ListItemSequence: View {
     private let start: Int
     private let markerStyle: BlockStyle<ListMarkerConfiguration>
     private let markerWidth: CGFloat?
-    private let readsMarkerWidth: Bool
+    private let markerKind: ListMarkerKind
 
     /// Creates a list item sequence.
     ///
-    /// Pass `readsMarkerWidth: true` to publish each marker's natural width through
-    /// ``MarkerWidthPreference`` and align markers to `markerWidth`.
+    /// Numbers are aligned to `markerWidth`.
     init(
         items: [RawListItem],
         start: Int = 1,
         markerStyle: BlockStyle<ListMarkerConfiguration>,
         markerWidth: CGFloat? = nil,
-        readsMarkerWidth: Bool = false
+        markerKind: ListMarkerKind = .bullet
     ) {
         self.items = items
         self.start = start
         self.markerStyle = markerStyle
         self.markerWidth = markerWidth
-        self.readsMarkerWidth = readsMarkerWidth
+        self.markerKind = markerKind
     }
 
     var body: some View {
@@ -34,7 +33,7 @@ struct ListItemSequence: View {
                 number: self.start + index,
                 markerStyle: self.markerStyle,
                 markerWidth: self.markerWidth,
-                readsMarkerWidth: self.readsMarkerWidth
+                markerKind: self.markerKind
             )
         }
         .labelStyle(.titleAndIcon)

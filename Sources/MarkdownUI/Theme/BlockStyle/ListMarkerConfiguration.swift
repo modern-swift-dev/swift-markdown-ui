@@ -64,7 +64,7 @@ public extension BlockStyle where Configuration == ListMarkerConfiguration {
     /// A list marker style that uses decimal numbers beginning with 1.
     static func decimal(minWidth: RelativeSize, alignment: Alignment = .center) -> Self {
         BlockStyle { configuration in
-            Text("\(configuration.itemNumber).")
+            Text("\(configuration.itemNumber, format: .number.grouping(.never)).")
                 .monospacedDigit()
                 .relativeFrame(minWidth: minWidth, alignment: alignment)
         }

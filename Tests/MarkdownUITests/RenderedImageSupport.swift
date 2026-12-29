@@ -124,53 +124,104 @@ struct Bitmap {
 }
 
 #if os(macOS) || os(iOS)
-    extension RenderedImage {
-        /// Hosts a view in a window on a white background, lets it settle, and draws it at scale 1.
-        static func hosted(_ view: some View, width: CGFloat, height: CGFloat) async throws -> Bitmap {
-            let size = CGSize(width: width, height: height)
-            let root = view
-                .frame(width: width, height: height, alignment: .topLeading)
-                .background(Color.white)
-                .environment(\.colorScheme, .light)
+    /// A view in a window of its own, for what `ImageRenderer` can't show, such as layout that settles after an update.
+    @MainActor final class HostedWindow {
+        private let size: CGSize
+        #if os(macOS)
+            let root: NSHostingView<AnyView>
+            private let window: NSWindow
+        #else
+            private let controller: UIHostingController<AnyView>
+            private let window: UIWindow
+            var root: UIView {
+                self.controller.view
+            }
+        #endif
+
+        /// Hosts a view on a white background and lets it settle.
+        init(_ view: some View, width: CGFloat, height: CGFloat) async throws {
+            self.size = CGSize(width: width, height: height)
+            let content = AnyView(
+                view
+                    .frame(width: width, height: height, alignment: .topLeading)
+                    .background(Color.white)
+                    .environment(\.colorScheme, .light)
+            )
             #if os(macOS)
-                let host = NSHostingView(rootView: root)
-                let window = NSWindow(
-                    contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false
+                self.root = NSHostingView(rootView: content)
+                self.window = NSWindow(
+                    contentRect: CGRect(origin: .zero, size: self.size), styleMask: [.borderless], backing: .buffered, defer: false
                 )
-                window.contentView = host
-                defer { window.contentView = nil }
-                for _ in 0 ..< 5 {
-                    host.layoutSubtreeIfNeeded()
-                    try await Task.sleep(for: .milliseconds(30))
-                }
+                self.window.isReleasedWhenClosed = false
+                self.window.contentView = self.root
+            #else
+                self.controller = UIHostingController(rootView: AnyView(content.ignoresSafeArea()))
+                self.window = UIWindow(frame: CGRect(origin: .zero, size: self.size))
+                self.window.rootViewController = self.controller
+                self.window.isHidden = false
+            #endif
+            for _ in 0 ..< 5 {
+                #if os(macOS)
+                    self.root.layoutSubtreeIfNeeded()
+                #else
+                    self.root.layoutIfNeeded()
+                #endif
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+
+        func close() {
+            #if os(macOS)
+                self.window.orderOut(nil)
+                self.window.contentView = nil
+            #else
+                self.window.isHidden = true
+                self.window.rootViewController = nil
+            #endif
+        }
+
+        /// Draws the view at scale 1.
+        func bitmap() throws -> Bitmap {
+            #if os(macOS)
                 let representation = try XCTUnwrap(NSBitmapImageRep(
-                    bitmapDataPlanes: nil, pixelsWide: Int(width), pixelsHigh: Int(height), bitsPerSample: 8,
+                    bitmapDataPlanes: nil, pixelsWide: Int(self.size.width), pixelsHigh: Int(self.size.height), bitsPerSample: 8,
                     samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
                 ))
-                representation.size = size
-                host.cacheDisplay(in: host.bounds, to: representation)
+                representation.size = self.size
+                self.root.cacheDisplay(in: self.root.bounds, to: representation)
                 return try Bitmap(XCTUnwrap(representation.cgImage))
             #else
-                let controller = UIHostingController(rootView: root.ignoresSafeArea())
-                let window = UIWindow(frame: CGRect(origin: .zero, size: size))
-                window.rootViewController = controller
-                window.isHidden = false
-                defer {
-                    window.isHidden = true
-                    window.rootViewController = nil
-                }
-                for _ in 0 ..< 5 {
-                    controller.view.layoutIfNeeded()
-                    try await Task.sleep(for: .milliseconds(30))
-                }
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 1
-                let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                let image = UIGraphicsImageRenderer(size: self.size, format: format).image { context in
                     // Drawing the view hierarchy needs a host app, which the test bundle doesn't have.
-                    window.layer.render(in: context.cgContext)
+                    self.window.layer.render(in: context.cgContext)
                 }
                 return try Bitmap(XCTUnwrap(image.cgImage))
             #endif
         }
+    }
+
+    extension RenderedImage {
+        /// Hosts a view in a window, lets it settle, and draws it at scale 1.
+        static func hosted(_ view: some View, width: CGFloat, height: CGFloat) async throws -> Bitmap {
+            let host = try await HostedWindow(view, width: width, height: height)
+            defer { host.close() }
+            return try host.bitmap()
+        }
+
+        /// The height that a view takes at the given width once its layout has settled.
+        static func settledHeight(of view: some View, width: CGFloat) async throws -> CGFloat {
+            let recorder = HeightRecorder()
+            let measured = view.fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { recorder.height = $0 }
+            let host = try await HostedWindow(measured, width: width, height: 800)
+            defer { host.close() }
+            return recorder.height
+        }
+    }
+
+    @MainActor private final class HeightRecorder {
+        var height: CGFloat = 0
     }
 #endif
