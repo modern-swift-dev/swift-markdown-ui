@@ -112,6 +112,14 @@
         /// Exposes each drawn checkbox to assistive technologies.
         private lazy var taskCheckboxElements: [MarkdownTaskCheckboxAccessibilityElement] = []
 
+        /// Changes the selection, and updates selected images while it is dragged.
+        override public func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+            super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+            if stillSelecting {
+                NotificationCenter.default.post(name: .markdownSelectionIsChanging, object: self)
+            }
+        }
+
         /// Lays out the text and places a checkbox beside each visible task item.
         override public func layout() {
             super.layout()

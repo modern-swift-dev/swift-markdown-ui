@@ -270,15 +270,35 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             onChange?(metadata)
         }
 
-        /// Sizes the image view for the line it is laid out in. TextKit 2 asks for this too, and a table
-        /// measuring its cells' text asks for it with an unlimited line.
+        /// Sizes the image view for the line it is laid out in, inside the indent of a list or quote.
+        /// TextKit 2 asks for this too, and a table measuring its cells' text asks for it with an
+        /// unlimited line.
         override public func attachmentBounds(
             for textContainer: NSTextContainer?,
             proposedLineFragment lineFrag: CGRect,
             glyphPosition position: CGPoint,
             characterIndex charIndex: Int
         ) -> CGRect {
-            CGRect(origin: .zero, size: Self.imageViewSize(fittingLineWidth: lineFrag.width))
+            // The proposed line is as wide as the text container, so it includes the indent.
+            let lineWidth = max(1, lineFrag.width - Self.indent(at: charIndex, in: textContainer))
+            return CGRect(origin: .zero, size: Self.imageViewSize(fittingLineWidth: lineWidth))
+        }
+
+        /// The indent that TextKit 2 lays out a paragraph with, which for a list differs from the indent in
+        /// the text storage.
+        private static func indent(at charIndex: Int, in textContainer: NSTextContainer?) -> CGFloat {
+            guard let contentManager = textContainer?.textLayoutManager?.textContentManager,
+                  let location = contentManager.location(contentManager.documentRange.location, offsetBy: charIndex) else {
+                return 0
+            }
+            var indent: CGFloat = 0
+            contentManager.enumerateTextElements(from: location) { element in
+                if let text = (element as? NSTextParagraph)?.attributedString, text.length > 0 {
+                    indent = (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.headIndent ?? 0
+                }
+                return false
+            }
+            return indent
         }
 
         #if os(iOS) || os(visionOS)
@@ -407,19 +427,38 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             let url = attachment.resolvedURL
             let rule = attachment.imageLoadingPolicy.rule
             let imageView = MainActor.assumeIsolated {
-                AppKitMarkdownImageView(altText: altText, loader: request.loader(provider: provider, url: url, rule: rule))
+                AppKitMarkdownImageView(altText: altText, request: request, loader: request.loader(provider: provider, url: url, rule: rule))
             }
             tracksTextAttachmentViewBounds = true
             view = imageView
         }
     }
 
+    extension Notification.Name {
+        /// Posted by the editor's text views while the selection is dragged, when AppKit doesn't post
+        /// `NSTextView.didChangeSelectionNotification`.
+        static let markdownSelectionIsChanging = Notification.Name("MarkdownUIEditor.selectionIsChanging")
+    }
+
+    /// Tints a selected image, which covers the selection color that the text view draws behind it.
+    @MainActor private final class SelectionTintView: NSView {
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.selectedTextBackgroundColor.withAlphaComponent(0.5).setFill()
+            bounds.fill(using: .sourceOver)
+        }
+    }
+
     @MainActor private final class AppKitMarkdownImageView: NSView {
         private let imageView = NSImageView()
-        private let altLabel = NSTextField(labelWithString: "")
+        private let altLabel = NSTextField(wrappingLabelWithString: "")
+        private let selectionTint = SelectionTintView()
         private let loader: MarkdownImageViewLoader
+        /// Identifies this view's attachment in the text.
+        private let request: MarkdownImageRequest
+        private static let selectionNotifications = [NSTextView.didChangeSelectionNotification, .markdownSelectionIsChanging]
 
-        init(altText: String, loader: MarkdownImageViewLoader) {
+        init(altText: String, request: MarkdownImageRequest, loader: MarkdownImageViewLoader) {
+            self.request = request
             self.loader = loader
             super.init(frame: NSRect(origin: .zero, size: MarkdownImageAttachment.imageViewSize))
             setAccessibilityElement(true)
@@ -427,15 +466,22 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             setAccessibilityLabel(altText)
 
             imageView.imageScaling = .scaleProportionallyUpOrDown
+            imageView.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             imageView.translatesAutoresizingMaskIntoConstraints = false
             altLabel.stringValue = altText
             altLabel.textColor = .secondaryLabelColor
             altLabel.font = .preferredFont(forTextStyle: .caption1)
             altLabel.alignment = .center
             altLabel.maximumNumberOfLines = 2
+            altLabel.cell?.truncatesLastVisibleLine = true
+            altLabel.isSelectable = false
             altLabel.translatesAutoresizingMaskIntoConstraints = false
+            selectionTint.isHidden = true
+            selectionTint.frame = bounds
+            selectionTint.autoresizingMask = [.width, .height]
             addSubview(imageView)
             addSubview(altLabel)
+            addSubview(selectionTint)
             // TextKit sets this view's frame, starting from its initial size.
             NSLayoutConstraint.activate([
                 imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -453,13 +499,47 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             nil
         }
 
+        /// Shows no accessibility children, because this view is the image's one element.
+        override func accessibilityChildren() -> [Any]? {
+            []
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            for name in Self.selectionNotifications {
+                NotificationCenter.default.removeObserver(self, name: name, object: nil)
+            }
             if window == nil {
                 loader.cancel(for: self)
             } else {
                 loadImage()
+                for name in Self.selectionNotifications {
+                    NotificationCenter.default.addObserver(self, selector: #selector(updateSelection), name: name, object: textView)
+                }
+                updateSelection()
             }
+        }
+
+        /// The editor or table cell showing this view.
+        private var textView: NSTextView? {
+            sequence(first: self as NSView, next: \.superview).lazy.compactMap { $0 as? NSTextView }.first
+        }
+
+        @objc private func updateSelection() {
+            var isSelected = false
+            if let textView, let storage = textView.textStorage {
+                let text = NSRange(location: 0, length: storage.length)
+                for value in textView.selectedRanges {
+                    storage.enumerateAttribute(.attachment, in: NSIntersectionRange(value.rangeValue, text)) { value, _, stop in
+                        if (value as? MarkdownImageAttachment)?.imageRequest === request {
+                            isSelected = true
+                            stop.pointee = true
+                        }
+                    }
+                }
+            }
+            // Without an image, the selection color is visible behind the alternative text.
+            selectionTint.isHidden = !isSelected || imageView.image == nil
         }
 
         private func loadImage() {
@@ -469,6 +549,7 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
         func show(_ image: NSImage) {
             imageView.image = image
             altLabel.isHidden = true
+            updateSelection()
         }
     }
 #endif

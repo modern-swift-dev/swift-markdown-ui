@@ -2188,6 +2188,13 @@ private enum MarkdownTableCellSourceCodec {
         override func makeTextWritingDirectionLeftToRight(_ sender: Any?) {}
         override func makeTextWritingDirectionRightToLeft(_ sender: Any?) {}
 
+        override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+            super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+            if stillSelecting {
+                NotificationCenter.default.post(name: .markdownSelectionIsChanging, object: self)
+            }
+        }
+
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
             updateBorderColor()

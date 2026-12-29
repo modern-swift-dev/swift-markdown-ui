@@ -36,6 +36,27 @@
             assertContains(editor, imageView)
         }
 
+        func testImageViewsInListsAndQuotesStayInsideTheEditor() throws {
+            let prefixes = ["- ", "1. ", "- [ ] ", "> ", "> > > > ", "> - ", "- a\n  - "]
+            for prefix in prefixes {
+                for width in [120.0, 200, 250, 280, 300] {
+                    let markdown = "\(prefix)![chart](chart.png)"
+                    let editor = showEditor(markdown, width: width)
+                    let imageView = try XCTUnwrap(imageViews(in: editor).first, markdown)
+                    assert3To2(imageView, "\(markdown), width \(width)")
+                    assertContains(editor, imageView, "\(markdown), width \(width)")
+                }
+                let imageView = try XCTUnwrap(imageViews(in: showEditor("\(prefix)![chart](chart.png)", width: 600)).first)
+                XCTAssertEqual(imageView.frame.size, CGSize(width: 240, height: 160), "\(prefix)in a wide editor")
+            }
+        }
+
+        func testImageViewIndentedPastTheEditorStaysNarrow() throws {
+            let editor = showEditor(String(repeating: "> ", count: 12) + "![chart](chart.png)", width: 200)
+            let imageView = try XCTUnwrap(imageViews(in: editor).first)
+            XCTAssertLessThan(imageView.frame.width, 20)
+        }
+
         func testUnconstrainedColumnFitsTheImageViewAndTextBeforeIt() throws {
             let editor = showEditor("| a |\n| - |\n| See ![chart](chart.png) |", width: 600)
             let imageView = try XCTUnwrap(imageViews(in: editor).first)

@@ -32,6 +32,9 @@ it with `markdownEditorImageProvider(_:)`. Relative image paths resolve against
 the editor's `baseURL`. Without a provider, the image attachment displays its
 alternative text.
 
+On macOS, animated images such as GIFs play unless Reduce Motion is on. iOS and visionOS
+show their first frame.
+
 ```swift
 import MarkdownUIEditor
 import SwiftUI
