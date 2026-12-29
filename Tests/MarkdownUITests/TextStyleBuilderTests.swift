@@ -118,4 +118,37 @@ final class TextStyleBuilderTests: XCTestCase {
             attributes2
         )
     }
+
+    func testBuildLimitedAvailability() {
+        /// given
+        @TextStyleBuilder func availableOnly() -> some TextStyle {
+            ForegroundColor(.primary)
+            if #available(macOS 15, iOS 17, tvOS 17, watchOS 10, visionOS 2, *) {
+                BackgroundColor(.cyan)
+            }
+        }
+        @TextStyleBuilder func availableElse() -> some TextStyle {
+            if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
+                BackgroundColor(.cyan)
+            } else {
+                BackgroundColor(.cyan)
+            }
+        }
+        let theme = Theme().code {
+            if #available(macOS 15, iOS 17, tvOS 17, watchOS 10, visionOS 2, *) {
+                BackgroundColor(.cyan)
+            }
+        }
+
+        // when
+        var attributes1 = AttributeContainer()
+        availableOnly()._collectAttributes(in: &attributes1)
+        var attributes2 = AttributeContainer()
+        availableElse()._collectAttributes(in: &attributes2)
+
+        // then
+        XCTAssertEqual(AttributeContainer().foregroundColor(.primary).backgroundColor(.cyan), attributes1)
+        XCTAssertEqual(AttributeContainer().backgroundColor(.cyan), attributes2)
+        _ = theme
+    }
 }

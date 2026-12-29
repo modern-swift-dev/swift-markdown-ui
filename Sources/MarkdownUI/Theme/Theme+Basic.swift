@@ -92,6 +92,8 @@ public extension Theme {
                         FontSize(.em(0.94))
                     }
             }
+            // Long lines must open at their start, where the indentation is.
+            .environment(\.layoutDirection, .leftToRight)
             .markdownMargin(top: .zero, bottom: .em(1))
         }
         .table { configuration in

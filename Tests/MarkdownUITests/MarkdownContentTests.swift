@@ -184,6 +184,15 @@ final class MarkdownContentTests: XCTestCase {
         XCTAssertEqual(markdown, content.renderMarkdown())
     }
 
+    func testACodeBlockWithoutALanguageHasNoFenceInfo() {
+        for markdown in ["```\nx\n```", "    x"] {
+            let content = MarkdownContent(markdown)
+            XCTAssertEqual(content, MarkdownContent { CodeBlock(content: "x\n") }, markdown)
+            XCTAssertEqual(content.renderMarkdown(), "``` \nx\n```")
+            XCTAssertEqual(content.renderHTML(), "<pre><code>x\n</code></pre>\n")
+        }
+    }
+
     func testParagraph() {
         // given
         let markdown = "Hello world\\!"

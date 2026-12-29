@@ -10,7 +10,9 @@ struct CodeBlockView: View {
 
     init(fenceInfo: String?, content: String) {
         self.fenceInfo = fenceInfo.map(ByteExactString.init)
-        self.content = ByteExactString(content.hasSuffix("\n") ? String(content.dropLast()) : content)
+        // A CR LF pair is a single character, which `hasSuffix("\n")` doesn't match.
+        let endsWithNewline = content.last == "\n" || content.last == "\r\n" || content.last == "\r"
+        self.content = ByteExactString(endsWithNewline ? String(content.dropLast()) : content)
     }
 
     var body: some View {
@@ -26,9 +28,11 @@ struct CodeBlockView: View {
     private var label: some View {
         let text = self.codeSyntaxHighlighter.highlightCode(self.content.string, language: self.fenceInfo?.string)
         return TextStyleAttributesReader { attributes in
-            Group { text }
+            text.styled(with: attributes)
                 .font(attributes.fontProperties.map(Font.withProperties))
-                .foregroundColor(attributes.foregroundColor)
+                .background(attributes.backgroundColor ?? .clear, ignoresSafeAreaEdges: [])
         }
+        // Indentation is part of the code, so it never mirrors.
+        .environment(\.layoutDirection, .leftToRight)
     }
 }

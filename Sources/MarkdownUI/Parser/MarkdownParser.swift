@@ -409,7 +409,8 @@ private extension UnsafeNode {
     }
 
     var fenceInfo: String? {
-        cmark_node_get_fence_info(self).map(String.init(cString:))
+        // cmark returns an empty string for a code block without an info string.
+        cmark_node_get_fence_info(self).map(String.init(cString:)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     var headingLevel: Int {

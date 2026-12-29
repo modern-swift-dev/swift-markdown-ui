@@ -1,9 +1,10 @@
+@testable import MarkdownUI
+import SwiftUI
+import XCTest
+
 #if os(macOS)
     import AppKit
-    @testable import MarkdownUI
     import os
-    import SwiftUI
-    import XCTest
 
     @MainActor final class CodeBlockStyleTests: XCTestCase {
         func testCodeBlockCollectsTextStyleOnce() {
@@ -78,6 +79,40 @@
             XCTAssertEqual(try pixels(actualImage), try pixels(expectedImage))
         }
 
+        func testBuiltInThemesShowTheStartOfALongCodeLineInARightToLeftLayout() async throws {
+            let markdown = "```\n    let value = \"a line of code that is much wider than the view\"\n```"
+
+            for theme in [Theme.basic, .gitHub, .docC] {
+                func bitmap(_ direction: LayoutDirection) async throws -> Data {
+                    let view = MarkdownView(markdown).markdownTheme(theme)
+                        .frame(width: 220, height: 80)
+                        .environment(\.layoutDirection, direction)
+                        .environment(\.colorScheme, .light)
+                    let host = NSHostingView(rootView: view)
+                    let window = NSWindow(
+                        contentRect: NSRect(x: 0, y: 0, width: 220, height: 80),
+                        styleMask: [.borderless], backing: .buffered, defer: false
+                    )
+                    window.appearance = NSAppearance(named: .aqua)
+                    window.contentView = host
+                    window.orderFront(nil)
+                    defer { window.contentView = nil }
+                    // The scroll view takes a few layout passes to reach its initial position.
+                    for _ in 0 ..< 10 {
+                        host.layoutSubtreeIfNeeded()
+                        try await Task.sleep(for: .milliseconds(30))
+                    }
+                    let representation = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: representation)
+                    return try XCTUnwrap(representation.representation(using: .png, properties: [:]))
+                }
+
+                let leftToRight = try await bitmap(.leftToRight)
+                let rightToLeft = try await bitmap(.rightToLeft)
+                XCTAssertEqual(rightToLeft, leftToRight)
+            }
+        }
+
         private func render(_ view: some View) throws -> CGImage {
             let renderer = ImageRenderer(content: view.padding(4).fixedSize().environment(\.colorScheme, .light))
             renderer.scale = 1
@@ -118,3 +153,63 @@
         }
     }
 #endif
+
+@MainActor final class CodeBlockRenderingTests: XCTestCase {
+    func testALineStyleKeepsItsPatternAndColour() {
+        for pattern in [Text.LineStyle.Pattern.solid, .dot, .dash, .dashDot, .dashDotDot] {
+            for color in [nil, Color.red] {
+                let line = Text.LineStyle(pattern: pattern, color: color)
+                XCTAssertEqual(Text.LineStyle(pattern: line.pattern, color: line.color), line)
+                XCTAssertEqual(line.color, color)
+            }
+        }
+    }
+
+    func testCodeBlockKeepsItsIndentationInARightToLeftLayout() throws {
+        let code = CodeBlockView(fenceInfo: nil, content: "if x {\n    y\n}").markdownTheme(Theme())
+
+        func firstInkColumns(_ direction: LayoutDirection) throws -> [Int] {
+            let image = try RenderedImage.render(code.environment(\.layoutDirection, direction))
+            let bytes = try RenderedImage.bytes(of: image), rowHeight = image.height / 3
+            return (0 ..< 3).map { row in
+                (0 ..< image.width).first { x in
+                    (row * rowHeight ..< (row + 1) * rowHeight).contains { bytes[($0 * image.width + x) * 4 + 3] > 80 }
+                } ?? -1
+            }
+        }
+
+        XCTAssertEqual(try firstInkColumns(.rightToLeft), try firstInkColumns(.leftToRight))
+    }
+
+    func testCodeBlockUsesItsWholeTextStyle() throws {
+        let plain = CodeBlockView(fenceInfo: nil, content: "let").markdownTheme(Theme())
+        let styles: [any TextStyle] = [
+            TextKerning(5), TextTracking(5), UnderlineStyle(.single), StrikethroughStyle(.single), BackgroundColor(.pureRed)
+        ]
+        for style in styles {
+            XCTAssertFalse(try RenderedImage.rendersIdentically(plain, plain.textStyle(style)), "\(type(of: style)) has no effect")
+        }
+    }
+
+    func testCodeBlockDrawsLinesWithTheirPatternAndColor() throws {
+        let code = CodeBlockView(fenceInfo: nil, content: "let value = 1").markdownTheme(Theme())
+        let line = Text.LineStyle(pattern: .dash, color: .pureRed)
+        for (style, expected) in [
+            (UnderlineStyle(line) as any TextStyle, Text(verbatim: "let value = 1").underline(pattern: .dash, color: .pureRed)),
+            (StrikethroughStyle(line), Text(verbatim: "let value = 1").strikethrough(pattern: .dash, color: .pureRed))
+        ] {
+            XCTAssert(try RenderedImage.rendersIdentically(
+                code.textStyle(style), expected.font(.system(size: FontProperties.defaultSize))
+            ), "\(type(of: style))")
+        }
+    }
+
+    func testATrailingCarriageReturnLineFeedAddsNoLine() throws {
+        func size(_ code: String) throws -> CGSize {
+            try RenderedImage.size(of: RenderedImage.render(MarkdownView { CodeBlock(content: code) }.markdownTheme(Theme())))
+        }
+
+        XCTAssertEqual(try size("a\r\n"), try size("a\n"))
+        XCTAssertEqual(try size("a\r"), try size("a\n"))
+    }
+}

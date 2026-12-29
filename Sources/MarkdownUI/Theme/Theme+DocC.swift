@@ -105,6 +105,8 @@ public extension Theme {
                     .padding(.vertical, 8)
                     .padding(.leading, 14)
             }
+            // Long lines must open at their start, where the indentation is.
+            .environment(\.layoutDirection, .leftToRight)
             .background(Color.codeBackground)
             .clipShape(.container)
             .markdownMargin(top: .em(0.8), bottom: .zero)

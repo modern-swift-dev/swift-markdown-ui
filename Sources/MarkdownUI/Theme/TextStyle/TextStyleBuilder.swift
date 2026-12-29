@@ -29,8 +29,8 @@ import Foundation
     /// Erases the type of a text style created inside an `if #available` check.
     public static func buildLimitedAvailability(
         _ component: some TextStyle
-    ) -> any TextStyle {
-        component
+    ) -> _LimitedAvailability {
+        _LimitedAvailability(base: component)
     }
 
     /// Supports an `if` without `else`, changing nothing when the condition is false.
@@ -65,6 +65,15 @@ import Foundation
                 case let .second(second):
                     second._collectAttributes(in: &attributes)
             }
+        }
+    }
+
+    /// A text style from an `if #available` check, whose own type may not be available outside it.
+    public struct _LimitedAvailability: TextStyle {
+        let base: any TextStyle
+
+        public func _collectAttributes(in attributes: inout AttributeContainer) {
+            self.base._collectAttributes(in: &attributes)
         }
     }
 

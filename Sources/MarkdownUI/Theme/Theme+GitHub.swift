@@ -121,6 +121,8 @@ public extension Theme {
                     }
                     .padding(16)
             }
+            // Long lines must open at their start, where the indentation is.
+            .environment(\.layoutDirection, .leftToRight)
             .background(Color.secondaryBackground)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .markdownMargin(top: 0, bottom: 16)

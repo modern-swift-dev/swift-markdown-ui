@@ -22,5 +22,9 @@ public struct CodeBlockConfiguration: Sendable {
     public let content: String
 
     /// The code block view.
+    ///
+    /// Its lines are always laid out left to right, because indentation is part of the code. A horizontal
+    /// scroll view around it needs the same `layoutDirection`, so that long lines open at their start in
+    /// a right-to-left app.
     public let label: Label
 }

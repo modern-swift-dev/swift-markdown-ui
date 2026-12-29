@@ -2,6 +2,10 @@
 import SwiftUI
 import XCTest
 
+#if os(macOS)
+    import AppKit
+#endif
+
 final class FontAndTextSpacingStyleTests: XCTestCase {
     func testFontFamilyReplacesTheFamilyOnly() {
         var attributes = attributesWithFontProperties(FontProperties(family: .system(), capsVariant: .smallCaps))
@@ -121,6 +125,53 @@ final class FontAndTextSpacingStyleTests: XCTestCase {
         XCTAssertEqual(padded.height, plain.height + 32)
     }
 
+    @MainActor func testAnInheritedForegroundStyleColoursTextAndCode() throws {
+        for markdown in ["████", "`████`", "```\n████\n```"] {
+            for view in [MarkdownView(markdown).markdownTheme(Theme()), MarkdownView(markdown).markdownTheme(Theme().text {})] {
+                let image = try RenderedImage.render(view.foregroundStyle(Color.pureRed))
+                XCTAssertEqual(try RenderedImage.pixel(in: image, x: image.width / 2, y: image.height / 2), .pureRed, markdown)
+            }
+        }
+    }
+
+    #if os(macOS)
+        @MainActor func testSettingAForegroundColourKeepsTheStateInsideTheView() async throws {
+            let states = StateCounter()
+            let theme = Theme().paragraph { _ in StatefulBlock(states: states) }
+            func view(_ color: Color?) -> some View {
+                MarkdownView("Hello").markdownTheme(theme).markdownTextStyle { ForegroundColor(color) }
+            }
+            let host = NSHostingView(rootView: view(nil))
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                styleMask: [.borderless], backing: .buffered, defer: false
+            )
+            window.contentView = host
+            defer { window.contentView = nil }
+
+            for color in [nil, Color.pureRed, nil] {
+                host.rootView = view(color)
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(100))
+            }
+
+            XCTAssertEqual(states.count, 1)
+        }
+    #endif
+
+    @MainActor func testATranslucentBackgroundIsPaintedOnce() throws {
+        let theme = Theme().text {
+            BackgroundColor(Color.pureRed.opacity(0.5))
+            FontSize(30)
+        }
+        let image = try RenderedImage.render(MarkdownView("Hello wide text\n\nx").markdownTheme(theme))
+        let bytes = try RenderedImage.bytes(of: image)
+        let alphas = stride(from: 3, to: bytes.count, by: 4).reduce(into: [UInt8: Int]()) { $0[bytes[$1], default: 0] += 1 }
+
+        // An alpha of 0.5 painted twice gives 0.75.
+        XCTAssertLessThan(alphas[191, default: 0], 100)
+    }
+
     @MainActor func testAPointSizeIsNotStretchedByAFractionalRootSize() throws {
         let theme = Theme()
             .text { FontSize(.em(0.9)) }
@@ -182,3 +233,20 @@ private func attributesWithFontProperties(_ properties: FontProperties) -> Attri
     attributes.fontProperties = properties
     return attributes
 }
+
+#if os(macOS)
+    @MainActor private final class StateCounter {
+        var count = 0
+    }
+
+    /// Counts how often SwiftUI creates its state anew.
+    private struct StatefulBlock: View {
+        let states: StateCounter
+        @State private var id = UUID()
+
+        var body: some View {
+            Color.clear.frame(width: 10, height: 10)
+                .onChange(of: self.id, initial: true) { self.states.count += 1 }
+        }
+    }
+#endif

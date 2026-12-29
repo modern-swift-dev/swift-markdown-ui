@@ -264,9 +264,9 @@ public struct MarkdownView: View {
                 }
                 // Marker alignment is internal to each list and never leaves the view.
                 .resetMarkerWidth()
-                .foregroundColor(attributes.foregroundColor)
+                .textStyleForegroundColor(attributes.foregroundColor)
                 .background(attributes.backgroundColor)
-                .modifier(RootFontSizeModifier(attributes.fontProperties?.scaledSize))
+                .modifier(RootTextStyleModifier(attributes.fontProperties?.scaledSize))
             }
             .textStyle(self.text)
             .environment(\.baseURL, self.baseURL)
@@ -415,8 +415,9 @@ public extension MarkdownView {
     }
 }
 
-/// Scales the view's text size with Dynamic Type and makes it the root of the sizes below it.
-private struct RootFontSizeModifier: ViewModifier {
+/// Hands the view's text style down to its blocks: the text size, scaled with Dynamic Type, becomes
+/// the root of the sizes below, and the background is left out because the view already paints it.
+private struct RootTextStyleModifier: ViewModifier {
     private static let reference: CGFloat = 1000
 
     @ScaledMetric private var scaledSize: CGFloat
@@ -432,6 +433,7 @@ private struct RootFontSizeModifier: ViewModifier {
         let dynamicTypeScale = self.scaledReference / Self.reference
         return content.markdownTextStyle {
             RootFontSize(scaledSize: scaledSize, dynamicTypeScale: dynamicTypeScale)
+            BackgroundColor(nil)
         }
     }
 }
