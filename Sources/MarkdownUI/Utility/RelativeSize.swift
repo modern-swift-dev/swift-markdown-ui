@@ -50,9 +50,9 @@ public extension RelativeSize {
 
         switch self.unit {
             case .em:
-                return round(value * fontProperties.scaledSize)
+                return value * fontProperties.scaledSize
             case .rem:
-                return round(value * fontProperties.size)
+                return value * fontProperties.rootSize
         }
     }
 }

@@ -266,7 +266,7 @@ public struct MarkdownView: View {
                 .resetMarkerWidth()
                 .foregroundColor(attributes.foregroundColor)
                 .background(attributes.backgroundColor)
-                .modifier(ScaledFontSizeModifier(attributes.fontProperties?.size))
+                .modifier(RootFontSizeModifier(attributes.fontProperties?.scaledSize))
             }
             .textStyle(self.text)
             .environment(\.baseURL, self.baseURL)
@@ -415,17 +415,33 @@ public extension MarkdownView {
     }
 }
 
-private struct ScaledFontSizeModifier: ViewModifier {
-    @ScaledMetric private var size: CGFloat
+/// Scales the view's text size with Dynamic Type and makes it the root of the sizes below it.
+private struct RootFontSizeModifier: ViewModifier {
+    private static let reference: CGFloat = 1000
+
+    @ScaledMetric private var scaledSize: CGFloat
+    /// `ScaledMetric` rounds its value, so the factor for point sizes is measured on a large one.
+    @ScaledMetric(relativeTo: .body) private var scaledReference = Self.reference
 
     init(_ size: CGFloat?) {
-        self._size = ScaledMetric(wrappedValue: size ?? FontProperties.defaultSize, relativeTo: .body)
+        self._scaledSize = ScaledMetric(wrappedValue: size ?? FontProperties.defaultSize, relativeTo: .body)
     }
 
     func body(content: Content) -> some View {
-        content.markdownTextStyle {
-            FontSize(self.size)
+        let scaledSize = self.scaledSize
+        let dynamicTypeScale = self.scaledReference / Self.reference
+        return content.markdownTextStyle {
+            RootFontSize(scaledSize: scaledSize, dynamicTypeScale: dynamicTypeScale)
         }
+    }
+}
+
+private struct RootFontSize: TextStyle {
+    let scaledSize: CGFloat
+    let dynamicTypeScale: CGFloat
+
+    func _collectAttributes(in attributes: inout AttributeContainer) {
+        attributes.fontProperties?.makeRoot(scaledSize: self.scaledSize, dynamicTypeScale: self.dynamicTypeScale)
     }
 }
 

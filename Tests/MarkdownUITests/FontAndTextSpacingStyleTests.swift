@@ -84,7 +84,98 @@ final class FontAndTextSpacingStyleTests: XCTestCase {
         XCTAssertEqual(attributes.kern, 3)
         XCTAssertEqual(attributes.tracking, 2)
     }
+
+    @MainActor func testRelativeSizesInTheTextStyleOrAroundTheViewChangeTheTextSize() throws {
+        let base = FontProperties.defaultSize
+        let expected = try size(MarkdownView("Hello world").markdownTheme(Theme().text { FontSize(base * 2) }))
+        let view = MarkdownView("Hello world").markdownTheme(Theme())
+
+        XCTAssertEqual(try size(MarkdownView("Hello world").markdownTheme(Theme().text { FontSize(.em(2)) })), expected)
+        XCTAssertEqual(try size(MarkdownView("Hello world").markdownTheme(Theme().text { FontSize(.rem(2)) })), expected)
+        XCTAssertEqual(try size(MarkdownView("Hello world").markdownTextStyle(\.text) { FontSize(.em(2)) }), expected)
+        XCTAssertEqual(try size(view.markdownTextStyle { FontSize(.em(2)) }), expected)
+        XCTAssertEqual(try size(MarkdownView("Hello world").markdownTheme(Theme().text {
+            FontSize(base)
+            FontSize(.em(2))
+        })), expected)
+    }
+
+    @MainActor func testRemStaysRelativeToTheRootSizeInsideAStyleWithAPointSize() throws {
+        let theme = Theme()
+            .text { FontSize(16) }
+            .code { FontSize(.rem(1)) }
+            .heading1 { $0.label.markdownTextStyle { FontSize(40) } }
+            .paragraph { $0.label.relativePadding(length: .rem(1)) }
+
+        XCTAssertEqual(
+            try size(MarkdownView("# `Hello`").markdownTheme(theme)),
+            try size(MarkdownView("`Hello`").markdownTheme(theme.paragraph { $0.label }))
+        )
+        // The padding stays one root size on each side.
+        let plain = try size(MarkdownView("Hello").markdownTheme(Theme().text { FontSize(40) }))
+        let padded = try size(MarkdownView("Hello").markdownTheme(
+            Theme().text { FontSize(16) }.paragraph {
+                $0.label.relativePadding(length: .rem(1)).markdownTextStyle { FontSize(40) }
+            }
+        ))
+        XCTAssertEqual(padded.height, plain.height + 32)
+    }
+
+    @MainActor func testAPointSizeIsNotStretchedByAFractionalRootSize() throws {
+        let theme = Theme()
+            .text { FontSize(.em(0.9)) }
+            .paragraph { $0.label.markdownTextStyle { FontSize(60) } }
+
+        XCTAssertEqual(
+            try size(MarkdownView("Hello world").markdownTheme(theme)),
+            try size(MarkdownView("Hello world").markdownTheme(Theme().text { FontSize(60) }))
+        )
+    }
+
+    func testRelativeSizeMatchesItsDocumentedExample() {
+        let heading = FontProperties(size: 17, scale: 2)
+        XCTAssertEqual(RelativeSize.em(0.125).points(relativeTo: heading), 4.25)
+        XCTAssertEqual(RelativeSize.rem(0.5).points(relativeTo: heading), 8.5)
+    }
+
+    #if os(iOS)
+        @MainActor func testPointSizesInBlockAndInlineStylesScaleWithDynamicType() throws {
+            let root = try size(MarkdownView("Hello").markdownTheme(Theme().text { FontSize(17) }), .accessibility5)
+            let block = Theme().paragraph { $0.label.markdownTextStyle { FontSize(17) } }
+            let inline = Theme().strong { FontSize(17) }
+            let properties = Theme().paragraph { $0.label.markdownTextStyle { FontProperties(size: 17) } }
+
+            XCTAssertEqual(try size(MarkdownView("Hello").markdownTheme(block), .accessibility5), root)
+            XCTAssertEqual(try size(MarkdownView("**Hello**").markdownTheme(inline), .accessibility5), root)
+            XCTAssertEqual(try size(MarkdownView("Hello").markdownTheme(properties), .accessibility5), root)
+        }
+
+        @MainActor func testANestedViewScalesWithDynamicTypeOnce() throws {
+            for text in [Theme(), Theme().text { FontSize(17) }] {
+                let nested = Theme().paragraph { NestedView(text: $0.content.renderPlainText(), theme: text) }
+                XCTAssertEqual(
+                    try size(MarkdownView("Hello").markdownTheme(nested), .accessibility5),
+                    try size(MarkdownView("Hello").markdownTheme(text), .accessibility5)
+                )
+            }
+        }
+    #endif
+
+    @MainActor private func size(_ view: some View, _ dynamicTypeSize: DynamicTypeSize = .large) throws -> CGSize {
+        try RenderedImage.size(of: RenderedImage.render(view.environment(\.dynamicTypeSize, dynamicTypeSize)))
+    }
 }
+
+#if os(iOS)
+    private struct NestedView: View {
+        let text: String
+        let theme: Theme
+
+        var body: some View {
+            MarkdownView(self.text).markdownTheme(self.theme)
+        }
+    }
+#endif
 
 private func attributesWithFontProperties(_ properties: FontProperties) -> AttributeContainer {
     var attributes = AttributeContainer()

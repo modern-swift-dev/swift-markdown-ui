@@ -63,6 +63,8 @@ public struct FontProperties: Hashable, Sendable {
             29
         #elseif os(watchOS)
             16
+        #elseif os(visionOS)
+            17
         #else
             16
         #endif
@@ -107,6 +109,40 @@ public struct FontProperties: Hashable, Sendable {
     /// The scaled font size.
     public var scaledSize: CGFloat {
         round(self.size * self.scale)
+    }
+
+    /// The size a Markdown view's text starts from, set once by the outermost view.
+    struct Root: Hashable, Sendable {
+        /// The size that `rem` values are relative to.
+        let size: CGFloat
+        /// The factor that Dynamic Type applies to point sizes.
+        let dynamicTypeScale: CGFloat
+    }
+
+    /// `nil` outside a Markdown view, and while the view collects its own text style.
+    var root: Root?
+
+    var rootSize: CGFloat {
+        self.root?.size ?? self.size
+    }
+
+    /// Sets a size given in points, which Dynamic Type scales inside a Markdown view.
+    mutating func setPointSize(_ points: CGFloat) {
+        self.size = points * (self.root?.dynamicTypeScale ?? 1)
+        self.scale = 1
+    }
+
+    /// Makes the current size the root size of a Markdown view.
+    ///
+    /// A view nested in another Markdown view ignores both parameters, because its size is already scaled.
+    /// - Parameters:
+    ///   - scaledSize: The current size after Dynamic Type scaling.
+    ///   - dynamicTypeScale: The factor to apply to the point sizes that later styles set.
+    mutating func makeRoot(scaledSize: CGFloat, dynamicTypeScale: CGFloat) {
+        let inherited = self.root?.dynamicTypeScale
+        self.size = inherited == nil ? scaledSize : self.size * self.scale
+        self.scale = 1
+        self.root = Root(size: self.size, dynamicTypeScale: inherited ?? dynamicTypeScale)
     }
 
     /// Creates a font  properties value.
@@ -177,6 +213,13 @@ public struct FontProperties: Hashable, Sendable {
 
 extension FontProperties: TextStyle {
     public func _collectAttributes(in attributes: inout AttributeContainer) {
-        attributes.fontProperties = self
+        var properties = self
+        // Replacing the properties inside a Markdown view sets a point size like `FontSize` does.
+        if let root = attributes.fontProperties?.root {
+            properties.root = root
+            properties.setPointSize(self.size)
+            properties.scale = self.scale
+        }
+        attributes.fontProperties = properties
     }
 }

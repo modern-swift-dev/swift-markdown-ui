@@ -4,6 +4,12 @@
     import XCTest
 
     final class FontPropertiesTests: XCTestCase {
+        #if os(visionOS)
+            @MainActor func testDefaultSizeMatchesTheBodyTextStyle() {
+                XCTAssertEqual(FontProperties.defaultSize, UIFont.preferredFont(forTextStyle: .body).pointSize)
+            }
+        #endif
+
         func testFontWithProperties() {
             // given
             var fontProperties = FontProperties()
