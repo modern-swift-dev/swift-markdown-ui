@@ -75,3 +75,13 @@ for_where:
   severity: error
 trailing_semicolon:
   severity: error
+
+custom_rules:
+  test_window:
+    name: "Test Window"
+    included: "Tests/.*\\.swift"
+    regex: "\\bNSWindow\\("
+    match_kinds:
+      - identifier
+    message: "Create a TestWindow in tests. An NSWindow stays with the window server until the process exits."
+    severity: error
