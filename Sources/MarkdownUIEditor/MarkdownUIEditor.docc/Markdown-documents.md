@@ -11,7 +11,7 @@ document.blocks.append(.paragraph([.text("Pick up coffee too.")]))
 let normalizedMarkdown = document.markdown
 ```
 
-`markdown` serializes the current AST. It preserves document meaning and supported metadata such as link and image titles, list structure, table alignment, raw HTML, and code-fence information. It does not preserve the exact imported delimiters or whitespace.
+`markdown` serializes the current AST. It preserves document meaning and supported metadata such as link and image titles, list structure, table alignment, raw HTML, and code-fence information. Front matter, footnotes, GitHub alerts, and unused link definitions keep their source text; see <doc:Content-behavior>. It does not preserve the exact imported delimiters or whitespace.
 
 For example, applications that also use the separate renderer can exchange a string at their boundary:
 

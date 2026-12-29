@@ -63,4 +63,4 @@ The editor keeps the TextKit 2 document rich while it has focus. Markdown delimi
 
 The parser uses cmark-gfm with autolinks, strikethrough, task lists, tables, and tag filtering enabled. It supports paragraphs, headings, block quotes, ordered and unordered lists, task lists, fenced code blocks, thematic breaks, tables, links, images, inline HTML, and block HTML.
 
-The editor has one dialect: GitHub Flavored Markdown. It does not add footnotes or citation extensions. Raw HTML is source content. The editor neither executes it nor turns it into a live preview.
+The editor has one dialect: GitHub Flavored Markdown. It does not add footnotes or citation extensions, but it keeps footnotes, GitHub alerts, YAML front matter, and unused link definitions as raw source; see <doc:Content-behavior>. Raw HTML is source content. The editor neither executes it nor turns it into a live preview.

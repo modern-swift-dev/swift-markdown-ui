@@ -470,6 +470,9 @@ private extension MarkdownInlineWriter {
         writer.precedesBracket = next == .markup("[")
         if case let .markup(markup) = previous {
             writer.followsBracket = markup.utf8.last == UInt8(ascii: "[")
+            writer.followsReference = markup.utf8.last == UInt8(ascii: "]")
+            writer.followsReferenceAtLineStart = writer.followsReference
+                && output.utf8.dropLast(markup.utf8.count).last.map { $0 == UInt8(ascii: "\n") } ?? true
         }
         writer.write(to: &output)
     }

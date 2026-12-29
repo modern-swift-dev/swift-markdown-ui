@@ -14,6 +14,19 @@ Activating a link to a heading in the same document, such as `[Greeting](#hello-
 
 Clipboard content carries Markdown and plain text. The editor prefers Markdown when structured Markdown content is available. Pasting bitmap data does not create managed image assets.
 
+## Raw source
+
+Some files contain syntax that the editor has no special editing for. It shows this syntax as raw source, like HTML, and writes it back unchanged:
+
+- YAML front matter at the start of the document, between two `---` lines
+- Footnote references such as `[^1]`, and footnote definitions with all of their lines
+- GitHub alerts, which are quotes that start with a line such as `[!NOTE]`
+- Link definitions such as `[label]: https://example.com` that no link in the document uses
+
+You can edit the raw source. Undo, copy, and paste keep it. In the document it is a ``MarkdownBlock/html(_:)`` block, or a ``MarkdownInline/html(_:)`` value for a footnote reference. If you type this syntax into other text, it stays text.
+
+Links that use a definition become inline links, and the definition is removed unless a footnote or an alert uses it too. Only line endings change in raw source: they become newlines, as in the rest of the document.
+
 ## Normalization
 
 Markdown cannot store arbitrary font families, sizes, colors, underline, paragraph alignment, page layout, comments, or tracked changes. The editor drops those distinctions when it turns native text into ``MarkdownDocument`` and reapplies its theme from Markdown semantics. On macOS, the system's own formatting actions, such as Underline, Center,

@@ -8,7 +8,9 @@ public enum MarkdownBlock: Hashable, Sendable {
     case list(MarkdownList)
     /// A fenced or indented code block, with an optional info string.
     case codeBlock(info: String?, content: String)
-    /// A block of HTML preserved verbatim.
+    /// A block of raw source preserved verbatim.
+    ///
+    /// This is HTML, YAML front matter, footnote definitions, a GitHub alert, or link definitions that no link uses.
     case html(String)
     /// A paragraph containing inline content.
     case paragraph([MarkdownInline])

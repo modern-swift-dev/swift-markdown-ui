@@ -10,10 +10,8 @@ import Foundation
     /// Converting between the clipboard and blocks.
     extension MarkdownEditingSession {
         /// Treats every platform line and paragraph separator as a newline, so none reaches the document.
-        static func normalizingLineEndings(_ text: String) -> String {
-            text.replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
-                .replacingOccurrences(of: "\u{2029}", with: "\n")
+        static func normalizingSeparators(_ text: String) -> String {
+            text.normalizingLineEndings.replacingOccurrences(of: "\u{2029}", with: "\n")
         }
 
         /// Paragraphs of plain text separated by blank lines, or nil when the text is

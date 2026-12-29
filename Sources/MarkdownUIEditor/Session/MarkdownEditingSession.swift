@@ -910,7 +910,7 @@ internal import MarkdownUICore
             // A paste at the start of a table or rule line goes before it, like typed text.
             if let unit = projection.index.unit(atProjectionUTF16Offset: range.location), isAtStartOfTableOrRule(range, unit) {
                 let blocks = payload.markdown.map { MarkdownDocument(markdown: $0).blocks }
-                    ?? payload.plainText.map { Self.plainTextBlocks(Self.normalizingLineEndings($0)) }
+                    ?? payload.plainText.map { Self.plainTextBlocks(Self.normalizingSeparators($0)) }
                     ?? []
                 return blocks.isEmpty || insertBlocks(blocks, before: unit)
             }
@@ -919,7 +919,7 @@ internal import MarkdownUICore
                NSMaxRange(range) < unit.projectionRange.upperBound,
                let text = payload.plainText ?? payload.markdown {
                 // Code block content is plain text, so a paste inside one stays in it.
-                insertion = attributedInsertion(Self.normalizingLineEndings(text))
+                insertion = attributedInsertion(Self.normalizingSeparators(text))
             } else if let markdown = payload.markdown {
                 let parsed = MarkdownDocument(markdown: markdown)
                 if parsed.blocks.count != 1 || !isParagraph(parsed.blocks[0]) {
@@ -929,7 +929,7 @@ internal import MarkdownUICore
                 let length = max(0, projected.length - 1)
                 insertion = projected.attributedSubstring(from: NSRange(location: 0, length: length))
             } else if let plainText = payload.plainText {
-                let text = Self.normalizingLineEndings(plainText)
+                let text = Self.normalizingSeparators(plainText)
                 if let paragraphs = plainTextParagraphs(text, at: range.location) {
                     return pasteBlockFragment(paragraphs, replacing: range)
                 }

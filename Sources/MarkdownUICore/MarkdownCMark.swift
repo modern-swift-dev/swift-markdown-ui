@@ -5,8 +5,11 @@ import Foundation
 /// Parses Markdown with the GitHub extensions both libraries support.
 package enum MarkdownCMark {
     /// Calls `body` with the parsed document, which is only valid during the call.
+    ///
+    /// `blockExtension` can open blocks before the other extensions do. The caller frees it.
     package static func withDocument<Result>(
         _ markdown: String,
+        blockExtension: UnsafeMutablePointer<cmark_syntax_extension>? = nil,
         body: (UnsafeMutablePointer<cmark_node>) throws -> Result
     ) rethrows -> Result? {
         cmark_gfm_core_extensions_ensure_registered()
@@ -28,6 +31,9 @@ package enum MarkdownCMark {
         }
         defer { cmark_parser_free(parser) }
 
+        if let blockExtension {
+            cmark_parser_attach_syntax_extension(parser, blockExtension)
+        }
         if let escapedAtSignExtension {
             // It must see the text before the autolink extension does.
             cmark_parser_attach_syntax_extension(parser, escapedAtSignExtension)

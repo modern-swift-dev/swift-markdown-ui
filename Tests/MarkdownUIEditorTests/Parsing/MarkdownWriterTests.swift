@@ -287,6 +287,333 @@ final class MarkdownWriterTests: XCTestCase {
         XCTAssertEqual(MarkdownDocument(markdown: document.markdown), document)
     }
 
+    func testUnusedLinkDefinitionsAreKept() {
+        XCTAssertTrue(MarkdownDocument(markdown: "text\n\n[foo]: http://x.com\n").markdown.contains("http://x.com"))
+        for definition in [
+            "[foo]: http://x.com\n",
+            "[foo]:   <http://x.com>   'A title'\n[Bar baz]: /b\n",
+            "[foo]:\n   /url\n  \"title\n  over lines\"\n",
+            "[foo]: /url\n(title)\n",
+            "[foo]: /first\n[FOO]: /second\n",
+            "  [a\\]b]: /c\\*d\n"
+        ] {
+            assertKeepsSource(definition)
+        }
+    }
+
+    func testUsedLinkDefinitionsBecomeInlineLinks() {
+        let source = "[a][used] ![b][Picture] [c]\n\n[used]: /u 'T'\n[spare]: /s\n[picture]: <p q.png>\n[c]: /c\n[used]: /v\n[last]: /l\n"
+        XCTAssertEqual(
+            MarkdownDocument(markdown: source).markdown,
+            "[a](/u \"T\") ![b](<p q.png>) [c](/c)\n\n[spare]: /s\n[used]: /v\n[last]: /l\n"
+        )
+    }
+
+    func testDefinitionsDoNotChangeTheBlocksAroundThem() {
+        for source in [
+            "| a |\n|---|\n| x |\n[r]: /u\n\nSee [r].\n",
+            "[r]: /u\n| --- |\n",
+            "text\n[r]: /u\n| --- |\n",
+            "[r]: /u\n    more text\n",
+            "[r]: /u\n---\n\n[r]\n",
+            "[r]: /u\n2. text\n",
+            "[r]: /u\n*\n",
+            "[r]: /u\ntext\n===\n",
+            "> [r]: /u\ntext [r]\n",
+            "> [r]:\n/u\n\n[r]\n",
+            "- a\n- b [d]\n\n  [d]: /u\n",
+            "- [d]\n\n[d]: /u\n\n- c\n",
+            "[a]: /a\n    [b]: /b\n[a]\n"
+        ] {
+            assertKeepsHTML(source, saves: 2)
+        }
+        XCTAssertEqual(
+            MarkdownDocument(markdown: "- a\n- b [d]\n\n  [d]: /u\n").blocks,
+            [bullets([.paragraph([.text("a")])], [.paragraph([.text("b "), .link(destination: "/u", title: nil, children: [.text("d")])])])]
+        )
+        // The definition stays where it was, with every line of it.
+        XCTAssertEqual(MarkdownDocument(markdown: "> [r]:\n/u\ntext\n").markdown, "> [r]:\n> /u\n> \n> text\n")
+        // It would be code with this indentation if the definition above it isn't written.
+        XCTAssertEqual(MarkdownDocument(markdown: "[a]: /a\n    [b]: /b\n[a]\n").markdown, "[b]: /b\n\n[a](/a)\n")
+    }
+
+    func testDefinitionsNextToThematicBreaksAreKept() {
+        for source in [
+            "Text\n\n-----\n\n[a]: /x\n",
+            "-----\n\n[a]: /x\n\n-----\n\n[b]: /y\n\n-----\n",
+            "> -----\n> \n> [a]: /x\n",
+            "  - a\n    \n    _____\n    \n    [a]: /x\n",
+            "-----\n\n[^1]: See [a].\n\n-----\n\n[a]: /x\n",
+            "> [!NOTE]\n> See [a].\n\n-----\n\n[a]: /x\n"
+        ] {
+            XCTAssertEqual(MarkdownDocument(markdown: source).markdown, source)
+        }
+        XCTAssertEqual(MarkdownDocument(markdown: "text\n\n---\n[a]: /x\n\n---\n[b]: /y\n").blocks, [
+            .paragraph([.text("text")]), .thematicBreak, .html("[a]: /x\n"), .thematicBreak, .html("[b]: /y\n")
+        ])
+    }
+
+    func testDefinitionsNextToTablesStaySeparate() {
+        for source in [
+            "- | a |\n  |---|\n  | b |\n\n  [u]: /h\n",
+            "- | a |\n  |---|\n  | b |\n\n  [^1]: note\n",
+            "- [u]: /h\n\n  | a |\n  |---|\n  | b |\n"
+        ] {
+            let document = MarkdownDocument(markdown: source)
+            XCTAssertEqual(MarkdownDocument(markdown: document.markdown), document, document.markdown)
+            guard case let .list(list)? = document.blocks.first else {
+                XCTFail("\(document.blocks)")
+                continue
+            }
+            XCTAssertEqual(list.items.first?.blocks.count, 2)
+        }
+        // cmark reads the definition at the dashes, which could have underlined a heading.
+        XCTAssertEqual(
+            MarkdownDocument(markdown: "[u]: /h\n---\n| a |\n|---|\n").markdown,
+            "[u]: /h\n\n\\---\n\n|a|\n| --- |\n"
+        )
+        assertKeepsHTML("[u]: /h\n| a |\n|---|\n\n[u]\n")
+    }
+
+    func testTitlesThatEndAtALaterQuoteAreReadLikeCMark() {
+        for source in [
+            "[d]: /u 'C:\\'\nIt's here\n\n[d]\n",
+            "[d]: /u 'C:\\'\nhere'\n[d]\n",
+            "[d]: /u\n'C:\\'\nIt's here\n",
+            "[d]: /u \"C:\\\"\n[e]: /v \"x\"\n\n[d] [e]\n",
+            "[d]: /u 'C:\\'\n[e]: /v \"x\"\n\n[d] [e]\n",
+            "[d]: /u (C:\\)\n(x) here\n\n[d]\n",
+            "[d]: /it\\'\nIt's here [d]\n"
+        ] {
+            assertKeepsHTML(source, saves: 2)
+        }
+        XCTAssertEqual(
+            MarkdownDocument(markdown: "[d]: /u 'C:\\'\nIt's here\n").blocks,
+            [.paragraph([.text("[d]: /u 'C:'"), .softBreak, .text("It's here")])]
+        )
+    }
+
+    func testParsingTimeGrowsWithTheNumberOfRawBlocks() {
+        for line in ["- [l#]: /u\n", "- [^#]: x\n", "> [!NOTE]\n> a [l#]\n\n[l#]: /u\n\n[^#]: x\n\n"] {
+            /// The processor time of this thread doesn't depend on what else is running.
+            func time(count: Int) -> UInt64 {
+                let source = (0 ..< count).map { line.replacingOccurrences(of: "#", with: "\($0)") }.joined()
+                return (0 ..< 3).map { _ in
+                    let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                    _ = MarkdownDocument(markdown: source)
+                    return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
+                }.min() ?? 0
+            }
+            // Eight times as many take 64 times as long if every block looks at all others.
+            XCTAssertLessThan(Double(time(count: 1600)) / Double(time(count: 200)), 20, line)
+        }
+    }
+
+    func testDefinitionsRightAfterAFootnoteAreRead() {
+        for content in [
+            "    ```\n    code\n    ```\n", "    ```\n    a\n\n    b\n    ```\n", "    ~~~\n    code\n    ~~~\n", "        code\n",
+            "    | a |\n    |---|\n    | b |\n", "    # Heading\n", "    > ```\n    > code\n", "    - ```\n      code\n      ```\n"
+        ] {
+            let footnote = "[^1]: Note\n\n" + content
+            XCTAssertEqual(
+                MarkdownDocument(markdown: "x [rc].[^1]\n\n" + footnote + "[rc]: /u\n").markdown,
+                "x [rc](/u).[^1]\n\n" + footnote,
+                content
+            )
+            XCTAssertEqual(MarkdownDocument(markdown: footnote + "text\n").blocks, [.html(footnote), .paragraph([.text("text")])], content)
+        }
+        // These lines continue the paragraph that the footnote ends with.
+        for source in ["[^1]: Note\n\n    - a\nb\n", "[^1]: Note\n\n    > a\n    > b\nc\n    d\n[e]: /u\n", "[^1]: Note\n\n    ```\n    ```\n    a\nb\n"] {
+            XCTAssertEqual(MarkdownDocument(markdown: source).blocks, [.html(source)])
+        }
+    }
+
+    func testIndentedLinesOutsideOfTheirBlockAreNotDefinitions() {
+        for start in ["- ", "> "] {
+            let markdown = MarkdownDocument(markdown: "See [rb].\n\n\(start)[c]: /x\n [rb]: /wrong\n\n[rb]: /right\n").markdown
+            XCTAssertTrue(markdown.hasPrefix("See [rb](/right).\n"), markdown)
+            XCTAssertTrue(markdown.contains("[c]: /x\n"), markdown)
+            XCTAssertTrue(markdown.contains("[rb](/right): /wrong\n"), markdown)
+        }
+        XCTAssertEqual(MarkdownDocument(markdown: "[rb]\n\n- [c]: /x\n[rb]: /first\n\n[rb]: /second\n").blocks.first, .paragraph([
+            .link(destination: "/first", title: nil, children: [.text("rb")])
+        ]))
+    }
+
+    func testDefinitionsInListsAndQuotesStayThere() {
+        let saved = "  - a\n    \n    [foo]: /f\n\n  - b\n\n> c\n> \n> [bar]: /b\n> [^1]: note\n"
+        XCTAssertEqual(MarkdownDocument(markdown: saved).markdown, saved)
+        XCTAssertEqual(
+            MarkdownDocument(markdown: "- - a\n\n  [foo]: /f\n- b\n").blocks,
+            [bullets([bullets([.paragraph([.text("a")])]), .html("[foo]: /f\n")], [.paragraph([.text("b")])], tight: false)]
+        )
+    }
+
+    func testTextThatOnlyResemblesADefinitionStaysText() {
+        for (source, blocks) in [
+            ("text\n[foo]: /url\n", [.paragraph([.text("text"), .softBreak, .text("[foo]: /url")])]),
+            ("> text\n[foo]: /url\n", [.blockquote([.paragraph([.text("text"), .softBreak, .text("[foo]: /url")])])]),
+            ("[foo]: /url title\n", [.paragraph([.text("[foo]: /url title")])]),
+            ("[foo]: /url\n\"title\" more\n", [.html("[foo]: /url\n"), .paragraph([.text("\"title\" more")])]),
+            ("[foo]: /url\n    more\n", [.html("[foo]: /url\n"), .paragraph([.text("more")])]),
+            ("    [foo]: /url\n", [.codeBlock(info: nil, content: "[foo]: /url\n")]),
+            ("```\n[foo]: /url\n[^1]: note\n> [!NOTE]\n```\n", [.codeBlock(info: nil, content: "[foo]: /url\n[^1]: note\n> [!NOTE]\n")]),
+            ("\\[^1] [\\^1] &#91;^1] `[^1]`\n", [.paragraph([.text("[^1] [^1] [^1] "), .code("[^1]")])]),
+            ("[^1](/url)\n", [.paragraph([.link(destination: "/url", title: nil, children: [.text("^1")])])])
+        ] as [(String, [MarkdownBlock])] {
+            XCTAssertEqual(MarkdownDocument(markdown: source).blocks, blocks, source.debugDescription)
+        }
+    }
+
+    func testFootnotesAreKept() {
+        func footnotes(_ markdown: String) -> String {
+            guard let buffer = cmark_markdown_to_html(markdown, markdown.utf8.count, CMARK_OPT_FOOTNOTES) else {
+                return ""
+            }
+            defer { free(buffer) }
+            return String(cString: buffer)
+        }
+        for source in ["Text[^1].\n\n[^1]: The note text.\n", "Text[^1].\n\n[^1]: https://a.co\n"] {
+            let saved = MarkdownDocument(markdown: source).markdown
+            XCTAssertTrue(footnotes(source).contains("footnote-ref"))
+            XCTAssertTrue(footnotes(saved).contains("footnote-ref"), saved.debugDescription)
+        }
+        for definition in [
+            "[^1]: The *note* text.\n[^long_name]:https://a.co\n",
+            "[^1]: First\nlazy line.\n\n    Second [^2].\n\n    ```\n    code\n    ```\n",
+            "[^1]:\n    - a\n    - b\n"
+        ] {
+            assertKeepsSource(definition)
+        }
+        let inline = "**Bold**[^1] *a[^b_c*d]* [link[^2]](/u) <https://a.co/[^3]> [^4][^5][^6][see] [^7]\\(x)\n\n|a[^8]|\n| --- |\n|`[^9]`|\n"
+        XCTAssertEqual(
+            MarkdownDocument(markdown: inline).markdown,
+            "**Bold**[^1] *a[^b_c*d]* [link[^2]](/u) <https://a.co/[^3]> [^4][^5][^6]\\[see\\] [^7]\\(x)\n\n|a[^8]|\n| --- |\n|`[^9]`|\n"
+        )
+        for source in ["[a](/u[^1]b) <https://a.co/[^1]b>\n", "<b title='[^1]'>a</b> ![[^1]](<[^1]> \"[^1]\")\n", "``` [^1]\n[^1]\n```\n"] {
+            assertKeepsHTML(source)
+        }
+        XCTAssertEqual(
+            MarkdownDocument(markdown: "a[^1]").blocks,
+            [.paragraph([.text("a"), .html("[^1]")])]
+        )
+    }
+
+    func testBlankLinesInNestedFootnotesAreEmpty() {
+        XCTAssertEqual(
+            MarkdownDocument(markdown: "- x[^1]\n\n  [^1]: note\n\n      para\n").markdown,
+            "  - x[^1]\n    \n    [^1]: note\n\n        para\n"
+        )
+    }
+
+    func testRawSourceWithCombiningMarksIsKept() {
+        for mark in ["\u{338}", "\u{FE0F}", "\u{301}"] {
+            assertKeepsSource("[^1]\(mark) a[^2]\(mark) `[^3]\(mark)`\n\n[^1]:\(mark) note\n")
+            assertKeepsSource("[\(mark)a]: /u\(mark)\n")
+            assertKeepsSource("[^1]: See [\(mark)a].\n\n[\(mark)a]: /u\(mark)\n")
+            XCTAssertEqual(MarkdownDocument(markdown: "[a]\(mark)\n\n[a]: /u\n").markdown, "[a](/u)\(mark)\n")
+        }
+    }
+
+    func testFootnoteDefinitionsEndWhereTheNextBlockStarts() {
+        for next in ["# Heading", "```\ncode\n```", "-----", "> quote", "<div>html</div>"] {
+            let source = "[^1]: note\n\(next)\n"
+            XCTAssertEqual(MarkdownDocument(markdown: source).markdown, "[^1]: note\n\n\(next)\n")
+        }
+        XCTAssertEqual(
+            MarkdownDocument(markdown: "text\n[^1]: a\n[^2]: b\n\nend\n").blocks,
+            [.paragraph([.text("text")]), .html("[^1]: a\n[^2]: b\n"), .paragraph([.text("end")])]
+        )
+    }
+
+    func testTextAfterAFootnoteReferenceStaysText() {
+        assertRoundTrips([.paragraph([.html("[^1]"), .text("(a) b")])])
+        assertRoundTrips([.paragraph([.html("[^1]"), .text(": a")])])
+        assertRoundTrips([.paragraph([.html("[^1]"), .text("[a]")])])
+        XCTAssertEqual(MarkdownDocument(markdown: "See [^1]: a\n").markdown, "See [^1]: a\n")
+    }
+
+    func testLinkDefinitionsThatFootnotesAndAlertsUseAreKept() {
+        assertKeepsSource("[^1]: See [Foo].\n\n[foo]: /f\n")
+        assertKeepsHTML("[a  B]\n\n[^1]: See [a b].\n\n[A B]: /f\n")
+        XCTAssertTrue(MarkdownDocument(markdown: "[a  B]\n\n[^1]: See [a\n  b].\n\n[A B]: /f\n").markdown.contains("[A B]: /f"))
+        assertKeepsSource("> [!TIP]\n> See [this][foo].\n\n[foo]: /f\n")
+        XCTAssertEqual(
+            MarkdownDocument(markdown: "[foo]\n\n[^1]: See [foo].\n\n[foo]: /f\n").markdown,
+            "[foo](/f)\n\n[^1]: See [foo].\n\n[foo]: /f\n"
+        )
+    }
+
+    func testAlertsAreKept() {
+        XCTAssertEqual(MarkdownDocument(markdown: "> [!NOTE]\n> body\n").markdown, "> [!NOTE]\n> body\n")
+        for alert in [
+            "> [!warning]  \n>body *text*\n>\n> - a\n> - b[^1]\nlazy\n",
+            ">[!IMPORTANT]\n> > quote\n"
+        ] {
+            assertKeepsSource(alert)
+        }
+        // GitHub shows these as ordinary quotes.
+        let text = MarkdownBlock.paragraph([.text("[!NOTE]")])
+        for (source, blocks) in [
+            ("> [!NOTE] title\n", [.blockquote([.paragraph([.text("[!NOTE] title")])])]),
+            ("> > [!NOTE]\n", [.blockquote([.blockquote([text])])]),
+            ("- > [!NOTE]\n", [bullets([.blockquote([text])])])
+        ] as [(String, [MarkdownBlock])] {
+            XCTAssertEqual(MarkdownDocument(markdown: source).blocks, blocks, source)
+        }
+    }
+
+    func testFrontMatterIsKept() {
+        let saved = MarkdownDocument(markdown: "---\ntitle: x\ntags: a\n---\n\nbody\n").markdown
+        XCTAssertTrue(saved.hasPrefix("---\ntitle: x\ntags: a\n---\n"), saved.debugDescription)
+        for frontMatter in [
+            "---\ntitle: x\n---\n",
+            "---\n---\n",
+            "---\n# comment\ntags:\n  - a\n\n  - '[^1]'\n---\n",
+            "--- \ntitle: \"[a]: b\"\n...\n"
+        ] {
+            let document = MarkdownDocument(markdown: frontMatter + "\n# body\n")
+            XCTAssertEqual(document.blocks, [.html(frontMatter), .heading(level: .one, content: [.text("body")])])
+            XCTAssertEqual(document.markdown, frontMatter + "\n# body\n")
+            XCTAssertEqual(MarkdownDocument(markdown: frontMatter).markdown, frontMatter)
+        }
+        XCTAssertEqual(MarkdownDocument(markdown: "---\ntitle: x\n---").blocks, [.html("---\ntitle: x\n---\n")])
+    }
+
+    func testRawSourceGetsTheLineEndingsOfTheRestOfTheDocument() {
+        let source = "---\ntitle: x\n---\n\n> [!NOTE]\n> body\n\n[^1]: note\n\n    more\n\n[foo]: /f\n"
+        for ending in ["\r\n", "\r"] {
+            XCTAssertEqual(MarkdownDocument(markdown: source.replacingOccurrences(of: "\n", with: ending)).markdown, source)
+        }
+    }
+
+    func testThematicBreaksAreNotFrontMatter() {
+        for source in ["---\n\ntitle: x\n\n---\n", "---\ntext\n---\n", "---\ntitle: x\n", "text\n\n---\ntitle: x\n---\n"] {
+            let hasHTML = MarkdownDocument(markdown: source).blocks.contains { block in
+                if case .html = block {
+                    true
+                } else {
+                    false
+                }
+            }
+            XCTAssertFalse(hasHTML, source.debugDescription)
+            assertKeepsHTML(source)
+        }
+    }
+
+    func testRawSourceStaysSeparateFromItsNeighboursInTightLists() {
+        for source in ["[foo]: /f\n", "[^1]: note\n", "> [!NOTE]\n> body\n"] {
+            let text = MarkdownBlock.paragraph([.text("\"text\"")])
+            let document = MarkdownDocument(blocks: [bullets([bullets([text]), .html(source), text], [text])])
+            let saved = MarkdownDocument(markdown: document.markdown)
+            XCTAssertEqual(saved.markdown, MarkdownDocument(markdown: saved.markdown).markdown)
+            guard case let .list(list) = saved.blocks.first else {
+                return XCTFail(document.markdown)
+            }
+            XCTAssertEqual(list.items.first?.blocks.count, 3, document.markdown)
+        }
+    }
+
     func testRandomInlinesRoundTrip() {
         let failures = (0 ..< 3000).compactMap { seed -> String? in
             var generator = RandomBlocks(seed: seed)
@@ -333,6 +660,16 @@ final class MarkdownWriterTests: XCTestCase {
             saved = MarkdownDocument(markdown: saved).markdown
         }
         XCTAssertEqual(html(saved), html(source), "\(source.debugDescription) was saved as \(saved.debugDescription)", line: line)
+    }
+
+    /// Raw source must not change when the rest of the document does.
+    private func assertKeepsSource(_ source: String, line: UInt = #line) {
+        XCTAssertEqual(MarkdownDocument(markdown: source).markdown, source, line: line)
+        var document = MarkdownDocument(markdown: "before\n\n" + source + "\n# After\n")
+        document.blocks[0] = .paragraph([.text("changed")])
+        document.blocks.append(.paragraph([.text("added")]))
+        XCTAssertEqual(document.markdown, "changed\n\n" + source + "\n# After\n\nadded\n", line: line)
+        XCTAssertEqual(MarkdownDocument(markdown: document.markdown), document, line: line)
     }
 
     private func assertRoundTrips(_ blocks: [MarkdownBlock], line: UInt = #line) {

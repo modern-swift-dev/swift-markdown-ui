@@ -68,4 +68,4 @@ let metadata = MarkdownImageMetadata(source: "https://example.com/image.png", al
 let attachment = MarkdownImageAttachment(metadata: metadata, imageProvider: provider)
 ```
 
-`MarkdownBlock.html` and `MarkdownInline.html` preserve raw HTML as source. HTML is never executed or previewed.
+`MarkdownBlock.html` and `MarkdownInline.html` preserve raw HTML as source. HTML is never executed or previewed. The same cases hold the other syntax that the editor keeps as raw source, such as footnotes; see <doc:Content-behavior>.

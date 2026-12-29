@@ -6,7 +6,9 @@ internal import MarkdownUICore
 public extension MarkdownDocument {
     /// Parses GitHub Flavored Markdown into the editor's structured document model.
     ///
-    /// Unsupported nodes are omitted rather than represented as invalid model values.
+    /// Front matter, footnotes, GitHub alerts and link definitions that no link uses are kept as raw
+    /// source, in ``MarkdownBlock/html(_:)`` and ``MarkdownInline/html(_:)``. Other unsupported nodes
+    /// are omitted rather than represented as invalid model values.
     init(markdown: String) {
         self = CMarkDocument.parse(markdown) ?? MarkdownDocument()
     }
@@ -21,8 +23,9 @@ public extension MarkdownDocument {
 private enum CMarkDocument {
     /// Parses source with the editor's enabled GFM extensions.
     static func parse(_ markdown: String) -> MarkdownDocument? {
-        MarkdownCMark.withDocument(markdown) { root in
-            MarkdownDocument(blocks: root.children.markdownBlocks)
+        let (frontMatter, markdown) = markdown.normalizingLineEndings.separatingFrontMatter
+        return RawSourceParser.withDocument(String(markdown)) { root in
+            MarkdownDocument(blocks: (frontMatter.map { [.html($0)] } ?? []) + root.children.markdownBlocks)
         }
     }
 

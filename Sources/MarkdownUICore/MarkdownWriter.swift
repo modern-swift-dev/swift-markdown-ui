@@ -310,7 +310,9 @@ private extension MarkdownWriter {
                         return previousType == CMarkExtensionNodeTypes.shared.table
                 }
             case CMARK_NODE_HTML_BLOCK:
-                return previousType == CMARK_NODE_PARAGRAPH && !next.literal.interruptsParagraphAsHTML
+                // Other raw source would continue the paragraph, or be a row of the table.
+                return (previous.endsWithOpenParagraph || previousType == CMarkExtensionNodeTypes.shared.table)
+                    && !next.literal.interruptsParagraphAsHTML
             case CMARK_NODE_LIST:
                 guard previousType == CMARK_NODE_PARAGRAPH else {
                     return false
@@ -493,9 +495,12 @@ private extension CMarkNode {
     }
 
     /// Whether this HTML block ends with its last line, rather than at the next blank line.
+    ///
+    /// Other raw source, such as a footnote, could continue on the next line.
     var closesItself: Bool {
         MarkdownCMark.withDocument(literal.droppingFinalNewline + "\ntext") { document in
-            cmark_node_last_child(document).map(cmark_node_get_type) == CMARK_NODE_PARAGRAPH
+            cmark_node_first_child(document).map(cmark_node_get_type) == CMARK_NODE_HTML_BLOCK
+                && cmark_node_last_child(document).map(cmark_node_get_type) == CMARK_NODE_PARAGRAPH
         } ?? false
     }
 

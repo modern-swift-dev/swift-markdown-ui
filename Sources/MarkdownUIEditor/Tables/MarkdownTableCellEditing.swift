@@ -79,14 +79,14 @@ extension MarkdownTableCellSourceCodec {
             guard let text = payload.plainText ?? payload.markdown, !text.isEmpty else {
                 return nil
             }
-            return NSAttributedString(string: MarkdownEditingSession.normalizingLineEndings(text), attributes: activeTypingAttributes)
+            return NSAttributedString(string: MarkdownEditingSession.normalizingSeparators(text), attributes: activeTypingAttributes)
         }
 
         /// The white space at the ends of a pasteboard's text that `text`, read from its Markdown, lacks,
         /// because a Markdown document has none there.
         private static func missingOuterSpace(of text: String, in payload: MarkdownClipboardPayload) -> (leading: String, trailing: String) {
             // Markdown source commonly ends with a line break that is not part of its text. UIKit also offers it as plain text.
-            let source = payload.plainText.flatMap { $0 == payload.markdown ? nil : MarkdownEditingSession.normalizingLineEndings($0) }
+            let source = payload.plainText.flatMap { $0 == payload.markdown ? nil : MarkdownEditingSession.normalizingSeparators($0) }
                 ?? payload.markdown?.trimmingCharacters(in: .newlines) ?? ""
             let start = source.prefix(while: \.isWhitespace)
             let end = source.dropFirst(start.count).reversed().prefix(while: \.isWhitespace)

@@ -10,7 +10,7 @@ public enum MarkdownInline: Hashable, Sendable {
     case lineBreak
     /// Inline code, without its Markdown delimiters.
     case code(String)
-    /// Inline HTML preserved verbatim.
+    /// Inline raw source preserved verbatim: HTML, or a footnote reference such as `[^1]`.
     case html(String)
     /// Content emphasized with Markdown markers.
     case emphasis([MarkdownInline])

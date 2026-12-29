@@ -47,6 +47,78 @@
             }
         }
 
+        func testRawSourceIsShownEditedAndRestoredByUndo() throws {
+            #if os(macOS)
+                // An AppKit text view gets its undo manager from its window.
+                let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+            #endif
+            for (source, search, replacement) in [
+                ("---\ntitle: x\n---\n", "x", "y"),
+                ("[^1]: The note.\n", "note", "text"),
+                ("> [!NOTE]\n> body\n", "NOTE", "TIP"),
+                ("[foo]: http://x.com\n", "x.com", "y.com")
+            ] {
+                let markdown = source + "\nafter[^1] all\n"
+                let editor = MarkdownTextView.editing(markdown, in: self)
+                #if os(macOS)
+                    window.contentView = editor
+                    defer { window.contentView = nil }
+                #endif
+                XCTAssertTrue(editor.projectedText.hasPrefix(source), source)
+                XCTAssertTrue(editor.projectedText.contains("after[^1] all"), source)
+                let undoManager = try XCTUnwrap(editor.undoManager)
+                undoManager.groupsByEvent = false
+                defer { undoManager.groupsByEvent = true }
+                func edit(_ text: String, with replacement: String) {
+                    editor.selectedRange = (editor.projectedText as NSString).range(of: text, options: .backwards)
+                    undoManager.beginUndoGrouping()
+                    editor.type(replacement)
+                    undoManager.endUndoGrouping()
+                    editor.assertProjectsDocument(source)
+                }
+
+                edit("all", with: "some")
+                XCTAssertEqual(editor.document.markdown, source + "\nafter[^1] some\n")
+                edit(search, with: replacement)
+                let edited = source.replacingOccurrences(of: search, with: replacement) + "\nafter[^1] some\n"
+                XCTAssertEqual(editor.document.markdown, edited)
+                XCTAssertEqual(MarkdownDocument(markdown: edited), editor.document)
+                edit("1", with: "2")
+                XCTAssertTrue(editor.document.markdown.hasSuffix("\nafter[^2] some\n"), editor.document.markdown)
+
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, edited)
+                undoManager.undo()
+                undoManager.undo()
+                XCTAssertEqual(editor.document.markdown, markdown)
+                undoManager.redo()
+                undoManager.redo()
+                XCTAssertEqual(editor.document.markdown, edited)
+                undoManager.removeAllActions()
+            }
+        }
+
+        func testCopyAndPasteKeepRawSource() throws {
+            let markdown = "---\ntitle: x\n---\n\nText[^1].\n\n> [!NOTE]\n> body\n\n[^1]: The note.\n\n[foo]: http://x.com\n"
+            let source = MarkdownTextView.editing(markdown, in: self)
+            source.selectedRange = NSRange(location: 0, length: (source.projectedText as NSString).length)
+            let all = try XCTUnwrap(source.editingSession.clipboardPayload())
+            XCTAssertEqual(all.markdown.map { MarkdownDocument(markdown: $0) }, source.document)
+
+            let copy = MarkdownTextView.editing("", in: self)
+            XCTAssertTrue(copy.editingSession.paste(all))
+            XCTAssertTrue(copy.document.markdown.hasPrefix(markdown), copy.document.markdown)
+            copy.assertProjectsDocument(markdown)
+
+            source.selectedRange = (source.projectedText as NSString).range(of: "Text[^1].")
+            let sentence = try XCTUnwrap(source.editingSession.clipboardPayload())
+            let other = MarkdownTextView.editing("Before.", in: self)
+            other.selectedRange = NSRange(location: 7, length: 0)
+            XCTAssertTrue(other.editingSession.paste(sentence))
+            XCTAssertEqual(other.document.markdown, "Before.Text[^1].\n")
+            other.assertProjectsDocument(markdown)
+        }
+
         func testTypingAfterTableOrRuleAttachmentStartsParagraph() {
             for block in [Self.table, "---"] {
                 let editor = MarkdownTextView.editing(block + "\n\nafter", in: self)

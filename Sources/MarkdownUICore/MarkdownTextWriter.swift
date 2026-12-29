@@ -10,6 +10,9 @@ struct MarkdownTextWriter {
     var escapesAddresses = false
     var followsBracket = false
     var precedesBracket = false
+    /// Whether the text comes after a footnote reference, such as `[^1]`, and whether that starts the line.
+    var followsReference = false
+    var followsReferenceAtLineStart = false
 
     func write(to output: inout String) {
         let bytes = text.utf8
@@ -56,10 +59,12 @@ struct MarkdownTextWriter {
                      UInt8(ascii: ")"):
                     let endsListMarker = index == digitsEnd && !isFirst && (next == bytes.endIndex || bytes[next] <= UInt8(ascii: " "))
                     needsEscape = endsListMarker || (escapesAddresses && byte == UInt8(ascii: ".") && endsWebPrefix(at: index))
+                case UInt8(ascii: "("):
+                    needsEscape = isFirst && followsReference
                 case UInt8(ascii: "|"):
                     needsEscape = isFirst && isTableDelimiterRow
                 case UInt8(ascii: ":"):
-                    needsEscape = (isFirst && isTableDelimiterRow) || (escapesAddresses && endsScheme(at: index))
+                    needsEscape = (isFirst && (isTableDelimiterRow || followsReferenceAtLineStart)) || (escapesAddresses && endsScheme(at: index))
                 case UInt8(ascii: "@"):
                     needsEscape = escapesAddresses && separatesEmailParts(at: index, in: &emailRun)
                 case UInt8(ascii: "^"):
