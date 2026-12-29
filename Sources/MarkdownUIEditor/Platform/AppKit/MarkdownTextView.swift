@@ -581,6 +581,12 @@
             scrollRangeToVisible(range)
             return true
         }
+
+        /// Handles a clicked `.link` value in the text or a table cell. Returning `false` keeps AppKit's
+        /// default handling for every link but one to a heading of the document.
+        func scrollToHeading(link: Any) -> Bool {
+            ((link as? String) ?? (link as? URL)?.relativeString).map(scrollToHeading(linkDestination:)) ?? false
+        }
     }
 
     extension MarkdownTextView {
@@ -798,11 +804,7 @@
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-            // Returning false keeps AppKit's default handling for every other link.
-            guard let destination = (link as? String) ?? (link as? URL)?.relativeString else {
-                return false
-            }
-            return owner?.scrollToHeading(linkDestination: destination) ?? false
+            owner?.scrollToHeading(link: link) ?? false
         }
 
         func textDidEndEditing(_ notification: Notification) {

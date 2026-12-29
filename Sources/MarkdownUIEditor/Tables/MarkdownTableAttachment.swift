@@ -1,5 +1,6 @@
 import Foundation
 internal import MarkdownUICore
+import UniformTypeIdentifiers
 
 #if os(iOS) || os(visionOS)
     import UIKit
@@ -651,37 +652,42 @@ enum MarkdownTableCellSourceCodec {
             reusing images: MarkdownProjectionBuilder.ReusableAttachments?
         ) -> NSAttributedString {
             let content = table.content(at: position) ?? []
-            let isHeader = position.section == .header
-            let alignment = alignment(at: position)
-            let configuration = cellConfiguration
-            let theme = configuration.theme ?? defaultTheme
-            let project = { (images: MarkdownProjectionBuilder.ReusableAttachments?) in
-                Self.projectRichText(content, isHeader: isHeader, alignment: alignment, theme: theme, configuration: configuration, reusing: images)
-            }
             // Image attachments keep the image loading policy, which a cache key can't compare.
             guard !content.contains(where: \.containsImage) else {
-                return project(images)
+                return projectRichText(content, at: position, defaultTheme: defaultTheme, reusing: images)
             }
-            return MarkdownTableCellTextCache.text(
+            return cachedRichText(content, at: position, defaultTheme: defaultTheme)
+        }
+
+        func cachedRichText(
+            _ content: [MarkdownInline],
+            at position: MarkdownTableCellPosition,
+            defaultTheme: MarkdownEditorTheme
+        ) -> NSAttributedString {
+            MarkdownTableCellTextCache.text(
                 for: content,
-                isHeader: isHeader,
-                alignment: alignment,
-                theme: theme,
-                configuration: configuration,
-                project: { project(nil) }
+                isHeader: position.section == .header,
+                alignment: alignment(at: position),
+                theme: cellConfiguration.theme ?? defaultTheme,
+                configuration: cellConfiguration,
+                project: { projectRichText(content, at: position, defaultTheme: defaultTheme, reusing: nil) }
             )
         }
 
-        /// Attributes for text typed into a cell before it is projected again.
-        func cellTypingAttributes(defaultTheme: MarkdownEditorTheme) -> [NSAttributedString.Key: Any] {
-            if let theme = cellConfiguration.theme {
-                return theme.bodyAttributes
-            }
-            #if os(iOS) || os(visionOS)
-                return [.font: defaultTheme.bodyAttributes[.font] ?? UIFont.preferredFont(forTextStyle: .body)]
-            #elseif canImport(AppKit)
-                return [.font: defaultTheme.bodyAttributes[.font] ?? NSFont.preferredFont(forTextStyle: .body)]
-            #endif
+        func projectRichText(
+            _ content: [MarkdownInline],
+            at position: MarkdownTableCellPosition,
+            defaultTheme: MarkdownEditorTheme,
+            reusing images: MarkdownProjectionBuilder.ReusableAttachments?
+        ) -> NSAttributedString {
+            Self.projectRichText(
+                content,
+                isHeader: position.section == .header,
+                alignment: alignment(at: position),
+                theme: cellConfiguration.theme ?? defaultTheme,
+                configuration: cellConfiguration,
+                reusing: images
+            )
         }
 
         private static func projectRichText(
@@ -727,8 +733,8 @@ enum MarkdownTableCellSourceCodec {
 
         func alignment(at position: MarkdownTableCellPosition) -> NSTextAlignment {
             switch table.alignments.indices.contains(position.column) ? table.alignments[position.column] : .none {
-                case .none,
-                     .left: .left
+                case .none: .natural
+                case .left: .left
                 case .center: .center
                 case .right: .right
             }
@@ -972,7 +978,7 @@ enum MarkdownTableCellSourceCodec {
     }
 
     /// The image attachments in cell texts, which the cells' next projections take again.
-    @MainActor private func markdownTableReusableImages(in texts: [NSAttributedString]) -> MarkdownProjectionBuilder.ReusableAttachments {
+    @MainActor func markdownTableReusableImages(in texts: [NSAttributedString]) -> MarkdownProjectionBuilder.ReusableAttachments {
         let text = NSMutableAttributedString()
         texts.forEach(text.append)
         return MarkdownProjectionBuilder.ReusableAttachments(in: text, range: NSRange(location: 0, length: text.length))
@@ -1138,6 +1144,8 @@ enum MarkdownTableCellSourceCodec {
         private var rowStacks: [MarkdownTableRowStackView] = []
         private var cellLayout = MarkdownTableCellLayoutCache(positions: [], columnCount: 0)
         private var cellHeights: [MarkdownTableCellPosition: CGFloat] = [:]
+        /// The pasteboard that cells copy to and paste from.
+        var pasteboard = UIPasteboard.general
         /// Projects cell text at this grid's text size when the table has no editor theme.
         /// An editor's theme comes already scaled to the editor's text size.
         private lazy var cellTheme = MarkdownEditorTheme.basic.scaled(to: traitCollection.preferredContentSizeCategory)
@@ -1211,6 +1219,9 @@ enum MarkdownTableCellSourceCodec {
                 isEditingCell = true
                 controller.updateRichCell(at: field.position, text: field.textStorage)
                 isEditingCell = false
+                if controller.showStoredStyle(in: field.textStorage, at: field.position, defaultTheme: cellTheme) {
+                    selectionDidChange(in: field)
+                }
             }
             if updateColumnWidths(changedCells: [field.position]) {
                 resizeAttachment()
@@ -1233,7 +1244,7 @@ enum MarkdownTableCellSourceCodec {
                 return
             }
             if field.markedTextRange == nil {
-                field.typingAttributes = controller.typingAttributes(for: field.selectedRange, in: field.textStorage, defaultTheme: cellTheme)
+                field.typingAttributes = controller.typingAttributes(for: field.selectedRange, in: field.textStorage, at: field.position, defaultTheme: cellTheme)
             }
             controller.activeTypingAttributes = field.typingAttributes
             controller.updateSelection(at: field.position, range: field.selectedRange)
@@ -1245,6 +1256,18 @@ enum MarkdownTableCellSourceCodec {
             }
             field.unmarkText()
             controller?.endSelection(at: field.position)
+        }
+
+        func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+            guard case let .link(url) = textItem.content else {
+                return defaultAction
+            }
+            return headingAction(for: url, in: textView) ?? defaultAction
+        }
+
+        /// The action of a cell's link that scrolls to a heading of the document, or nil for any other link.
+        func headingAction(for url: URL, in cell: UITextView) -> UIAction? {
+            (cell as? MarkdownTableCellTextView)?.markdownEditor?.headingAction(for: url)
         }
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
@@ -1416,6 +1439,7 @@ enum MarkdownTableCellSourceCodec {
             field.setContentHuggingPriority(.required, for: .vertical)
             field.accessibilityLabel = markdownTableAccessibilityLabel(for: position)
             field.isEditable = controller?.isEditable ?? false
+            field.grid = self
             field.onTab = { [weak self, weak field] backwards in
                 // Tabbing from the last cell appends a row.
                 guard let self, let field, field.isEditable, let controller = self.controller else {
@@ -1451,7 +1475,7 @@ enum MarkdownTableCellSourceCodec {
             }
             field.attributedText = controller.richText(at: field.position, defaultTheme: cellTheme, reusing: images)
             field.textAlignment = controller.alignment(at: field.position)
-            field.typingAttributes = controller.cellTypingAttributes(defaultTheme: cellTheme)
+            field.typingAttributes = controller.typingAttributes(for: field.selectedRange, in: field.textStorage, at: field.position, defaultTheme: cellTheme)
         }
 
         /// Lays out changed cells, or every cell when nil. Removing cells can lower
@@ -1565,6 +1589,11 @@ enum MarkdownTableCellSourceCodec {
             manager.invalidateLayout(for: textRange)
         }
 
+        /// The text that pasting a pasteboard's contents adds to a cell.
+        func insertion(for payload: MarkdownClipboardPayload, at position: MarkdownTableCellPosition) -> NSAttributedString? {
+            controller?.insertion(for: payload, at: position, defaultTheme: cellTheme)
+        }
+
         private func rebuildIfNeededAndFocus(_ position: MarkdownTableCellPosition) {
             if fields[position] == nil {
                 rebuild()
@@ -1600,6 +1629,7 @@ enum MarkdownTableCellSourceCodec {
     @MainActor private final class MarkdownTableCellTextView: UITextView {
         var position: MarkdownTableCellPosition
         var onTab: ((Bool) -> Void)?
+        weak var grid: UIKitMarkdownTableGridView?
         var layoutWidth: CGFloat = MarkdownTableColumnLayout.minimumColumnWidth
         private(set) lazy var widthConstraint = widthAnchor.constraint(equalToConstant: MarkdownTableColumnLayout.minimumColumnWidth)
         private var lastLayoutWidth: CGFloat = 0
@@ -1702,6 +1732,41 @@ enum MarkdownTableCellSourceCodec {
                 unmarkText()
             }
             super.willMove(toWindow: newWindow)
+        }
+
+        /// Copies the selection as Markdown and plain text, as the editor does.
+        override func copy(_ sender: Any?) {
+            guard let grid, let payload = markdownTableClipboardPayload(for: [selectedRange], in: textStorage),
+                  let markdown = payload.markdown, let plainText = payload.plainText else {
+                return
+            }
+            MarkdownEditorClipboard.write(markdown: markdown, plainText: plainText, to: grid.pasteboard)
+        }
+
+        override func cut(_ sender: Any?) {
+            guard isEditable, selectedRange.length > 0 else {
+                return
+            }
+            copy(sender)
+            replaceSelection(with: NSAttributedString())
+        }
+
+        override func paste(_ sender: Any?) {
+            guard isEditable, let grid, let payload = MarkdownEditorClipboard.read(from: grid.pasteboard),
+                  let insertion = grid.insertion(for: payload, at: position) else {
+                return
+            }
+            replaceSelection(with: insertion)
+        }
+
+        private func replaceSelection(with text: NSAttributedString) {
+            if markedTextRange != nil {
+                unmarkText()
+            }
+            let range = selectedRange
+            textStorage.replaceCharacters(in: range, with: text)
+            selectedRange = NSRange(location: range.location + text.length, length: 0)
+            delegate?.textViewDidChange?(self)
         }
 
         override var undoManager: UndoManager? {
@@ -1880,6 +1945,9 @@ enum MarkdownTableCellSourceCodec {
                 isEditingCell = true
                 controller.updateRichCell(at: field.position, text: field.attributedString())
                 isEditingCell = false
+                if let textStorage = field.textStorage, controller.showStoredStyle(in: textStorage, at: field.position, defaultTheme: .basic) {
+                    selectionDidChange(in: field)
+                }
             }
             if updateColumnWidths(changedCells: [field.position]) {
                 resizeAttachment()
@@ -1904,7 +1972,7 @@ enum MarkdownTableCellSourceCodec {
                 return
             }
             if !field.hasMarkedText() {
-                field.typingAttributes = controller.typingAttributes(for: field.selectedRange(), in: field.attributedString(), defaultTheme: .basic)
+                field.typingAttributes = controller.typingAttributes(for: field.selectedRange(), in: field.attributedString(), at: field.position, defaultTheme: .basic)
             }
             controller.activeTypingAttributes = field.typingAttributes
             controller.updateSelection(at: field.position, range: field.selectedRange())
@@ -1927,6 +1995,10 @@ enum MarkdownTableCellSourceCodec {
                 return
             }
             selectionDidChange(in: field)
+        }
+
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            (textView as? AppKitMarkdownTableCellTextView)?.markdownEditor?.scrollToHeading(link: link) ?? false
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -2138,6 +2210,9 @@ enum MarkdownTableCellSourceCodec {
                     self?.moveCaret(from: field, past: edge)
                 }
             }
+            field.insertionForPaste = { [weak controller, weak field] payload in
+                field.flatMap { controller?.insertion(for: payload, at: $0.position, defaultTheme: .basic) }
+            }
             field.onContextSelection = { [weak controller, weak field] range in
                 guard let field else {
                     return
@@ -2170,7 +2245,7 @@ enum MarkdownTableCellSourceCodec {
             }
             field.textStorage?.setAttributedString(controller.richText(at: field.position, defaultTheme: .basic, reusing: images))
             field.alignment = controller.alignment(at: field.position)
-            field.typingAttributes = controller.cellTypingAttributes(defaultTheme: .basic)
+            field.typingAttributes = controller.typingAttributes(for: field.selectedRange(), in: field.attributedString(), at: field.position, defaultTheme: .basic)
         }
 
         /// Lays out changed cells, or every cell when nil. Removing cells can lower
@@ -2283,6 +2358,8 @@ enum MarkdownTableCellSourceCodec {
         var position: MarkdownTableCellPosition
         /// Called when an arrow key can't move the caret any further inside the cell.
         var onCaretPastEdge: ((MarkdownTableCellEdge) -> Void)?
+        /// The text that pasting or dropping a pasteboard's contents adds to the cell.
+        var insertionForPaste: ((MarkdownClipboardPayload) -> NSAttributedString?)?
         var onContextSelection: ((NSRange) -> Void)?
         /// Whether AppKit is committing marked text, which it first replaces with empty marked text.
         private var isUnmarkingText = false
@@ -2353,6 +2430,53 @@ enum MarkdownTableCellSourceCodec {
                 unmarkText()
             }
             super.viewWillMove(toWindow: newWindow)
+        }
+
+        /// Copying and dragging offer Markdown and plain text, as the editor's text does.
+        override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+            [NSPasteboard.PasteboardType(UTType.markdown.identifier), .string]
+        }
+
+        override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+            let payload = markdownTableClipboardPayload(for: selectedRanges.map(\.rangeValue), in: attributedString())
+            guard let text = type == .string ? payload?.plainText : payload?.markdown else {
+                return false
+            }
+            return pasteboard.setString(text, forType: type)
+        }
+
+        /// Pasting and dropping read only what a cell can store, which for a URL alone is its address.
+        override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+            writablePasteboardTypes + [.URL]
+        }
+
+        override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+            let url = NSURL(from: pasteboard).map { $0.isFileURL ? $0.path : $0.absoluteString }
+            guard isEditable, var payload = MarkdownEditorClipboard.read(from: pasteboard) ?? url.map({ MarkdownClipboardPayload(plainText: $0) }) else {
+                return false
+            }
+            if type == .string, payload.plainText != nil {
+                payload.markdown = nil
+            }
+            guard let insertion = insertionForPaste?(payload) else {
+                return false
+            }
+            if hasMarkedText() {
+                unmarkText()
+            }
+            let ranges = selectedRanges
+            let first = selectedRange()
+            let emptied = ranges.dropFirst()
+            guard let textStorage, shouldChangeText(inRanges: ranges, replacementStrings: [insertion.string] + emptied.map { _ in "" }) else {
+                return false
+            }
+            for range in emptied.reversed() {
+                textStorage.deleteCharacters(in: range.rangeValue)
+            }
+            textStorage.replaceCharacters(in: first, with: insertion)
+            setSelectedRange(NSRange(location: first.location + insertion.length, length: 0))
+            didChangeText()
+            return true
         }
 
         override func moveLeft(_ sender: Any?) {

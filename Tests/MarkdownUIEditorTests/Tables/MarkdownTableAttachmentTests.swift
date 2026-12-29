@@ -1,5 +1,6 @@
 import Foundation
 @testable import MarkdownUIEditor
+import UniformTypeIdentifiers
 import XCTest
 
 #if os(macOS)
@@ -1193,6 +1194,266 @@ import XCTest
         }
     #endif
 
+    func testTypedCellTextLooksAsItDoesAfterAReload() throws {
+        let theme = cellTheme(fontName: "Helvetica", size: 21, color: .systemRed)
+        let toggle = { (style: MarkdownInlineStyle) in [MarkdownEditorCommand.toggleInline(style)] }
+        let cases: [(source: String, cell: String, caret: Int, commands: [MarkdownEditorCommand], saved: String)] = [
+            ("| A | B |\n| - | - |\n| | |", "Table row 1, column 1", 0, [.setTableColumnAlignment(.right)], "| A | B |\n| -: | - |\n| ty | |"),
+            ("| A | |\n| - | :-: |", "Table header, column 2", 0, [], "| A | ty |\n| - | :-: |"),
+            ("| A | B |\n| - | - |", "Table header, column 2", 1, [], "| A | Bty |\n| - | - |"),
+            ("| A | B |\n| - | - |", "Table header, column 2", 0, [], "| A | tyB |\n| - | - |"),
+            ("| A |\n| - |", "Table header, column 1", 1, toggle(.code), "| A`ty` |\n| - |"),
+            ("| A `co` |\n| - |", "Table header, column 1", 4, toggle(.code), "| A `co`ty |\n| - |"),
+            ("| **A** |\n| - |", "Table header, column 1", 1, toggle(.strong), "| **A**ty |\n| - |"),
+            ("| A |\n| - |\n| **bold** |", "Table row 1, column 1", 4, [], "| A |\n| - |\n| **boldty** |"),
+            ("| A |\n| - |\n| **bold** *it* |", "Table row 1, column 1", 5, [], "| A |\n| - |\n| **bold** ty*it* |"),
+            ("| A |\n| - |\n| [link](u) |", "Table row 1, column 1", 4, [], "| A |\n| - |\n| [link](u)ty |"),
+            ("| A |\n| - |\n| [link](u) |", "Table row 1, column 1", 0, [], "| A |\n| - |\n| ty[link](u) |"),
+            ("| A |\n| - |\n| [link](u) |", "Table row 1, column 1", 2, [], "| A |\n| - |\n| [litynk](u) |")
+        ]
+        for (source, label, caret, commands, saved) in cases {
+            try closingWindows {
+                let editor = showEditor(source)
+                editor.editorTheme = theme
+                layout(editor)
+                focus(try XCTUnwrap(cellView(label, in: editor)), selecting: NSRange(location: caret, length: 0))
+                for command in commands {
+                    editor.perform(command)
+                    settle(editor)
+                }
+                for character in "ty" {
+                    typeText(String(character), into: try XCTUnwrap(cellView(label, in: editor)))
+                }
+                XCTAssertEqual(editor.document.markdown, MarkdownDocument(markdown: saved).markdown)
+                let reloaded = showEditor(editor.document)
+                reloaded.editorTheme = theme
+                layout(reloaded)
+                XCTAssertEqual(
+                    withoutNodeIDs(try XCTUnwrap(cellText(label, in: editor))),
+                    withoutNodeIDs(try XCTUnwrap(cellText(label, in: reloaded))),
+                    saved
+                )
+            }
+        }
+    }
+
+    func testTextTypedInAStandaloneTableHasAColor() throws {
+        let attachment = MarkdownTableAttachment(table: MarkdownTable(alignments: [.none], header: .init(cells: [.init(content: [])]), rows: []))
+        let cell = try XCTUnwrap(gridCells(in: makeGrid(for: attachment)).first?.first)
+        typeText("x", into: cell)
+        let storage: NSTextStorage? = cell.textStorage
+        XCTAssertEqual(
+            storage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? PlatformColor,
+            MarkdownEditorTheme.basic.bodyAttributes[.foregroundColor] as? PlatformColor
+        )
+        XCTAssertNotNil(MarkdownEditorTheme.basic.bodyAttributes[.foregroundColor])
+    }
+
+    func testAColumnWithoutAlignmentFollowsTheWritingDirection() throws {
+        let editor = showEditor("| \u{627}\u{633}\u{645} | L |\n| --- | :-- |\n| \u{645}\u{631} | l |\n| | |")
+        func alignment(_ label: String) throws -> NSTextAlignment? {
+            (try XCTUnwrap(cellText(label, in: editor)).attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.alignment
+        }
+        XCTAssertEqual(try alignment("Table row 1, column 1"), .natural)
+        XCTAssertEqual(try alignment("Table row 1, column 2"), .left)
+        let empty = try XCTUnwrap(cellView("Table row 2, column 1", in: editor))
+        focus(empty, selecting: NSRange(location: 0, length: 0))
+        typeText("\u{645}", into: empty)
+        XCTAssertEqual(try alignment("Table row 2, column 1"), .natural)
+    }
+
+    func testPastingIntoACellKeepsTheFormattingItSaves() throws {
+        let cases: [(MarkdownClipboardPayload, String)] = [
+            (.init(markdown: "**bold** [link](u)", plainText: "bold link"), "a**bold** [link](u)c"),
+            (.init(markdown: "*one*\\\ntwo", plainText: "one\ntwo"), "a*one*<br />twoc"),
+            (.init(markdown: "one\n\n**two**", plainText: "one\n\ntwo"), "aone<br /><br />**two**c"),
+            (.init(markdown: "# `Title`", plainText: "Title"), "a`Title`c"),
+            // Blocks that a cell can't hold are pasted as their text.
+            (.init(markdown: "- one\n- two", plainText: "one\ntwo"), "aone<br />twoc"),
+            (.init(plainText: "one\r\ntwo\rthree"), "aone<br />two<br />threec"),
+            (.init(plainText: "**plain**"), "a\\*\\*plain\\*\\*c")
+        ]
+        for (payload, expected) in cases {
+            try closingWindows {
+                let editor = showEditor("| A |\n| - |\n| abc |")
+                let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+                focus(cell, selecting: NSRange(location: 1, length: 1))
+                try paste(payload, into: cell)
+                XCTAssertEqual(editor.document.markdown, MarkdownDocument(markdown: "| A |\n| - |\n| \(expected) |").markdown, "\(payload)")
+                XCTAssertEqual(selectedRange(of: cell), NSRange(location: cellLength(cell) - 1, length: 0), "The caret is after the paste")
+                let reloaded = showEditor(editor.document)
+                XCTAssertEqual(
+                    withoutNodeIDs(try XCTUnwrap(cellText("Table row 1, column 1", in: editor))),
+                    withoutNodeIDs(try XCTUnwrap(cellText("Table row 1, column 1", in: reloaded))),
+                    "\(payload)"
+                )
+                try XCTUnwrap(editor.undoManager).undo()
+                layout(editor)
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| A |\n| - |\n| abc |"))
+                XCTAssertEqual(cellText("Table row 1, column 1", in: editor)?.string, "abc")
+            }
+        }
+    }
+
+    func testCopyingFromACellKeepsItsFormatting() throws {
+        let editor = showEditor("| A | B |\n| - | - |\n| one **bold**<br />[link](u) | b |")
+        let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+        focus(cell, selecting: NSRange(location: 4, length: 4))
+        XCTAssertEqual(try copiedPayload(from: cell), MarkdownClipboardPayload(markdown: "**bold**", plainText: "bold"))
+        focus(cell, selecting: NSRange(location: 4, length: 9))
+        let payload = try copiedPayload(from: cell)
+        XCTAssertEqual(payload.plainText, "bold\nlink")
+
+        let other = try XCTUnwrap(cellView("Table row 1, column 2", in: editor))
+        focus(other, selecting: NSRange(location: 0, length: 1))
+        try paste(payload, into: other)
+        XCTAssertEqual(
+            editor.document.markdown,
+            MarkdownDocument(markdown: "| A | B |\n| - | - |\n| one **bold**<br />[link](u) | **bold**<br />[link](u) |").markdown
+        )
+
+        let paragraph = showEditor("")
+        XCTAssertTrue(paragraph.editingSession.paste(payload))
+        XCTAssertEqual(paragraph.document, MarkdownDocument(markdown: "**bold**\\\n[link](u)"))
+    }
+
+    func testSameDocumentLinksInCellsScrollToTheirHeading() throws {
+        let table = "| A |\n| - |\n| [go](#hello) [out](https://example.com) |\n\n"
+        #if os(macOS)
+            let editor = showEditor(table + "# Hello")
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            XCTAssertEqual(cell.delegate?.textView?(cell, clickedOnLink: "#hello", at: 0), true)
+            XCTAssertEqual(cell.delegate?.textView?(cell, clickedOnLink: "#missing", at: 0), false)
+            XCTAssertEqual(cell.delegate?.textView?(cell, clickedOnLink: "https://example.com", at: 3), false)
+        #else
+            let editor = showEditor(table + String(repeating: "text\n\n", count: 60) + "# Hello")
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            // UIKit's text items can't be created here, so this asks for the action of their address.
+            let grid = try XCTUnwrap(cell.delegate as? UIKitMarkdownTableGridView)
+            XCTAssertNil(grid.headingAction(for: try XCTUnwrap(URL(string: "#missing")), in: cell))
+            XCTAssertNil(grid.headingAction(for: try XCTUnwrap(URL(string: "https://example.com")), in: cell))
+            let action = try XCTUnwrap(grid.headingAction(for: try XCTUnwrap(URL(string: "#hello")), in: cell))
+            XCTAssertEqual(editor.contentOffset.y, 0)
+            action.performWithSender(nil, target: nil)
+            XCTAssertGreaterThan(editor.contentOffset.y, 0)
+            let heading = try XCTUnwrap(editor.position(from: editor.endOfDocument, offset: -1))
+            XCTAssertTrue(editor.bounds.contains(editor.caretRect(for: heading)))
+        #endif
+    }
+
+    func testTextMovedInsideACellKeepsTheWhiteSpaceAtItsEnds() throws {
+        // The cell, the selection to move, the text that the caret goes behind, and the cell afterwards.
+        let moves: [(cell: String, selection: NSRange, target: String, text: String, stored: String)] = [
+            ("hello big world", NSRange(location: 0, length: 6), "big ", "big hello world", "big hello world"),
+            ("hello big world", NSRange(location: 9, length: 6), "hello", "hello world big", "hello world big"),
+            ("a **bold** b c", NSRange(location: 1, length: 5), " b", "a b bold c", "a b **bold** c"),
+            ("a `code` b c", NSRange(location: 1, length: 5), " b", "a b code c", "a b `code` c"),
+            ("a b c", NSRange(location: 1, length: 1), "b", "ab  c", "ab  c"),
+            ("one<br />two three", NSRange(location: 0, length: 4), "two", "twoone\n three", "twoone<br /> three")
+        ]
+        for move in moves {
+            try closingWindows {
+                let editor = showEditor("| A |\n| - |\n| \(move.cell) |")
+                let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+                focus(cell, selecting: move.selection)
+                let payload = try copiedPayload(from: cell)
+                typeText("", into: cell)
+                let rest = try XCTUnwrap(cellText("Table row 1, column 1", in: editor)).string as NSString
+                focus(cell, selecting: NSRange(location: NSMaxRange(rest.range(of: move.target)), length: 0))
+                try paste(payload, into: cell)
+                XCTAssertEqual(cellText("Table row 1, column 1", in: editor)?.string, move.text)
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| A |\n| - |\n| \(move.stored) |"))
+            }
+        }
+    }
+
+    func testPastedMarkdownKeepsTheSpacesAtItsEnds() throws {
+        let payloads = [
+            MarkdownClipboardPayload(markdown: "big ", plainText: "big "),
+            MarkdownClipboardPayload(markdown: "big "),
+            MarkdownClipboardPayload(markdown: "big \n"),
+            MarkdownClipboardPayload(plainText: "big ")
+        ]
+        for payload in payloads {
+            try closingWindows {
+                let editor = showEditor("| A |\n| - |\n| world |")
+                let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+                focus(cell, selecting: NSRange(location: 0, length: 0))
+                try paste(payload, into: cell)
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| A |\n| - |\n| big world |"), "\(payload)")
+            }
+        }
+    }
+
+    #if os(macOS)
+        func testSeveralSelectedRangesOfACellAreCopiedAndReplacedTogether() throws {
+            let editor = showEditor("| A |\n| - |\n| **hello** big world |")
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 0, length: 0))
+            cell.selectedRanges = [NSRange(location: 0, length: 6), NSRange(location: 10, length: 5)].map(NSValue.init(range:))
+            XCTAssertEqual(try copiedPayload(from: cell), MarkdownClipboardPayload(markdown: "**hello** world", plainText: "hello world"))
+            try paste(MarkdownClipboardPayload(plainText: "x "), into: cell)
+            XCTAssertEqual(cell.string, "x big ")
+            XCTAssertEqual(cell.selectedRange(), NSRange(location: 2, length: 0))
+        }
+
+        func testPastingALinkIntoACellAddsItsAddress() throws {
+            let editor = showEditor("| A |\n| - |\n| see |")
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 0, length: 3))
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
+            pasteboard.setString("https://example.com/page", forType: .URL)
+            XCTAssertTrue(cell.readSelection(from: pasteboard))
+            XCTAssertEqual(cell.string, "https://example.com/page")
+        }
+
+        func testACellShowsWhatAPasteStored() throws {
+            let editor = showEditor("| A | B |\n| - | - |\n| a | b |")
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 0, length: 1))
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
+            pasteboard.writeObjects([NSAttributedString(string: "BIG", attributes: [
+                .font: NSFont.boldSystemFont(ofSize: 48), .foregroundColor: NSColor.red, .link: try XCTUnwrap(URL(string: "http://x.y"))
+            ])])
+            XCTAssertTrue(cell.readSelection(from: pasteboard))
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| A | B |\n| - | - |\n| BIG | b |"))
+            let saved = try XCTUnwrap(cellText("Table row 1, column 1", in: showEditor(editor.document)))
+            XCTAssertEqual(withoutNodeIDs(try XCTUnwrap(cellText("Table row 1, column 1", in: editor))), withoutNodeIDs(saved))
+        }
+
+        func testAReadOnlyCellIgnoresAPasteAndStillCopies() throws {
+            let editor = showEditor("| A |\n| - |\n| **a** |")
+            editor.isEditable = false
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 0, length: 1))
+            XCTAssertEqual(try copiedPayload(from: cell).markdown, "**a**")
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            MarkdownEditorClipboard.write(markdown: "x", plainText: "x", to: pasteboard)
+            XCTAssertFalse(cell.readSelection(from: pasteboard))
+            XCTAssertEqual(cell.string, "a")
+        }
+    #else
+        func testCuttingFromACellKeepsItsFormattingOnThePasteboard() throws {
+            let editor = showEditor("| A |\n| - |\n| one **bold** |")
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 4, length: 4))
+            let pasteboard = try usePrivatePasteboard(for: cell)
+            cell.cut(nil)
+            XCTAssertEqual(MarkdownEditorClipboard.read(from: pasteboard)?.markdown, "**bold**")
+            XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown), MarkdownDocument(markdown: "| A |\n| - |\n| one |"))
+            focus(cell, selecting: NSRange(location: 0, length: 0))
+            editor.isEditable = false
+            cell.cut(nil)
+            cell.paste(nil)
+            XCTAssertEqual(cell.text, "one ")
+        }
+    #endif
+
     #if os(macOS)
         func testResigningKeyKeepsTheCellSelection() throws {
             let editor = MarkdownTextView(usingTextLayoutManager: true)
@@ -2263,6 +2524,36 @@ import XCTest
             view.window?.firstResponder === view
         }
 
+        private func selectedRange(of cell: NSTextView) -> NSRange {
+            cell.selectedRange()
+        }
+
+        private func cellLength(_ cell: NSTextView) -> Int {
+            cell.string.utf16.count
+        }
+
+        /// Pastes from a private pasteboard, as the paste command does from the general one.
+        private func paste(_ payload: MarkdownClipboardPayload, into cell: NSTextView) throws {
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
+            if let markdown = payload.markdown {
+                pasteboard.setString(markdown, forType: NSPasteboard.PasteboardType("net.daringfireball.markdown"))
+            }
+            if let plainText = payload.plainText {
+                pasteboard.setString(plainText, forType: .string)
+            }
+            XCTAssertTrue(cell.readSelection(from: pasteboard))
+        }
+
+        /// Copies to a private pasteboard, as the copy command does to the general one.
+        private func copiedPayload(from cell: NSTextView) throws -> MarkdownClipboardPayload {
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            XCTAssertTrue(cell.writeSelection(to: pasteboard, types: cell.writablePasteboardTypes))
+            return try XCTUnwrap(MarkdownEditorClipboard.read(from: pasteboard))
+        }
+
         private func pressTab(in cell: NSTextView) {
             cell.doCommand(by: #selector(NSResponder.insertTab(_:)))
         }
@@ -2378,6 +2669,38 @@ import XCTest
 
         private func isFirstResponder(_ view: UIView) -> Bool {
             view.isFirstResponder
+        }
+
+        private func selectedRange(of cell: UITextView) -> NSRange {
+            cell.selectedRange
+        }
+
+        private func cellLength(_ cell: UITextView) -> Int {
+            cell.textStorage.length
+        }
+
+        private func paste(_ payload: MarkdownClipboardPayload, into cell: UITextView) throws {
+            let pasteboard = try usePrivatePasteboard(for: cell)
+            pasteboard.items = [
+                [UTType.markdown.identifier: payload.markdown, UTType.plainText.identifier: payload.plainText].compactMapValues(\.self)
+            ]
+            cell.paste(nil)
+        }
+
+        private func copiedPayload(from cell: UITextView) throws -> MarkdownClipboardPayload {
+            let pasteboard = try usePrivatePasteboard(for: cell)
+            cell.copy(nil)
+            return try XCTUnwrap(MarkdownEditorClipboard.read(from: pasteboard))
+        }
+
+        /// Makes a cell's grid copy to and paste from a new pasteboard until the test ends.
+        private func usePrivatePasteboard(for cell: UITextView) throws -> UIPasteboard {
+            let pasteboard = UIPasteboard.withUniqueName()
+            let name = pasteboard.name
+            addTeardownBlock { @MainActor in UIPasteboard.remove(withName: name) }
+            let grid = sequence(first: cell as UIView, next: \.superview).lazy.compactMap { $0 as? UIKitMarkdownTableGridView }.first
+            try XCTUnwrap(grid).pasteboard = pasteboard
+            return pasteboard
         }
 
         private func pressTab(in cell: UITextView) {

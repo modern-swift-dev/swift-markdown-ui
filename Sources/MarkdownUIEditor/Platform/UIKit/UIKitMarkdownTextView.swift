@@ -608,6 +608,17 @@
             scrollRectToVisible(caretRect(for: start), animated: false)
             return true
         }
+
+        /// The action of a link in the text or a table cell that scrolls to a heading of the document, or nil
+        /// for any other link.
+        func headingAction(for url: URL) -> UIAction? {
+            guard editingSession.headingProjectionRange(forLinkDestination: url.relativeString) != nil else {
+                return nil
+            }
+            return UIAction { [weak self] _ in
+                self?.scrollToHeading(linkDestination: url.relativeString)
+            }
+        }
     }
 
     private extension MarkdownTextView {
@@ -783,13 +794,10 @@
         }
 
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
-            guard let owner, case let .link(url) = textItem.content,
-                  owner.editingSession.headingProjectionRange(forLinkDestination: url.relativeString) != nil else {
+            guard case let .link(url) = textItem.content else {
                 return defaultAction
             }
-            return UIAction { [weak owner] _ in
-                owner?.scrollToHeading(linkDestination: url.relativeString)
-            }
+            return owner?.headingAction(for: url) ?? defaultAction
         }
 
         func gestureRecognizer(
