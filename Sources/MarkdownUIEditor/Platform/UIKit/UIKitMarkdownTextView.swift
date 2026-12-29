@@ -73,10 +73,14 @@
             }
         }
 
+        /// Holds the editor's undo steps. UIKit removes every step from a text view's standard undo
+        /// manager when code changes the text, as each command does.
+        private lazy var editorUndoManager = UndoManager()
+
         /// Hidden while the editor is read-only: ⌘Z, the Edit menu, shake to undo and the
         /// shortcuts bar all undo through the first responder's undo manager.
         override public var undoManager: UndoManager? {
-            isEditable ? super.undoManager : nil
+            isEditable ? editorUndoManager : nil
         }
 
         /// The document displayed by the editor.
@@ -248,8 +252,7 @@
             notifyCompositionEndIfNeeded()
         }
 
-        /// Commits a composition still in progress when the view leaves its window, so it ends,
-        /// and the session records undo steps again.
+        /// Commits a composition still in progress when the view leaves its window, so it ends.
         override public func willMove(toWindow newWindow: UIWindow?) {
             if newWindow !== window, markedTextRange != nil {
                 unmarkText()
@@ -509,19 +512,8 @@
             markedTextRange != nil
         }
 
-        /// Replaces projected text without adding the projection refresh to undo history.
+        /// Replaces projected text.
         func replaceAttributedCharacters(in range: NSRange, with replacement: NSAttributedString) {
-            let manager = undoManager
-            let wasUndoRegistrationEnabled = manager?.isUndoRegistrationEnabled ?? false
-            if wasUndoRegistrationEnabled {
-                manager?.disableUndoRegistration()
-            }
-            defer {
-                if wasUndoRegistrationEnabled,
-                   manager?.isUndoRegistrationEnabled == false {
-                    manager?.enableUndoRegistration()
-                }
-            }
             markdownTextStorage.replaceCharacters(in: range, with: replacement)
             setNeedsLayout()
         }
@@ -684,6 +676,10 @@
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             owner?.selectionDidChange()
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            owner?.editingSession.endUndoRun()
         }
 
         func textView(

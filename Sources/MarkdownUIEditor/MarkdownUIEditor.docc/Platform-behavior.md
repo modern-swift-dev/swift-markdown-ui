@@ -1,6 +1,6 @@
 # Platform behavior
 
-On iOS, Mac Catalyst, and visionOS, `MarkdownTextView` subclasses `UITextView`. It supports touch selection, Dynamic Type, the native undo manager, hardware keyboard commands, edit menus, drag and drop, and an input assistant with bold and italic actions. visionOS has no input assistant, so offer those actions in your own controls there.
+On iOS, Mac Catalyst, and visionOS, `MarkdownTextView` subclasses `UITextView`. It supports touch selection, Dynamic Type, undo and redo through its own undo manager, hardware keyboard commands, edit menus, drag and drop, and an input assistant with bold and italic actions. visionOS has no input assistant, so offer those actions in your own controls there.
 
 Dynamic Type applies on UIKit only. The built-in themes scale body, heading, code, and table cell text with the view's content size category, keeping their sizes relative to each other, and the editor renders the document again at the new size when the text size changes, keeping the selection. Custom themes keep their font sizes unless they opt in with `adjustsFontForContentSizeCategory`; their fonts are then the sizes at the default (Large) category and scale like the built-in themes.
 

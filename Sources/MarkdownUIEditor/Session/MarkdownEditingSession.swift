@@ -39,8 +39,6 @@ internal import MarkdownUICore
         var origin: MarkdownEditingSession.Snapshot
         /// The document with the composition's paragraph still empty.
         var started: MarkdownDocument
-        /// The undo manager that records nothing until the composition ends.
-        var undoManager: UndoManager?
     }
 
     /// A native text edit that TextKit is about to apply, kept until it is reconciled.
@@ -134,11 +132,11 @@ internal import MarkdownUICore
         private(set) var activeTableSelection: ActiveTableSelection?
         /// The last table cell projected to read its inline styles, reused while its content is unchanged.
         private var projectedTableCell: ProjectedTableCell?
-        private var restoredSnapshotSinceUndoNotification = false
         /// The undo step that the next edit may join, ended by any other undo step, undo or redo of
         /// its undo manager. The manager owns it, so it also ends when the manager drops it.
         private weak var openUndoStep: OpenUndoStep?
-        /// The undo managers that got steps of this session: its window's, and those of windows it was in before.
+        /// The undo managers that got steps of this session: on macOS, those of the windows the
+        /// view was in, and on other platforms the editor's own.
         private let undoManagers = NSHashTable<UndoManager>.weakObjects()
 
         var onCommandStateChange: (() -> Void)?
@@ -281,9 +279,7 @@ internal import MarkdownUICore
         /// adding an empty paragraph there and moving the caret into it, so the platform shows the
         /// marked text in it. Returns the caret, or nil when the composition goes where it is.
         ///
-        /// Undo records nothing until the composition ends, so it is then one undo step, or nothing
-        /// at all if it was cancelled. The platform records the marked text's native undo steps,
-        /// which would edit the text at offsets that removing the paragraph made wrong.
+        /// The composition is one undo step when it ends, or none at all if it was cancelled.
         private func startCompositionParagraph(at range: NSRange) -> NSRange? {
             guard compositionParagraph == nil, isEditable, let bridge,
                   let unit = projection.index.unit(atProjectionUTF16Offset: min(range.location, projection.index.projectionUTF16Length)),
@@ -305,9 +301,7 @@ internal import MarkdownUICore
             refreshProjection(selectedRanges: [
                 projectionRange(for: MarkdownLogicalSelection(path: siblingPath(logical, offset: offset))) ?? range
             ])
-            let undoManager = bridge.undoManager
-            undoManager?.disableUndoRegistration()
-            compositionParagraph = CompositionParagraph(origin: origin, started: document, undoManager: undoManager)
+            compositionParagraph = CompositionParagraph(origin: origin, started: document)
             return bridge.markdownSelectedRanges.first
         }
 
@@ -317,7 +311,7 @@ internal import MarkdownUICore
             guard let paragraph = compositionParagraph, let bridge, !bridge.markdownHasMarkedText else {
                 return
             }
-            discardCompositionParagraph()
+            compositionParagraph = nil
             guard document != paragraph.started else {
                 document = paragraph.origin.document
                 pendingNativeEdit = nil
@@ -326,12 +320,6 @@ internal import MarkdownUICore
                 return
             }
             registerUndo(from: currentSnapshot, to: paragraph.origin)
-        }
-
-        /// Forgets the paragraph a composition started, recording undo steps again.
-        private func discardCompositionParagraph() {
-            compositionParagraph?.undoManager?.enableUndoRegistration()
-            compositionParagraph = nil
         }
 
         /// Records an AppKit multi-selection edit without collapsing its ranges.
@@ -426,7 +414,7 @@ internal import MarkdownUICore
             activeTableSelection = validated(activeTableSelection, in: replacement)
             refreshProjection(selectedRanges: restoredRanges(bridge?.markdownSelectedRanges ?? [], in: projection))
             needsCompositionFlush = false
-            discardCompositionParagraph()
+            compositionParagraph = nil
             removeUndoSteps()
             return true
         }
@@ -560,15 +548,10 @@ internal import MarkdownUICore
             reconcileRichStorageChange()
         }
 
-        /// Snapshot restoration has already updated both model and storage. Native text
-        /// undo still needs reconciliation, but rebuilding a restored attachment again
-        /// would disturb its focus and the platform redo stack.
+        /// Refreshes command state after any undo or redo, including one of the host's own steps.
+        /// The editor's steps have already restored the document and its text.
         func undoManagerDidChange() {
-            if restoredSnapshotSinceUndoNotification {
-                restoredSnapshotSinceUndoNotification = false
-                return
-            }
-            storageDidChange()
+            onCommandStateChange?()
         }
 
         /// Flushes a deferred IME edit with the structural fallback enabled.
@@ -868,7 +851,6 @@ internal import MarkdownUICore
             } else {
                 return false
             }
-            let before = currentSnapshot
             if let unit = projection.index.unit(atProjectionUTF16Offset: range.location),
                NSMaxRange(range) > unit.projectionRange.upperBound || range.location == projection.index.projectionUTF16Length {
                 let effective = range.location == projection.index.projectionUTF16Length
@@ -886,11 +868,6 @@ internal import MarkdownUICore
                 NSRange(location: range.location + insertion.length, length: 0)
             ]
             storageDidChange()
-            #if !os(macOS)
-                if document != before.document {
-                    registerUndo(from: currentSnapshot, to: before)
-                }
-            #endif
             return true
         }
     }
@@ -1155,22 +1132,20 @@ internal import MarkdownUICore
             pendingNativeEdit = nil
             let previousLength = projection.index.projectionUTF16Length
             reconcileNativeText(edit.leaves)
-            #if os(macOS)
-                // A composition that started a paragraph records its own step when it ends.
-                guard document != edit.origin.document, compositionParagraph == nil else {
-                    return
-                }
-                guard let range = edit.range, !isPasting else {
-                    registerUndo(from: currentSnapshot, to: edit.origin)
-                    return
-                }
-                recordTextReplacement(
-                    from: edit.origin,
-                    to: currentSnapshot,
-                    replacing: range,
-                    withLength: range.length + projection.index.projectionUTF16Length - previousLength
-                )
-            #endif
+            // A composition that started a paragraph records its own step when it ends.
+            guard document != edit.origin.document, compositionParagraph == nil else {
+                return
+            }
+            guard let range = edit.range, !isPasting else {
+                registerUndo(from: currentSnapshot, to: edit.origin)
+                return
+            }
+            recordTextReplacement(
+                from: edit.origin,
+                to: currentSnapshot,
+                replacing: range,
+                withLength: range.length + projection.index.projectionUTF16Length - previousLength
+            )
         }
 
         private func reconcileNativeText(_ leaves: [PendingNativeEdit]) {
@@ -1460,13 +1435,12 @@ internal import MarkdownUICore
         }
 
         func restore(_ snapshot: Snapshot, inverse: Snapshot, undoManager: UndoManager?) {
-            restoredSnapshotSinceUndoNotification = true
             document = snapshot.document
             activeTableSelection = validated(snapshot.tableSelection, in: snapshot.document)
             pendingNativeEdit = nil
             refreshProjection(selectedRanges: snapshot.selectedRanges)
             needsCompositionFlush = false
-            discardCompositionParagraph()
+            compositionParagraph = nil
             // After a theme change, the caret keeps the attributes of the text around it.
             if snapshot.theme === theme {
                 bridge?.markdownTypingAttributes = snapshot.typingAttributes

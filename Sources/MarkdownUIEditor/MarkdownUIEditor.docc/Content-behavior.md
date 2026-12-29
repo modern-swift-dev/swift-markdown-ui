@@ -8,7 +8,7 @@ Ordinary typing reconciles only the affected projection unit. The editor reuses 
 
 Deleting a whole line leaves the next line's heading level, list and checkbox alone. When text joins the line before it, it takes that line's style, and an item's nested items move with its text. Return at the start of a heading moves the heading down.
 
-The editor uses the native undo manager. Typing, commands, table changes, paste, and structural deletion participate in native undo and redo.
+Typing, commands, table changes, paste, and structural deletion are undo steps in the text view's `undoManager`, which body text and table cells share. On macOS that is the window's undo manager. On iOS, Mac Catalyst, and visionOS each editor has its own.
 
 Activating a link to a heading in the same document, such as `[Greeting](#hello-world)`, scrolls to that heading. Heading anchors follow GitHub's rules, with `-1`, `-2`, … appended to repeated headings. Other links keep the platform's default behavior.
 

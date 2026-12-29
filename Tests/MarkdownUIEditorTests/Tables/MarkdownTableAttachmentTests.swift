@@ -570,6 +570,70 @@ import XCTest
         XCTAssertFalse(undoManager.canRedo)
     }
 
+    func testATableCommandKeepsEarlierUndoSteps() throws {
+        for command in [MarkdownEditorCommand.insertTableRow, .setTableColumnAlignment(.right), .toggleInline(.strong)] {
+            let editor = MarkdownTextView(usingTextLayoutManager: true)
+            let original = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| a | b |")
+            editor.document = original
+            let window = show(editor)
+            defer { hide(window) }
+            layout(editor)
+            let undoManager = try XCTUnwrap(editor.undoManager)
+            focus(try XCTUnwrap(cellView("Table row 1, column 1", in: editor)), selecting: NSRange(location: 1, length: 0))
+            typeText("x", into: try XCTUnwrap(cellView("Table row 1, column 1", in: editor)))
+            RunLoop.current.run(until: Date())
+            let typed = editor.document
+            focus(try XCTUnwrap(cellView("Table row 1, column 1", in: editor)), selecting: NSRange(location: 0, length: 2))
+            editor.perform(command)
+            RunLoop.current.run(until: Date())
+            layout(editor)
+            XCTAssertNotEqual(editor.document, typed, "\(command)")
+
+            undoManager.undo()
+            layout(editor)
+            XCTAssertEqual(editor.document, typed, "\(command)")
+            XCTAssertTrue(undoManager.canUndo, "\(command)")
+            undoManager.undo()
+            layout(editor)
+            XCTAssertEqual(editor.document, original, "\(command)")
+        }
+    }
+
+    func testBodyTextAndCellsShareOneUndoHistory() throws {
+        let editor = MarkdownTextView(usingTextLayoutManager: true)
+        editor.document = MarkdownDocument(markdown: "text\n\n| A | B |\n| - | - |\n| a | b |")
+        let original = editor.document
+        let window = show(editor)
+        defer { hide(window) }
+        layout(editor)
+        makeFirstResponder(editor)
+        editor.selectedRange = NSRange(location: 4, length: 0)
+        #if os(macOS)
+            editor.insertText("x", replacementRange: editor.selectedRange)
+        #else
+            editor.insertText("x")
+        #endif
+        RunLoop.current.run(until: Date())
+        let typed = editor.document
+        let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+        focus(cell, selecting: NSRange(location: 1, length: 0))
+        typeText("y", into: cell)
+        RunLoop.current.run(until: Date())
+
+        // The system undoes through the undo manager of the first responder.
+        #if os(macOS)
+            let undoManager = try XCTUnwrap(editor.undoManager)
+        #else
+            let undoManager = try XCTUnwrap(cell.undoManager)
+            XCTAssertTrue(undoManager === editor.undoManager)
+        #endif
+        undoManager.undo()
+        XCTAssertEqual(editor.document, typed)
+        undoManager.undo()
+        XCTAssertEqual(editor.document, original)
+        XCTAssertFalse(undoManager.canUndo)
+    }
+
     func testTypingInACellAfterAnExternalChangeIsItsOwnUndoStep() throws {
         let editor = MarkdownTextView(usingTextLayoutManager: true)
         editor.document = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| a | b |")

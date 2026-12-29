@@ -63,6 +63,26 @@
             XCTAssertTrue(MarkdownEditorTheme.docC.adjustsFontForContentSizeCategory)
         }
 
+        func testChangingTheTextSizeKeepsTheUndoHistory() throws {
+            let editor = makeTextView(category: .large)
+            editor.document = MarkdownDocument(markdown: markdown)
+            let original = editor.document
+            XCTAssertTrue(editor.becomeFirstResponder())
+            editor.selectedRange = NSRange(location: 7, length: 0)
+            editor.insertText("s")
+            RunLoop.current.run(until: Date())
+            XCTAssertNotEqual(editor.document, original)
+
+            editor.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+            editor.updateTraitsIfNeeded()
+
+            let undoManager = try XCTUnwrap(editor.undoManager)
+            XCTAssertTrue(undoManager.canUndo)
+            undoManager.undo()
+            XCTAssertEqual(editor.document, original)
+            XCTAssertEqual(try font(of: "body", in: editor).pointSize, bodySize(.accessibilityExtraLarge), accuracy: 0.01)
+        }
+
         func testChangingTheTextSizeRendersAgainAndKeepsTheSelection() throws {
             let editor = makeTextView(category: .large)
             editor.document = MarkdownDocument(markdown: markdown)

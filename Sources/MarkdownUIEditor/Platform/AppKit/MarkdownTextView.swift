@@ -491,8 +491,7 @@
             notifyCompositionEndIfNeeded()
         }
 
-        /// Commits a composition still in progress when the view leaves its window, so it ends,
-        /// and the session records undo steps again.
+        /// Commits a composition still in progress when the view leaves its window, so it ends.
         override public func viewWillMove(toWindow newWindow: NSWindow?) {
             if newWindow !== window, hasMarkedText() {
                 unmarkText()
