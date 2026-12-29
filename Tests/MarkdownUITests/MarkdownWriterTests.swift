@@ -64,8 +64,89 @@ final class MarkdownWriterTests: XCTestCase {
         assertRoundTrips(MarkdownContent { CodeBlock(language: "a`b") { "~~~\nx\n~~~" } })
         XCTAssertEqual(
             MarkdownContent(MarkdownContent { CodeBlock(language: "a\nb") { "x" } }.renderMarkdown()).blocks,
-            MarkdownContent { CodeBlock(language: "a b") { "x\n" } }.blocks
+            MarkdownContent { CodeBlock(language: "a\nb") { "x\n" } }.blocks
         )
+    }
+
+    func testLinkTextThatStartsWithItsAddressIsKept() throws {
+        let url = try XCTUnwrap(URL(string: "https://e.com/x.png"))
+        assertRoundTrips("[https://a.com*docs*](https://a.com)")
+        assertRoundTrips("[`https://a.com`](https://a.com)")
+        assertRoundTrips("[<https://a.com>](https://b.com)")
+        assertRoundTrips("[![Puppy](https://e.com/x.png)](https://e.com/x.png)")
+        assertRoundTrips(MarkdownContent { Paragraph { InlineLink(destination: url) { InlineImage("Puppy", source: url) } } })
+        assertRoundTrips(MarkdownContent { Paragraph { InlineLink(destination: url) { "https://e.com/x.png"; Strong("new") } } })
+    }
+
+    func testLiteralTextThatLooksLikeMarkdownStaysText() {
+        for source in ["foo\n\\| - |", "www\\.example.com", "&#32;- a", "&#32;&#32;&#32;&#32;a", "- | a | b |\n| - | - |"] {
+            assertRoundTrips(source)
+        }
+        assertRoundTrips(MarkdownContent { Paragraph { "see https://example.com now" } })
+        assertRoundTrips(MarkdownContent { Paragraph { "mail a@b.com now" } })
+        assertRoundTrips(MarkdownContent { Paragraph { "&"; "copy;" } })
+        assertRoundTrips(MarkdownContent { Paragraph { "|a|b|"; SoftBreak(); "|---|---|" } })
+        assertRoundTrips(MarkdownContent { Paragraph { "    indented" } })
+    }
+
+    func testLinkDestinationsAndTitlesAreKept() {
+        for source in ["[a](?x=1&amp;copy;=2)", "[a](b \"&amp;copy;\")", "[a](<> \"t\")", "[a](<b c>)", "http://a.co>"] {
+            assertRoundTrips(source)
+        }
+    }
+
+    func testStyledTextKeepsItsExactRange() {
+        for source in ["*a*_b_", "**a**__b__", "*&nbsp;*", "**a __b__ c**", "*a _b_ c*", "***a** b*", "***a***", "**_a_**", "a**b**c", "中**文**字"] {
+            assertRoundTrips(source)
+        }
+        XCTAssertEqual(MarkdownContent("中**文**字").renderMarkdown(), "中**文**字")
+        XCTAssertEqual(MarkdownContent("***a***").renderMarkdown(), "***a***")
+        assertRoundTrips(MarkdownContent { Paragraph { Strong("Note:"); "text" } })
+        assertRoundTrips(MarkdownContent { Paragraph { Strong("Note: "); "read this" } })
+        assertRoundTrips(MarkdownContent { Paragraph { Strikethrough("old "); "new" } })
+        assertRoundTrips(MarkdownContent { Paragraph { Emphasis("a"); Emphasis("b") } })
+        XCTAssertEqual(MarkdownContent { Paragraph { "a"; Strong(""); Emphasis("") } }.renderMarkdown(), "a")
+    }
+
+    func testRepeatedLineBreaksStayInTheirParagraph() {
+        assertRoundTrips(MarkdownContent { Paragraph { "a"; LineBreak(); LineBreak(); "b" } })
+        assertRoundTrips(MarkdownContent { Paragraph { "a  "; SoftBreak(); "b" } })
+        assertRoundTrips("<b>\\\na")
+        XCTAssertEqual(MarkdownContent { Paragraph { "a"; LineBreak() } }.renderMarkdown(), "a")
+        XCTAssertEqual(
+            MarkdownContent { Paragraph { "a"; Emphasis { LineBreak(); Emphasis("b"); "c"; LineBreak() }; "d" } }.renderMarkdown(),
+            "a  \n*_b_&#99;*  \nd"
+        )
+        XCTAssertEqual(MarkdownContent("\\\na\n===").renderMarkdown(), "# a")
+    }
+
+    func testCodeSpansAreKept() {
+        assertRoundTrips(MarkdownContent { Paragraph { Code("a"); Code("b") } })
+        assertRoundTrips(MarkdownContent { Paragraph { Code(" ") } })
+        XCTAssertEqual(MarkdownContent(MarkdownContent { Heading { Code("a\nb") } }.renderMarkdown()).blocks, [
+            .heading(level: 1, content: [.code("a b")])
+        ])
+    }
+
+    func testTextAfterANULCharacterIsKept() {
+        let content = MarkdownContent { Paragraph { "a\0b" }; CodeBlock(content: "c\0d\n") }
+        XCTAssertEqual(content.renderPlainText(), "a\u{FFFD}b\n\nc\u{FFFD}d")
+        XCTAssertEqual(content.renderHTML(), "<p>a\u{FFFD}b</p>\n<pre><code>c\u{FFFD}d\n</code></pre>\n")
+        XCTAssertEqual(content.renderMarkdown(), "a\u{FFFD}b\n\n```\nc\u{FFFD}d\n```")
+    }
+
+    func testRandomInlinesRoundTrip() {
+        let failures = (0 ..< 3000).compactMap { seed -> String? in
+            var generator = RandomBlocks(seed: seed)
+            let content = MarkdownContent(blocks: [generator.paragraphOfInlines()])
+            let markdown = content.renderMarkdown()
+            let reparsed = MarkdownContent(markdown)
+            guard normalized(reparsed.blocks) == normalized(content.blocks), reparsed.renderMarkdown() == markdown else {
+                return "\(markdown.debugDescription)\n\(content.blocks)\n\(reparsed.blocks)"
+            }
+            return nil
+        }
+        XCTAssertNil(failures.min { $0.count < $1.count }, "\(failures.count) failures")
     }
 
     func testRandomBlocksRoundTrip() {
@@ -95,7 +176,7 @@ final class MarkdownWriterTests: XCTestCase {
     }
 }
 
-/// Merges adjacent text and ignores a code block's final newline and nil-versus-empty language.
+/// Merges adjacent text, drops redundant marks and ignores a code block's final newline and nil-versus-empty language.
 private func normalized(_ blocks: [BlockNode]) -> [BlockNode] {
     blocks.rewrite { (node: BlockNode) -> [BlockNode] in
         switch node {
@@ -109,14 +190,32 @@ private func normalized(_ blocks: [BlockNode]) -> [BlockNode] {
     }
 }
 
-private func mergingText(_ nodes: [InlineNode]) -> [InlineNode] {
+/// Joins neighbouring text, code and struck text, and drops marks inside the same mark because they show nothing.
+private func mergingText(_ nodes: [InlineNode], isEmphasized: Bool = false, isStrong: Bool = false) -> [InlineNode] {
     var result: [InlineNode] = []
     for var node in nodes {
-        node.children = mergingText(node.children)
-        if case let .text(text) = node, case let .text(previous)? = result.last {
-            result[result.count - 1] = .text(previous + text)
-        } else {
-            result.append(node)
+        let children: [InlineNode]
+        switch node {
+            case .emphasis:
+                node.children = mergingText(node.children, isEmphasized: true, isStrong: isStrong)
+                children = isEmphasized ? node.children : [node]
+            case .strong:
+                node.children = mergingText(node.children, isEmphasized: isEmphasized, isStrong: true)
+                children = isStrong ? node.children : [node]
+            default:
+                node.children = mergingText(node.children, isEmphasized: isEmphasized, isStrong: isStrong)
+                children = [node]
+        }
+        for child in children {
+            switch (result.last, child) {
+                case let (.text(previous)?, .text(text)): result[result.count - 1] = .text(previous + text)
+                case let (.code(previous)?, .code(code)): result[result.count - 1] = .code(previous + code)
+                case let (.strikethrough(previous)?, .strikethrough(struck)):
+                    result[result.count - 1] = .strikethrough(
+                        children: mergingText(previous + struck, isEmphasized: isEmphasized, isStrong: isStrong)
+                    )
+                default: result.append(child)
+            }
         }
     }
     return result
@@ -159,6 +258,83 @@ private struct RandomBlocks {
             case 6: .blockquote(children: blocks(depth: depth - 1))
             default: list(depth: depth)
         }
+    }
+
+    mutating func paragraphOfInlines() -> BlockNode {
+        var content: [InlineNode] = []
+        for line in 0 ..< number(in: 1 ... 3) {
+            if line > 0 {
+                content.append(pick([.softBreak, .lineBreak]))
+            }
+            content += inlines(depth: 3, in: .init(startsParagraph: line == 0))
+        }
+        // Spaces at the end show nothing, so they aren't written.
+        if case let .text(text)? = content.last {
+            content.removeLast()
+            let trimmed = text.replacing(/[ \t]+$/, with: "")
+            content.append(.text(trimmed.isEmpty ? "t" : trimmed))
+        }
+        guard content.contains(where: { $0 == .softBreak || $0 == .lineBreak }) || number(in: 0 ... 3) > 0 else {
+            return .heading(level: pick([1, 2]), content: content)
+        }
+        return .paragraph(content: content)
+    }
+
+    private struct Enclosing {
+        var startsParagraph = false
+        var isInLink = false
+        var isStruck = false
+    }
+
+    private mutating func inlines(depth: Int, in enclosing: Enclosing) -> [InlineNode] {
+        var result: [InlineNode] = []
+        var previousKind = -1
+        for index in 0 ..< number(in: 1 ... 4) {
+            var kind = number(in: 0 ... 7)
+            let isFirst = index == 0 && enclosing.startsParagraph
+            // Neighbouring code spans and struck texts merge, and a line that starts with HTML can be an HTML block.
+            while (kind == previousKind && (kind == 1 || kind == 5)) || (kind == 5 && enclosing.isStruck) || (kind >= 3 && kind <= 6 && depth == 0)
+                || (kind == 6 && enclosing.isInLink) || (kind == 2 && isFirst) {
+                kind = number(in: 0 ... 7)
+            }
+            previousKind = kind
+            var inner = enclosing
+            inner.startsParagraph = false
+            switch kind {
+                case 0: result.append(.text(text()))
+                case 1: result.append(.code(pick(["x", " ", "`", "a`b", " y ", "z ", "|", "``", "&amp;", "\\"])))
+                case 2: result.append(.html(pick(["<b>", "<br />", "<!-- x -->", "<a\nb>", "</div>"])))
+                case 3: result.append(.emphasis(children: inlines(depth: depth - 1, in: inner)))
+                case 4: result.append(.strong(children: inlines(depth: depth - 1, in: inner)))
+                case 5:
+                    inner.isStruck = true
+                    result.append(.strikethrough(children: inlines(depth: depth - 1, in: inner)))
+                case 6:
+                    inner.isInLink = true
+                    let destination = destination()
+                    let children = number(in: 0 ... 4) == 0 ? [.text(destination.isEmpty ? "e" : destination)] : inlines(depth: depth - 1, in: inner)
+                    result.append(.link(destination: destination, title: title(), children: children))
+                default:
+                    result.append(.image(source: destination(), title: title(), children: [.text(text())]))
+            }
+        }
+        return result
+    }
+
+    private mutating func text() -> String {
+        let pieces = [
+            "a", "b c", " d ", "*", "_", "~", "`", "|", "&", "&amp;", "&copy;", "\\", "!", "^", "https://a.co", "www.b.co", "c@d.co",
+            "1.", "-", "#", "中", "“", "(x)", "\u{A0}", "é.", "<", ">", "[x]", ":-", "=", "+ ", "    f", "\tg", "mailto:"
+        ]
+        return (0 ..< number(in: 1 ... 3)).map { _ in pick(pieces) }.joined()
+    }
+
+    private mutating func destination() -> String {
+        pick(["", "/a", "https://a.co", "b c", "/x?a&copy;=1", "<d>", "e(f", " g\\*h ", "mailto:a@b.co", "i\nj", "`k`|"])
+    }
+
+    private mutating func title() -> String {
+        pick(["", "", "t", "\"q\"", "&copy; \\*", "u\n\nv", " w "])
     }
 
     private mutating func paragraph() -> BlockNode {

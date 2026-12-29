@@ -100,6 +100,166 @@ final class MarkdownWriterTests: XCTestCase {
         }
     }
 
+    func testLinkTextThatStartsWithItsAddressIsKept() {
+        assertKeepsHTML("[https://a.co\nmore words](https://a.co)\n")
+        assertKeepsHTML("[https://a.co`x`](https://a.co)\n")
+        assertKeepsHTML("[http://a b](<http://a b>)\n")
+    }
+
+    func testTouchingMarksKeepTheirRanges() {
+        let marks: [([MarkdownInline]) -> MarkdownInline] = [MarkdownInline.emphasis, MarkdownInline.strong, MarkdownInline.strikethrough]
+        for (first, mark) in marks.enumerated() {
+            for (second, other) in marks.enumerated() where first != second {
+                for (left, right) in [("a", "b"), ("Note:", "important"), ("old", "(new)"), ("(a)", "(b)")] {
+                    assertRoundTrips([.paragraph([mark([.text(left)]), other([.text(right)])])])
+                    assertRoundTrips([.paragraph([.text("x"), mark([.text(left)]), other([.text(right)]), .text("y")])])
+                    assertRoundTrips([.paragraph([.text("x"), mark([.text(left), other([.text(right)])]), .text("y")])])
+                    assertRoundTrips([.paragraph([.text("x"), mark([other([.text(left)]), .text(right)]), .text("y")])])
+                }
+            }
+        }
+    }
+
+    func testLiteralTextThatLooksLikeMarkdownStaysText() {
+        assertKeepsHTML("\\| a \\| b \\|\n\\| - \\| - \\|\n")
+        assertKeepsHTML("> a||\n|-|-\n")
+        assertKeepsHTML("a\n\\:-\n")
+        assertKeepsHTML("www&#46;example.com and http&#58;//a.co\n")
+        assertRoundTrips([.paragraph([.text("mail a@b.com now, or c.d+e@f-g.org")])])
+        assertRoundTrips([.paragraph([.text("@name and a@b and &copy; and &#35;")])])
+        XCTAssertEqual(MarkdownDocument(blocks: [.paragraph([.text("@name: a@b")])]).markdown, "@name: a@b\n")
+    }
+
+    func testAddressesThatAreNotEscapedStillBecomeLinks() {
+        let document = MarkdownDocument(markdown: "a@b.com and c\\@d.com and \\\\@e")
+        XCTAssertEqual(document.blocks, [
+            .paragraph([.link(destination: "mailto:a@b.com", title: nil, children: [.text("a@b.com")]), .text(" and c@d.com and \\@e")])
+        ])
+    }
+
+    func testCharacterReferencesInAddressesTitlesAndInfoAreKept() {
+        assertKeepsHTML("[a](/x?a=1&amp;copy;=2)\n")
+        assertKeepsHTML("[a](/x \"&amp;copy;\")\n")
+        assertRoundTrips([.codeBlock(info: "a&amp;b", content: "x\n")])
+        assertRoundTrips([.codeBlock(info: "a\\*b", content: "x\n")])
+        XCTAssertEqual(MarkdownDocument(markdown: "[a](/x?a=1&lang=en)").markdown, "[a](/x?a=1&lang=en)\n")
+    }
+
+    func testCharactersWithCombiningMarksAreEscaped() {
+        for mark in ["\u{338}", "\u{FE0F}", "\u{301}", "\u{E31}"] {
+            for character in ["`", "*", "_", "[", "]", "<", ">", "\\", "#", "~", "!", "&", " ", "|"] {
+                assertRoundTrips([.paragraph([.text(character + mark + "a " + character + mark)])])
+                assertRoundTrips([.paragraph([.text("a"), .lineBreak, .text(character + mark + "b")])])
+                assertRoundTrips([.paragraph([.code("a" + character + mark + "b")])])
+                assertRoundTrips([.paragraph([.code(character + mark)])])
+                assertRoundTrips([.paragraph([
+                    .link(destination: "/" + character + mark, title: "t" + character + mark, children: [.text("a")])
+                ])])
+            }
+            assertRoundTrips([.paragraph([.text("https:/\(mark)/a.co http:/" + "/\(mark)b.co &copy;\(mark) a@\(mark)b.co")])])
+            assertRoundTrips([.paragraph([.link(destination: "https://a.co/>\(mark)", title: nil, children: [.text("https://a.co/>\(mark)")])])])
+            assertRoundTrips([.codeBlock(info: "a`\(mark)", content: "```\(mark)\n~~~\(mark)\n")])
+        }
+    }
+
+    func testLinesOfPunctuationThatAreNotATableStayAsTheyAre() {
+        for text in [":::", "|", ":", "| |"] {
+            XCTAssertEqual(MarkdownDocument(markdown: "::: tip\ntext\n\(text)\n").markdown, "::: tip\ntext\n\(text)\n")
+        }
+    }
+
+    func testTitleThatEndsWithABackslashStaysInItsLink() {
+        let document = MarkdownDocument(blocks: [.paragraph([
+            .link(destination: "/u", title: "C:\\", children: [.text("d")]), .text(" and the \"other\" one (x \"y\")")
+        ])])
+        XCTAssertEqual(MarkdownDocument(markdown: document.markdown), document, document.markdown)
+    }
+
+    func testManyAtSignsAreWrittenQuickly() {
+        let document = MarkdownDocument(blocks: [.paragraph([.text(String(repeating: "a@", count: 8000) + "b.co")])])
+        let start = ContinuousClock.now
+        let markdown = document.markdown
+        XCTAssertLessThan(start.duration(to: .now), .seconds(2))
+        XCTAssertEqual(MarkdownDocument(markdown: markdown), document)
+    }
+
+    func testSpacesAtTheEdgesOfLinesAreKept() {
+        assertRoundTrips([.paragraph([.text("    code?")])])
+        assertRoundTrips([.paragraph([.text("a"), .softBreak, .text("    - b")])])
+        assertRoundTrips([.paragraph([.text("a "), .lineBreak, .text(" b")])])
+        XCTAssertEqual(MarkdownDocument(blocks: [.paragraph([.text("a "), .lineBreak, .text("b ")])]).markdown, "a \\\nb\n")
+    }
+
+    func testSpacesAfterALineBreakAreKept() {
+        for text in [" b", "    b", "\tb", "\u{A0} b", " *b"] {
+            assertRoundTrips([.paragraph([.text("a"), .lineBreak, .text(text)])])
+            assertRoundTrips([.paragraph([.text("a"), .softBreak, .text(text)])])
+            assertRoundTrips([.paragraph([.strong([.text("a"), .lineBreak, .text(text)]), .text("c")])])
+            assertRoundTrips([bullets([.paragraph([.code("a"), .lineBreak, .text(text)])])])
+        }
+    }
+
+    func testCodeWithSpacesIsKept() {
+        assertKeepsHTML("**bold `x `** t\n")
+        assertKeepsHTML("a `  ` b\n", saves: 3)
+        assertKeepsHTML("a ` ` b\n", saves: 3)
+        assertKeepsHTML("``` ```\n", saves: 3)
+    }
+
+    func testUnusualLinkDestinationsAreKept() {
+        assertKeepsHTML("[a](<> \"t\")\n")
+        assertKeepsHTML("[a](/x&#10;y)\n")
+        assertRoundTrips([.paragraph([.link(destination: "/a", title: "t\n\nu", children: [.text("x")])])])
+        assertRoundTrips([.paragraph([.link(destination: " a b\\*(<c>)", title: nil, children: [.text("x")])])])
+    }
+
+    func testTextAfterANULCharacterIsKept() {
+        let blocks: [MarkdownBlock] = [
+            .paragraph([.text("a\0b"), .code("c\0d"), .link(destination: "e\0f", title: "g\0h", children: [.text("i")])]),
+            .codeBlock(info: "j\0k", content: "l\0m\n"), .html("<div>n\0o\n")
+        ]
+        XCTAssertEqual(MarkdownDocument(blocks: blocks).markdown, """
+        a\u{FFFD}b`c\u{FFFD}d`[i](e\u{FFFD}f "g\u{FFFD}h")
+
+        ``` j\u{FFFD}k
+        l\u{FFFD}m
+        ```
+
+        <div>n\u{FFFD}o
+
+        """)
+    }
+
+    func testHeadingsWithLineBreaksInsideHTMLAndTitlesStayWhole() {
+        assertRoundTrips([.heading(level: .one, content: [.text("a "), .html("<b\nc>"), .text(" d")])])
+        assertRoundTrips([.paragraph([.text("p")]), .heading(level: .two, content: [.text("- a "), .html("<b\nc>")])])
+        assertRoundTrips([.heading(level: .three, content: [.link(destination: "b", title: "x\ny", children: [.text("a")])])])
+        XCTAssertEqual(MarkdownDocument(blocks: [.heading(level: .three, content: [.html("<b\nc>")])]).markdown, "### <b c>\n")
+    }
+
+    func testInlineHTMLAtTheStartOfALineStaysInItsParagraph() {
+        assertKeepsHTML("a\n    <div>\nb\n")
+    }
+
+    func testBareAddressAtTheStartOfALineRoundTrips() {
+        let document = MarkdownDocument(markdown: "https://a.co is the site\n")
+        XCTAssertEqual(MarkdownDocument(markdown: document.markdown), document)
+    }
+
+    func testRandomInlinesRoundTrip() {
+        let failures = (0 ..< 3000).compactMap { seed -> String? in
+            var generator = RandomBlocks(seed: seed)
+            let document = MarkdownDocument(blocks: [generator.paragraphOfInlines()])
+            let markdown = document.markdown
+            let reloaded = MarkdownDocument(markdown: markdown)
+            guard reloaded == document, reloaded.markdown == markdown else {
+                return "\(markdown.debugDescription)\n\(document.blocks)\n\(reloaded.blocks)"
+            }
+            return nil
+        }
+        XCTAssertNil(failures.min { $0.count < $1.count }, "\(failures.count) failures")
+    }
+
     func testRandomBlocksRoundTrip() {
         let failures = (0 ..< 3000).compactMap { seed -> String? in
             var generator = RandomBlocks(seed: seed)
@@ -181,6 +341,90 @@ private struct RandomBlocks {
             case 6: .blockquote(blocks(depth: depth - 1))
             default: list(depth: depth)
         }
+    }
+
+    /// A paragraph or heading whose content is already in the form the editor normalizes to.
+    mutating func paragraphOfInlines() -> MarkdownBlock {
+        var content: [MarkdownInline] = []
+        for line in 0 ..< number(in: 1 ... 3) {
+            if line > 0 {
+                content.append(pick([.softBreak, .lineBreak]))
+            }
+            content += inlines(depth: 3, in: .init(startsParagraph: line == 0))
+        }
+        // Spaces at the end show nothing, so they aren't written.
+        if case let .text(text)? = content.last {
+            content.removeLast()
+            let trimmed = text.replacing(/[ \t]+$/, with: "")
+            content.append(.text(trimmed.isEmpty ? "t" : trimmed))
+        }
+        guard content.contains(where: { $0 == .softBreak || $0 == .lineBreak }) || number(in: 0 ... 3) > 0 else {
+            return .heading(level: pick([.one, .two]), content: content)
+        }
+        return .paragraph(content)
+    }
+
+    private struct Enclosing {
+        var startsParagraph = false
+        var isInLink = false
+        var marks: Set<Int> = []
+    }
+
+    private mutating func inlines(depth: Int, in enclosing: Enclosing) -> [MarkdownInline] {
+        var result: [MarkdownInline] = []
+        var previousKind = -1
+        for index in 0 ..< number(in: 1 ... 4) {
+            var kind = number(in: 0 ... 7)
+            let isFirst = index == 0 && enclosing.startsParagraph
+            // Neighbours of the same kind would merge, and a line that starts with HTML can be an HTML block.
+            while kind == previousKind || enclosing.marks.contains(kind) || (kind >= 3 && kind <= 6 && depth == 0)
+                || (kind == 6 && enclosing.isInLink) || (kind == 2 && isFirst) {
+                kind = number(in: 0 ... 7)
+            }
+            previousKind = kind
+            var inner = enclosing
+            inner.startsParagraph = false
+            switch kind {
+                case 0: result.append(.text(text(trimmed: !enclosing.marks.isEmpty)))
+                case 1: result.append(.code(pick(["x", " ", "`", "a`b", " y ", "z ", "|", "``", "&amp;", "\\"])))
+                case 2: result.append(.html(pick(["<b>", "<br />", "<!-- x -->", "<a\nb>", "</div>"])))
+                case 3,
+                     4,
+                     5:
+                    inner.marks.insert(kind)
+                    let children = inlines(depth: depth - 1, in: inner)
+                    result.append(kind == 3 ? .emphasis(children) : kind == 4 ? .strong(children) : .strikethrough(children))
+                case 6:
+                    inner.isInLink = true
+                    let destination = destination()
+                    let children = number(in: 0 ... 4) == 0 ? [.text(destination.isEmpty ? "e" : destination)] : inlines(depth: depth - 1, in: inner)
+                    result.append(.link(destination: destination, title: title(), children: children))
+                default:
+                    result.append(.image(source: destination(), title: title(), children: [.text(text(trimmed: false))]))
+            }
+        }
+        return result
+    }
+
+    private mutating func text(trimmed: Bool) -> String {
+        let pieces = [
+            "a", "b c", " d ", "*", "_", "~", "`", "|", "&", "&amp;", "&copy;", "\\", "!", "^", "https://a.co", "www.b.co", "c@d.co",
+            "1.", "-", "#", "中", "“", "(x)", "\u{A0}", "é.", "<", ">", "[x]", ":-", "=", "+ ", "    f", "\tg", "mailto:"
+        ]
+        let text = (0 ..< number(in: 1 ... 3)).map { _ in pick(pieces) }.joined()
+        guard trimmed else {
+            return text
+        }
+        let result = text.trimmingCharacters(in: .whitespaces)
+        return result.isEmpty ? "t" : result
+    }
+
+    private mutating func destination() -> String {
+        pick(["", "/a", "https://a.co", "b c", "/x?a&copy;=1", "<d>", "e(f", " g\\*h ", "mailto:a@b.co", "i\nj", "`k`|"])
+    }
+
+    private mutating func title() -> String? {
+        pick([nil, nil, "t", "\"q\"", "&copy; \\*", "u\n\nv", " w "])
     }
 
     private mutating func paragraph() -> MarkdownBlock {

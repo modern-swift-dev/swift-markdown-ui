@@ -620,7 +620,7 @@ extension MarkdownEditingEngine {
                 default: return [inline]
             }
             // GFM emphasis delimiters cannot open or close against whitespace.
-            let text = plainText(children)
+            let text = delimitedText(children)
             let leading = text.prefix(while: \.isWhitespace).utf16.count
             let trailing = text.reversed().prefix(while: \.isWhitespace).reduce(0) { $0 + String($1).utf16.count }
             guard leading < text.utf16.count,
@@ -836,6 +836,25 @@ private extension MarkdownEditingEngine {
                      let .strikethrough(children): plainText(children)
                 case let .link(_, _, children): plainText(children)
                 case .image: "\u{FFFC}"
+            }
+        }.joined()
+    }
+
+    /// The plain text with other characters in place of inlines that have delimiters of their own,
+    /// such as code, because spaces inside those don't touch the delimiters around them.
+    static func delimitedText(_ inlines: [MarkdownInline]) -> String {
+        inlines.map { inline in
+            switch inline {
+                case let .text(text): text
+                case .softBreak,
+                     .lineBreak: "\n"
+                case let .emphasis(children),
+                     let .strong(children),
+                     let .strikethrough(children): delimitedText(children)
+                case .code,
+                     .html,
+                     .link,
+                     .image: String(repeating: "\u{FFFC}", count: inlineLength(inline))
             }
         }.joined()
     }

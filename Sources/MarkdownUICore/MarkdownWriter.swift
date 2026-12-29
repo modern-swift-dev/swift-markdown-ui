@@ -105,10 +105,14 @@ private extension MarkdownWriter {
                 writeBlocks(block.contentBlocks, tight: false)
                 output.popPrefix(2)
             case CMARK_NODE_PARAGRAPH:
-                output.write(MarkdownInlineWriter.markdown(from: block, style: style, breaks: .lines))
+                output.write(MarkdownInlineWriter.markdown(from: block, style: style, lines: .multiple))
+            case CMARK_NODE_HEADING where block.isUnderlinedHeading:
+                output.write(MarkdownInlineWriter.markdown(from: block, style: style, lines: .singleExceptHTML))
+                output.endLine()
+                output.write(cmark_node_get_heading_level(block) == 1 ? "===" : "---")
             case CMARK_NODE_HEADING:
                 output.write(String(repeating: "#", count: Int(cmark_node_get_heading_level(block))) + " ")
-                output.write(MarkdownInlineWriter.markdown(from: block, style: style, breaks: .spaces))
+                output.write(MarkdownInlineWriter.markdown(from: block, style: style, lines: .single))
             case CMARK_NODE_THEMATIC_BREAK:
                 // In a list item, dashes could turn the text above into a heading, or join the
                 // item's own bullet; asterisks could join it too.
@@ -119,8 +123,8 @@ private extension MarkdownWriter {
             case CMARK_NODE_HTML_BLOCK:
                 let html = block.literal
                 // The width of a tab depends on its column, and four spaces would make this code.
-                let indent = html.prefix { $0 == " " || $0 == "\t" }
-                output.write(indent.contains("\t") ? " " + html.dropFirst(indent.count) : html)
+                let indent = html.utf8.prefix { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") }
+                output.write(indent.contains(UInt8(ascii: "\t")) ? " " + html[indent.endIndex...] : html[...])
             case CMarkExtensionNodeTypes.shared.table:
                 writeTable(block)
             default:
@@ -130,7 +134,7 @@ private extension MarkdownWriter {
 
     mutating func writeCodeBlock(_ block: CMarkNode) {
         let info = cmark_node_get_fence_info(block).map(String.init(cString:)) ?? ""
-        let line = info.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let line = info.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\u{B}\u{C}\r")).escaped("\\")
         let code = block.literal
         let character: Unicode.Scalar = line.utf8.contains(UInt8(ascii: "`")) ? "~" : "`"
         let fence = String(repeating: String(character), count: max(3, code.longestRun(of: UInt8(ascii: character)) + 1))
@@ -150,7 +154,7 @@ private extension MarkdownWriter {
             }
             output.write("|")
             for cell in row.childNodes {
-                let content = MarkdownInlineWriter.markdown(from: cell, style: style, breaks: .spaces)
+                let content = MarkdownInlineWriter.markdown(from: cell, style: style, lines: .single)
                 output.write(content.replacing("|", with: "\\|") + "|")
             }
             if index == 0 {
@@ -283,12 +287,15 @@ private extension MarkdownWriter {
             return true
         }
         switch nextType {
+            case CMARK_NODE_HEADING where !next.isUnderlinedHeading:
+                return false
             case CMARK_NODE_PARAGRAPH,
+                 CMARK_NODE_HEADING,
                  CMarkExtensionNodeTypes.shared.table:
                 switch previousType {
                     case CMARK_NODE_PARAGRAPH:
                         // A table's header row can follow the lines of a paragraph.
-                        return nextType == CMARK_NODE_PARAGRAPH
+                        return nextType != CMarkExtensionNodeTypes.shared.table
                     case CMARK_NODE_LIST:
                         // An empty list after a paragraph gets a space as its text.
                         let followsParagraph = index > 1 && cmark_node_get_type(blocks[index - 2]) == CMARK_NODE_PARAGRAPH
@@ -404,7 +411,14 @@ private extension CMarkNode {
 
     var startsWithText: Bool {
         let type = cmark_node_get_type(self)
-        return type == CMARK_NODE_PARAGRAPH || type == CMarkExtensionNodeTypes.shared.table
+        return type == CMARK_NODE_PARAGRAPH || type == CMarkExtensionNodeTypes.shared.table || isUnderlinedHeading
+    }
+
+    /// Whether this heading is written with a line below it, because its text takes more than one line.
+    var isUnderlinedHeading: Bool {
+        cmark_node_get_type(self) == CMARK_NODE_HEADING && cmark_node_get_heading_level(self) <= 2 && hasMultilineHTML
+            // HTML at the start of a line could be a block.
+            && cmark_node_first_child(self).map(cmark_node_get_type) != CMARK_NODE_HTML_INLINE
     }
 
     /// Whether a line of text right after this block would continue a paragraph in it.

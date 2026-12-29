@@ -44,7 +44,16 @@ public struct InlineContent: Equatable, InlineContentProtocol, Sendable {
     }
 
     init(_ components: [InlineContentProtocol]) {
-        self.init(inlines: components.map(\._inlineContent).flatMap(\.inlines))
+        var inlines: [InlineNode] = []
+        for inline in components.flatMap(\._inlineContent.inlines) {
+            // Markdown can't express two code spans without anything between them.
+            if case let .code(text) = inline, case let .code(previous)? = inlines.last {
+                inlines[inlines.count - 1] = .code(previous + text)
+            } else {
+                inlines.append(inline)
+            }
+        }
+        self.init(inlines: inlines)
     }
 
     init(_ text: String) {

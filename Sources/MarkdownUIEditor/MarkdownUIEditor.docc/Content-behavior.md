@@ -29,4 +29,9 @@ When punctuation would prevent a formatting delimiter from opening or closing,
 serialization uses numeric character references for adjacent text. This preserves
 the visible characters and formatting when the exported Markdown is parsed again.
 
+Text that would read as Markdown, such as pipes that look like a table or a bare
+web address, is escaped and stays text. In an e-mail address the at sign is escaped:
+`me\@example.com` is text, while `me@example.com` is a link. Spaces at the end of a
+paragraph, heading, or table cell aren't written.
+
 Plain-text paste inserts literal text. Asterisks and brackets in that payload remain visible characters. Carriage returns, CRLF pairs, and paragraph separators in plain text become newlines. A single newline becomes a soft line break, and a blank line starts a new paragraph, except inside code and HTML blocks, which keep the text as is. Markdown paste parses through ``MarkdownDocument/init(markdown:)`` and inserts the resulting semantic content. Serialization always goes through ``MarkdownDocument/markdown``.

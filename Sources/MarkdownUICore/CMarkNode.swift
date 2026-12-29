@@ -1,8 +1,9 @@
 package import cmark_gfm
+import Foundation
 
 package typealias CMarkNode = UnsafeMutablePointer<cmark_node>
 
-extension CMarkNode {
+package extension CMarkNode {
     var childNodes: some Sequence<CMarkNode> {
         sequence(state: cmark_node_first_child(self)) { next in
             defer { next = next.flatMap { cmark_node_next($0) } }
@@ -21,20 +22,68 @@ extension CMarkNode {
     var title: String {
         cmark_node_get_title(self).map(String.init(cString:)) ?? ""
     }
+}
 
-    /// Whether this inline shows anything. Line breaks and empty text don't on their own.
+/// Setters for text from outside the parser.
+///
+/// cmark reads C strings, which end at a NUL character. In Markdown source it replaces that
+/// character with U+FFFD, so these do too.
+package extension CMarkNode {
+    func setLiteral(_ literal: String) {
+        cmark_node_set_literal(self, literal.replacingNULCharacters)
+    }
+
+    func setURL(_ url: String) {
+        cmark_node_set_url(self, url.replacingNULCharacters)
+    }
+
+    func setTitle(_ title: String) {
+        cmark_node_set_title(self, title.replacingNULCharacters)
+    }
+
+    func setFenceInfo(_ info: String) {
+        cmark_node_set_fence_info(self, info.replacingNULCharacters)
+    }
+}
+
+// MARK: - Inline content
+
+extension CMarkNode {
+    /// Whether HTML in this node contains a line break.
+    var hasMultilineHTML: Bool {
+        cmark_node_get_type(self) == CMARK_NODE_HTML_INLINE
+            ? literal.utf8.contains(where: \.endsMarkdownLine)
+            : childNodes.contains(where: \.hasMultilineHTML)
+    }
+
+    /// Whether this inline shows anything. Line breaks and spaces don't on their own.
     var hasInlineContent: Bool {
         switch cmark_node_get_type(self) {
-            case CMARK_NODE_TEXT,
-                 CMARK_NODE_CODE,
+            case CMARK_NODE_TEXT:
+                hasLiteral { $0 != UInt8(ascii: " ") && $0 != UInt8(ascii: "\t") }
+            case CMARK_NODE_CODE,
                  CMARK_NODE_HTML_INLINE:
-                !literal.isEmpty
+                hasLiteral { _ in true }
             case CMARK_NODE_LINK,
                  CMARK_NODE_IMAGE:
                 true
             default:
                 childNodes.contains(where: \.hasInlineContent)
         }
+    }
+
+    /// Whether the literal has a byte that satisfies the predicate.
+    private func hasLiteral(where predicate: (UInt8) -> Bool) -> Bool {
+        guard var byte = cmark_node_get_literal(self) else {
+            return false
+        }
+        while byte.pointee != 0 {
+            if predicate(UInt8(bitPattern: byte.pointee)) {
+                return true
+            }
+            byte += 1
+        }
+        return false
     }
 }
 
@@ -47,8 +96,41 @@ extension String {
     }
 }
 
+// MARK: - Bytes
+
+// Markdown is defined by code points, but a `Character` can hold more than one: a pipe followed by
+// a combining mark isn't equal to a pipe. So everything that looks for syntax compares bytes.
+
+package extension String {
+    /// Whether this contains the pattern, byte for byte.
+    func containsBytes(of pattern: String) -> Bool {
+        var text = self
+        var pattern = pattern
+        return text.withUTF8 { text in
+            pattern.withUTF8 { memmem(text.baseAddress, text.count, $0.baseAddress, $0.count) != nil }
+        }
+    }
+
+    internal var replacingNULCharacters: String {
+        utf8.contains(0) ? replacing("\0", with: "\u{FFFD}") : self
+    }
+}
+
 extension UInt8 {
     var endsMarkdownLine: Bool {
         self == UInt8(ascii: "\n") || self == UInt8(ascii: "\r")
+    }
+
+    var isASCIIDigit: Bool {
+        (UInt8(ascii: "0") ... UInt8(ascii: "9")).contains(self)
+    }
+
+    var isASCIILetter: Bool {
+        // The case of a letter is a single bit.
+        (UInt8(ascii: "a") ... UInt8(ascii: "z")).contains(self | 0x20)
+    }
+
+    var isASCIIAlphanumeric: Bool {
+        isASCIILetter || isASCIIDigit
     }
 }

@@ -150,7 +150,7 @@ import XCTest
         )
 
         XCTAssertEqual(projection.string, "bold\n")
-        XCTAssertEqual(projection.source, "***bold***\n")
+        XCTAssertEqual(projection.source, "**_bold_**\n")
         let attributes = projection.attributedString.attributes(at: 1, effectiveRange: nil)
         XCTAssertTrue(try XCTUnwrap(attributes[.markdownEditorStrong] as? Bool))
         XCTAssertTrue(try XCTUnwrap(attributes[.markdownEditorEmphasis] as? Bool))

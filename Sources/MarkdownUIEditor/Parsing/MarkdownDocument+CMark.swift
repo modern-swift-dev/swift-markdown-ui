@@ -42,7 +42,6 @@ private enum CMarkDocument {
             cmark_node_append_child(root, child)
         }
 
-        root.protectEmphasisBoundaries()
         return MarkdownWriter.markdown(from: root, style: .init(hardBreak: .backslash, taskBulletIndent: 2))
     }
 }
@@ -127,7 +126,11 @@ private extension MarkdownInline {
     init?(cmarkNode node: CMarkNode) {
         switch node.type {
             case .text:
-                self = .text(node.literal ?? "")
+                // The autolink extension leaves empty text next to links.
+                guard let text = node.literal, !text.isEmpty else {
+                    return nil
+                }
+                self = .text(text)
             case .softBreak:
                 self = .softBreak
             case .lineBreak:
@@ -161,56 +164,6 @@ private extension MarkdownInline {
 }
 
 private extension CMarkNode {
-    /// cmark's renderer emits delimiters even when punctuation prevents them
-    /// from opening or closing. An entity in the adjacent text gives the source
-    /// a punctuation boundary without changing the decoded text or formatting.
-    func protectEmphasisBoundaries() {
-        for child in Array(children) {
-            child.protectEmphasisBoundaries()
-            guard [.emphasis, .strong, .strikethrough].contains(child.type) else {
-                continue
-            }
-            if let first = cmark_node_first_child(child), first.hasPunctuationBoundary(atStart: true),
-               let previous = cmark_node_previous(child), previous.type == .text {
-                previous.encodeBoundaryScalar(atStart: false)
-            }
-            if let last = cmark_node_last_child(child), last.hasPunctuationBoundary(atStart: false),
-               let next = cmark_node_next(child), next.type == .text {
-                next.encodeBoundaryScalar(atStart: true)
-            }
-        }
-    }
-
-    func hasPunctuationBoundary(atStart: Bool) -> Bool {
-        if type == .text, let literal,
-           let scalar = atStart ? literal.unicodeScalars.first : literal.unicodeScalars.last {
-            return cmark_utf8proc_is_punctuation(Int32(scalar.value)) != 0
-        }
-        // Code, links, HTML, and nested formatting begin and end with markup.
-        return ![.softBreak, .lineBreak].contains(type)
-    }
-
-    func encodeBoundaryScalar(atStart: Bool) {
-        guard let literal,
-              let scalar = atStart ? literal.unicodeScalars.first : literal.unicodeScalars.last else {
-            return
-        }
-        var scalars = literal.unicodeScalars
-        guard cmark_utf8proc_is_space(Int32(scalar.value)) == 0,
-              cmark_utf8proc_is_punctuation(Int32(scalar.value)) == 0,
-              let entity = Self.literalNode(CMARK_NODE_HTML_INLINE, content: "&#\(scalar.value);") else {
-            return
-        }
-        if atStart {
-            scalars.removeFirst()
-            cmark_node_insert_before(self, entity)
-        } else {
-            scalars.removeLast()
-            cmark_node_insert_after(self, entity)
-        }
-        cmark_node_set_literal(self, String(scalars))
-    }
-
     var type: CMarkNodeType {
         let type = cmark_node_get_type(self)
         switch type {
@@ -304,22 +257,21 @@ private extension CMarkNode {
                     return nil
                 }
                 if let info {
-                    cmark_node_set_fence_info(node, info)
+                    node.setFenceInfo(info)
                 }
-                cmark_node_set_literal(node, content)
+                node.setLiteral(content)
                 return node
             case let .html(content):
                 guard let node = cmark_node_new(CMARK_NODE_HTML_BLOCK) else {
                     return nil
                 }
-                cmark_node_set_literal(node, content)
+                node.setLiteral(content)
                 return node
             case let .paragraph(content):
                 guard let node = cmark_node_new(CMARK_NODE_PARAGRAPH) else {
                     return nil
                 }
-                let inlines = MarkdownEditingEngine.trimmingTrailingBreaks(MarkdownEditingEngine.normalized(content))
-                append(inlines.compactMap(make), to: node)
+                append(MarkdownEditingEngine.normalized(content).compactMap(make), to: node)
                 return node
             case let .heading(level, content):
                 guard let node = cmark_node_new(CMARK_NODE_HEADING) else {
@@ -417,18 +369,18 @@ private extension CMarkNode {
                 guard let node = containerNode(CMARK_NODE_LINK, children: children) else {
                     return nil
                 }
-                cmark_node_set_url(node, destination)
+                node.setURL(destination)
                 if let title {
-                    cmark_node_set_title(node, title)
+                    node.setTitle(title)
                 }
                 return node
             case let .image(source, title, children):
                 guard let node = containerNode(CMARK_NODE_IMAGE, children: children) else {
                     return nil
                 }
-                cmark_node_set_url(node, source)
+                node.setURL(source)
                 if let title {
-                    cmark_node_set_title(node, title)
+                    node.setTitle(title)
                 }
                 return node
         }
@@ -438,7 +390,7 @@ private extension CMarkNode {
         guard let node = cmark_node_new(type) else {
             return nil
         }
-        cmark_node_set_literal(node, content)
+        node.setLiteral(content)
         return node
     }
 

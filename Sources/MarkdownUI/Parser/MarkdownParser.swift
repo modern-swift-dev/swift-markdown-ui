@@ -224,7 +224,11 @@ private extension InlineNode {
     init?(unsafeNode: UnsafeNode) {
         switch unsafeNode.nodeType {
             case .text:
-                self = .text(unsafeNode.literal ?? "")
+                // The autolink extension leaves empty text next to links.
+                guard let text = unsafeNode.literal, !text.isEmpty else {
+                    return nil
+                }
+                self = .text(text)
             case .softBreak:
                 self = .softBreak
             case .lineBreak:
@@ -285,7 +289,7 @@ private extension UnsafeNode {
                         paragraph = nil
                     }
                     if let paragraph, let marker = cmark_node_new(CMARK_NODE_TEXT) {
-                        cmark_node_set_literal(marker, self.isTaskListItemChecked ? "[x] " : "[ ] ")
+                        marker.setLiteral(self.isTaskListItemChecked ? "[x] " : "[ ] ")
                         cmark_node_prepend_child(paragraph, marker)
                         cmark_node_set_syntax_extension(self, nil)
                     }
@@ -465,15 +469,15 @@ private extension UnsafeNode {
                     return nil
                 }
                 if let fenceInfo {
-                    cmark_node_set_fence_info(node, fenceInfo)
+                    node.setFenceInfo(fenceInfo)
                 }
-                cmark_node_set_literal(node, content)
+                node.setLiteral(content)
                 return node
             case let .htmlBlock(content):
                 guard let node = cmark_node_new(CMARK_NODE_HTML_BLOCK) else {
                     return nil
                 }
-                cmark_node_set_literal(node, content)
+                node.setLiteral(content)
                 return node
             case let .paragraph(content):
                 guard let node = cmark_node_new(CMARK_NODE_PARAGRAPH) else {
@@ -561,7 +565,7 @@ private extension UnsafeNode {
                 guard let node = cmark_node_new(CMARK_NODE_TEXT) else {
                     return nil
                 }
-                cmark_node_set_literal(node, content)
+                node.setLiteral(content)
                 return node
             case .softBreak:
                 return cmark_node_new(CMARK_NODE_SOFTBREAK)
@@ -571,13 +575,13 @@ private extension UnsafeNode {
                 guard let node = cmark_node_new(CMARK_NODE_CODE) else {
                     return nil
                 }
-                cmark_node_set_literal(node, content)
+                node.setLiteral(content)
                 return node
             case let .html(content):
                 guard let node = cmark_node_new(CMARK_NODE_HTML_INLINE) else {
                     return nil
                 }
-                cmark_node_set_literal(node, content)
+                node.setLiteral(content)
                 return node
             case let .emphasis(children):
                 guard let node = cmark_node_new(CMARK_NODE_EMPH) else {
@@ -604,16 +608,16 @@ private extension UnsafeNode {
                 guard let node = cmark_node_new(CMARK_NODE_LINK) else {
                     return nil
                 }
-                cmark_node_set_url(node, destination)
-                cmark_node_set_title(node, title)
+                node.setURL(destination)
+                node.setTitle(title)
                 children.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
                 return node
             case let .image(source, title, children):
                 guard let node = cmark_node_new(CMARK_NODE_IMAGE) else {
                     return nil
                 }
-                cmark_node_set_url(node, source)
-                cmark_node_set_title(node, title)
+                node.setURL(source)
+                node.setTitle(title)
                 children.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
                 return node
         }

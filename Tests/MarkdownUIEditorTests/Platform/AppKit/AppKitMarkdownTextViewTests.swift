@@ -754,6 +754,14 @@
             XCTAssertEqual(MarkdownDocument(markdown: emptied.document.markdown), emptied.document, emptied.document.markdown)
         }
 
+        func testHardBreakBeforeOnlyASpaceIsNotSavedAsABackslash() {
+            let (textView, _) = makeFocusedTextView("x")
+            textView.selectedRange = NSRange(location: 1, length: 0)
+            textView.editingSession.insertHardLineBreak()
+            textView.insertText(" ", replacementRange: textView.selectedRange)
+            XCTAssertEqual(MarkdownDocument(markdown: textView.document.markdown), MarkdownDocument(markdown: "x"), textView.document.markdown)
+        }
+
         private func makeFocusedTextView(_ markdown: String) -> (MarkdownTextView, NSWindow) {
             let textView = MarkdownTextView(usingTextLayoutManager: true)
             textView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)

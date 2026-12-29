@@ -17,11 +17,21 @@ package enum MarkdownCMark {
                 cmark_syntax_extension_free(cmark_get_default_mem_allocator(), taskListExtension)
             }
         }
+        let escapedAtSignExtension = EscapedAtSignExtension.make(for: markdown)
+        defer {
+            if let escapedAtSignExtension {
+                cmark_syntax_extension_free(cmark_get_default_mem_allocator(), escapedAtSignExtension)
+            }
+        }
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else {
             return nil
         }
         defer { cmark_parser_free(parser) }
 
+        if let escapedAtSignExtension {
+            // It must see the text before the autolink extension does.
+            cmark_parser_attach_syntax_extension(parser, escapedAtSignExtension)
+        }
         for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
             if let syntaxExtension = name == "tasklist" ? taskListExtension : cmark_find_syntax_extension(name) {
                 cmark_parser_attach_syntax_extension(parser, syntaxExtension)
@@ -33,6 +43,9 @@ package enum MarkdownCMark {
             return nil
         }
         defer { cmark_node_free(document) }
+        if escapedAtSignExtension != nil {
+            EscapedAtSignExtension.restoreEscapedAtSigns(in: document)
+        }
         limitNesting(in: document)
         return try body(document)
     }
@@ -99,6 +112,75 @@ package enum MarkdownCMark {
                 true
             default:
                 false
+        }
+    }
+}
+
+/// Keeps e-mail addresses whose at sign is escaped, like `me\@example.com`, from becoming links.
+///
+/// cmark looks for e-mail addresses in the finished text, which no longer has the backslashes. So
+/// this extension puts a placeholder in place of the escaped at signs until that search is done.
+private enum EscapedAtSignExtension {
+    private static let atSign: Unicode.Scalar = "@"
+    private static let unescaped: Unicode.Scalar = "\u{1}"
+    private static let escaped: Unicode.Scalar = "\u{2}"
+
+    /// Creates the extension if the Markdown needs it.
+    static func make(for markdown: String) -> UnsafeMutablePointer<cmark_syntax_extension>? {
+        guard markdown.containsBytes(of: "\\@"), !markdown.unicodeScalars.contains(where: { $0 == unescaped || $0 == escaped }),
+              let syntaxExtension = cmark_syntax_extension_new("markdown-escaped-at-sign") else {
+            return nil
+        }
+        let characters = cmark_llist_append(
+            cmark_get_default_mem_allocator(), nil, UnsafeMutableRawPointer(bitPattern: UInt(atSign.value))
+        )
+        cmark_syntax_extension_set_special_inline_chars(syntaxExtension, characters)
+        // cmark handles backslashes itself, so this never sees an escaped at sign.
+        cmark_syntax_extension_set_match_inline_func(syntaxExtension) { _, _, _, character, inlineParser in
+            guard Unicode.Scalar(character) == EscapedAtSignExtension.atSign, let node = cmark_node_new(CMARK_NODE_TEXT) else {
+                return nil
+            }
+            cmark_node_set_literal(node, String(EscapedAtSignExtension.unescaped))
+            cmark_inline_parser_advance_offset(inlineParser)
+            return node
+        }
+        cmark_syntax_extension_set_postprocess_func(syntaxExtension) { _, _, document in
+            if let document {
+                EscapedAtSignExtension.replaceText(in: document) { scalar in
+                    switch scalar {
+                        case EscapedAtSignExtension.atSign: EscapedAtSignExtension.escaped
+                        case EscapedAtSignExtension.unescaped: EscapedAtSignExtension.atSign
+                        default: scalar
+                    }
+                }
+            }
+            return nil
+        }
+        return syntaxExtension
+    }
+
+    static func restoreEscapedAtSigns(in document: UnsafeMutablePointer<cmark_node>) {
+        replaceText(in: document) { $0 == escaped ? atSign : $0 }
+    }
+
+    private static func replaceText(
+        in document: UnsafeMutablePointer<cmark_node>,
+        with replacement: (Unicode.Scalar) -> Unicode.Scalar
+    ) {
+        guard let iterator = cmark_iter_new(document) else {
+            return
+        }
+        defer { cmark_iter_free(iterator) }
+        while cmark_iter_next(iterator) != CMARK_EVENT_DONE {
+            guard let node = cmark_iter_get_node(iterator), cmark_node_get_type(node) == CMARK_NODE_TEXT else {
+                continue
+            }
+            let text = node.literal
+            var replaced = String.UnicodeScalarView()
+            replaced.append(contentsOf: text.unicodeScalars.lazy.map(replacement))
+            if String(replaced) != text {
+                cmark_node_set_literal(node, String(replaced))
+            }
         }
     }
 }
