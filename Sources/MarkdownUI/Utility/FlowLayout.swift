@@ -4,6 +4,11 @@ import SwiftUI
     let horizontalSpacing: CGFloat
     let verticalSpacing: CGFloat
 
+    /// Whether an item starts a new row, even if the current one has space for it.
+    struct StartsRow: LayoutValueKey {
+        static let defaultValue = false
+    }
+
     struct Cache {
         struct Key: Equatable {
             let proposal: ProposedViewSize
@@ -93,17 +98,13 @@ import SwiftUI
         var currentRow = Row()
 
         for (index, view) in zip(subviews.indices, subviews) {
-            // propose the remainder of the width for low prioriy views, otherwise the full width
-            // this way we can use a spacer view for hard line breaks
-            let proposedWidth =
-                view.priority < 0 ? proposal.width.map { $0 - currentRow.size.width } : proposal.width
             let item = Item(
                 index: index,
-                size: view.sizeThatFits(.init(width: proposedWidth, height: nil))
+                size: view.sizeThatFits(.init(width: proposal.width, height: nil))
             )
 
             if currentRow.size.width > 0,
-               currentRow.size.width + item.size.width > (proposal.width ?? .infinity) {
+               view[StartsRow.self] || currentRow.size.width + item.size.width > (proposal.width ?? .infinity) {
                 // Remove the spacing for the last item
                 currentRow.size.width -= self.horizontalSpacing
                 rows.append(currentRow)

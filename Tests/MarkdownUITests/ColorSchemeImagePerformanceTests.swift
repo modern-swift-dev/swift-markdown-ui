@@ -37,7 +37,7 @@ final class ColorSchemeImagePerformanceTests: XCTestCase {
             .image(source: "image.png#gh-dark-mode-only", children: [.text("dark")])
         ]))
         XCTAssertEqual(parsed, constructed)
-        XCTAssertEqual(parsed.blocks(matching: .light), [.paragraph(content: [])])
+        XCTAssertEqual(parsed.blocks(matching: .light), [])
     }
 
     func testMatchingConditionalImagesReuseTopLevelStorage() {
@@ -60,11 +60,11 @@ final class ColorSchemeImagePerformanceTests: XCTestCase {
         ])])
         let filtered = content.blocks(matching: .light)
         guard case let .blockquote(children) = try XCTUnwrap(filtered.first),
-              case let .blockquote(retainedChildren) = children[1],
+              case let .blockquote(retainedChildren) = children.first,
               case let .paragraph(retainedInlines) = retainedChildren[0] else {
             return XCTFail("Expected the nested sibling to remain unchanged")
         }
-        XCTAssertEqual(children[0], .paragraph(content: []))
+        XCTAssertEqual(children.count, 1, "The paragraph that only had a hidden image is removed")
         assertSharedStorage(unchangedChildren, retainedChildren)
         assertSharedStorage(unchangedInlines, retainedInlines)
     }
@@ -101,6 +101,16 @@ final class ColorSchemeImagePerformanceTests: XCTestCase {
         ]
         for scheme in [ColorScheme.light, .dark] {
             let expected = nodes.rewrite { (inline: InlineNode) -> [InlineNode] in
+                switch inline {
+                    case .emphasis([]),
+                         .link(_, _, []),
+                         .strikethrough([]),
+                         .strong([]):
+                        // Nothing is left of a container whose images are all hidden.
+                        return []
+                    default:
+                        break
+                }
                 guard case let .image(source, _, _) = inline,
                       let fragment = URL(string: source)?.fragment?.lowercased() else {
                     return [inline]

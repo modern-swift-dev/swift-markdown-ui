@@ -7,7 +7,8 @@ import SwiftUI
 public protocol InlineImageProvider: Sendable {
     /// Returns an image for the given URL.
     ///
-    /// ``MarkdownView`` calls this method to load images within a line of text.
+    /// ``MarkdownView`` calls this method to load images within a line of text. It scales an image down if
+    /// it is wider than the space for the line.
     ///
     /// - Parameters:
     ///   - url: The URL of the image to display.

@@ -12,7 +12,7 @@ import XCTest
     }
 
     /// Renders a paragraph made only of the given Markdown images.
-    private func render(_ markdown: String, width: CGFloat) throws -> CGImage {
+    private func render(_ markdown: String, width: CGFloat?) throws -> CGImage {
         try RenderedImage.render(
             MarkdownView(markdown)
                 .markdownImageProvider(SizedSwatchImageProvider())
@@ -79,6 +79,56 @@ import XCTest
         XCTAssertEqual(column.filter { $0 == .pureRed }.count, 20)
     }
 
+    func testAHardBreakAfterAnImageThatFillsTheRowAddsNoIndentOrEmptyRow() throws {
+        for (width, height) in [(180, 20), (190, 20), (200, 20), (400, 10)] {
+            let image = try render("![a](\(width)x20)\\\n![b](30x20)", width: 200)
+            XCTAssertEqual(
+                RenderedImage.size(of: image), CGSize(width: min(width, 200), height: height + Self.spacing + 20), "\(width)"
+            )
+            XCTAssertEqual(try RenderedImage.pixel(in: image, x: 0, y: height + Self.spacing + 10), .pureRed, "\(width)")
+            XCTAssertEqual(try RenderedImage.pixel(in: image, x: 31, y: height + Self.spacing + 10), .clear, "\(width)")
+        }
+        let wide = try render("![a](400x20)\\\n![b](400x20)", width: 200)
+        XCTAssertEqual(RenderedImage.size(of: wide), CGSize(width: 200, height: 10 + Self.spacing + 10))
+    }
+
+    func testAHardBreakStartsANewRowWhenNoWidthIsProposed() throws {
+        let image = try render("![a](30x20)\\\n![b](20x10)", width: nil)
+        XCTAssertEqual(RenderedImage.size(of: image), CGSize(width: 30, height: 20 + Self.spacing + 10))
+        XCTAssertEqual(try RenderedImage.pixel(in: image, x: 0, y: 20 + Self.spacing + 5), .pureRed)
+    }
+
+    func testHardBreaksAroundAHiddenImageAddNoEmptyRow() throws {
+        let image = try render("![a](30x20)\\\n![b](30x20#gh-dark-mode-only)\\\n![c](30x20)", width: 200)
+        XCTAssertEqual(RenderedImage.size(of: image), CGSize(width: 30, height: 20 + Self.spacing + 20))
+    }
+
+    func testALinkedLightAndDarkPairLooksLikeASingleLinkedImage() throws {
+        let single = try render("[![logo](600x40)](https://example.com)", width: 200)
+        XCTAssertEqual(RenderedImage.size(of: single).width, 200)
+        for separator in ["\n", "\\\n"] {
+            let pair = try render(
+                "[![logo](600x40#gh-light-mode-only)](https://example.com)\(separator)[![logo](500x90#gh-dark-mode-only)](https://example.com)",
+                width: 200
+            )
+            XCTAssertEqual(RenderedImage.size(of: pair), RenderedImage.size(of: single))
+            XCTAssertTrue(try RenderedImage.bytes(of: pair) == RenderedImage.bytes(of: single))
+        }
+    }
+
+    func testAParagraphWhoseOnlyImagesAreHiddenTakesNoSpace() throws {
+        let expected = try render("Before\n\nAfter", width: 200)
+        for hidden in [
+            "![d](60x40#gh-dark-mode-only)",
+            "[![d](60x40#gh-dark-mode-only)](https://example.com)",
+            "![d](60x40#gh-dark-mode-only)\n**![e](60x40#gh-dark-mode-only)**",
+            "![d](60x40#gh-dark-mode-only) ![e](60x40#gh-dark-mode-only)"
+        ] {
+            let image = try render("Before\n\n\(hidden)\n\nAfter", width: 200)
+            XCTAssertEqual(RenderedImage.size(of: image), RenderedImage.size(of: expected), hidden)
+        }
+    }
+
     func testLinkedImagesAreIncludedInTheFlow() throws {
         let image = try render("![a](15x10)\n[![b](25x10)](https://example.com)", width: 400)
         XCTAssertEqual(RenderedImage.size(of: image).height, 10)
@@ -88,9 +138,12 @@ import XCTest
 }
 
 private struct SizedSwatchImageProvider: ImageProvider {
-    /// Images are named `<width>x<height>` and render as red rectangles of that size.
+    /// Images are named `<width>x<height>` and render as red rectangles of that size, scaled
+    /// down to the available width.
     func makeImage(url: URL?) -> some View {
         let parts = url?.lastPathComponent.split(separator: "x").compactMap { Double($0) } ?? []
-        return Color.pureRed.frame(width: parts.first ?? 1, height: parts.last ?? 1)
+        return ResizeToFit {
+            Color.pureRed.frame(minWidth: 0, idealWidth: parts.first ?? 1, minHeight: 0, idealHeight: parts.last ?? 1)
+        }
     }
 }

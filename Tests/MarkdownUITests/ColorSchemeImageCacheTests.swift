@@ -66,9 +66,7 @@ import XCTest
             .paragraph(content: [.text("plain")]),
             .paragraph(content: [.image(source: "dark.png#gh-dark-mode-only", children: [])])
         ])
-        XCTAssertEqual(cache.blocks(for: content, matching: .light), [
-            .paragraph(content: [.text("plain")]), .paragraph(content: [])
-        ])
+        XCTAssertEqual(cache.blocks(for: content, matching: .light), [.paragraph(content: [.text("plain")])])
         _ = cache.blocks(for: content, matching: .light)
         XCTAssertEqual(calls, 1)
     }

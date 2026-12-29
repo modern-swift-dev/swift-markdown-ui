@@ -10,25 +10,43 @@ actor InlineImageLoader {
         let resolution: DefaultInlineImageProvider.Resolution
     }
 
-    /// A decoded bitmap and the scale that keeps its natural layout size.
-    ///
-    /// Bitmaps decoded below their requested size have a scale below 1, so an `Image` created
-    /// with it measures the same as one created from the full-size bitmap with a scale of 1.
+    /// A decoded bitmap and its layout size.
     struct Decoded: Sendable {
         let image: CGImage
-        let scale: CGFloat
+        /// Larger than the bitmap if it was decoded below its requested size. The proportions can differ too,
+        /// because a bitmap is at least one pixel high.
+        let size: CGSize
+
+        /// - Parameter size: The layout size, or `nil` for one point per pixel.
+        init(image: CGImage, size: CGSize? = nil) {
+            self.image = image
+            self.size = size ?? CGSize(width: image.width, height: image.height)
+        }
+
+        /// The scale that gives the bitmap's longest side its layout size.
+        var scale: CGFloat {
+            CGFloat(max(image.width, image.height)) / max(size.width, size.height)
+        }
+
+        /// Whether the bitmap shows the image in clearly different proportions. Its sides are whole pixels, which
+        /// makes no visible difference unless the image is very thin.
+        var isDistorted: Bool {
+            let ratio = CGFloat(image.width) * size.height / (CGFloat(image.height) * size.width)
+            return !(0.9 ... 1.1).contains(ratio)
+        }
     }
 
     struct Resource: Sendable {
         let image: CGImage
-        var scale: CGFloat = 1
+        /// The layout size, or `nil` for one point per pixel.
+        var size: CGSize?
         /// Reuse without contacting the server until this date.
         let expiration: Date?
         /// Reuse after a successful conditional request once the resource is stale.
         var validators: ImageHTTP.Validators?
 
         var decoded: Decoded {
-            Decoded(image: image, scale: scale)
+            Decoded(image: image, size: size)
         }
     }
 
@@ -284,7 +302,7 @@ actor InlineImageLoader {
                         await self.releaseDecodeSlot()
                         let resource = try decoded.get()
                         image = .loaded(Resource(
-                            image: resource.image, scale: resource.scale, expiration: expiration, validators: validators
+                            image: resource.image, size: resource.size, expiration: expiration, validators: validators
                         ))
                     }
                     try Task.checkCancellation()
@@ -593,8 +611,12 @@ actor InlineImageLoader {
         guard let image else {
             throw URLError(.cannotDecodeContentData)
         }
-        let scale = CGFloat(max(image.width, image.height)) / CGFloat(layoutLongestSide)
-        return Decoded(image: image, scale: decodedLongestSide == layoutLongestSide ? 1 : scale)
+        guard decodedLongestSide < layoutLongestSide else {
+            return Decoded(image: image)
+        }
+        let layoutScale = CGFloat(layoutLongestSide) / CGFloat(longestSide)
+        let size = CGSize(width: CGFloat(width) * layoutScale, height: CGFloat(height) * layoutScale)
+        return Decoded(image: image, size: orientation.swapsAxes ? CGSize(width: size.height, height: size.width) : size)
     }
 
     private static func thumbnail(_ source: CGImageSource, maximumPixelDimension: Int) -> CGImage? {
@@ -604,6 +626,23 @@ actor InlineImageLoader {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maximumPixelDimension
         ] as CFDictionary)
+    }
+}
+
+private extension CGImagePropertyOrientation {
+    var swapsAxes: Bool {
+        switch self {
+            case .left,
+                 .leftMirrored,
+                 .right,
+                 .rightMirrored:
+                true
+            case .down,
+                 .downMirrored,
+                 .up,
+                 .upMirrored:
+                false
+        }
     }
 }
 

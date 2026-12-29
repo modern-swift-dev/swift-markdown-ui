@@ -22,6 +22,6 @@ extension InlineText {
                 loads.cancel()
             }
         }
-        return loads.images
+        return loads.images.mapValues(\.image)
     }
 }

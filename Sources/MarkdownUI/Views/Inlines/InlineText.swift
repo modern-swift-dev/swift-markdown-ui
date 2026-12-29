@@ -32,19 +32,13 @@ struct InlineText: View {
         let loadID = self.currentImageLoadID
         let images = self.imageLoads?.images ?? [:]
         return TextStyleAttributesReader { attributes in
-            self.inlines.renderText(
-                baseURL: self.baseURL,
-                textStyles: .init(
-                    code: self.theme.code,
-                    emphasis: self.theme.emphasis,
-                    strong: self.theme.strong,
-                    strikethrough: self.theme.strikethrough,
-                    link: self.theme.link
-                ),
-                images: images,
-                softBreakMode: self.softBreakMode,
-                attributes: attributes
-            )
+            if self.imageData.isEmpty {
+                self.text(images: [:], attributes: attributes)
+            } else {
+                InlineImageFitting(images: images) { images in
+                    self.text(images: images, attributes: attributes)
+                }
+            }
         }
         .modifier(InlineImageLinksOverlay(isEnabled: self.hasLinkedImages))
         .task(id: loadID) {
@@ -64,6 +58,22 @@ struct InlineText: View {
         .onDisappear {
             self.imageLoads?.cancel()
         }
+    }
+
+    private func text(images: [RawImageData: Image], attributes: AttributeContainer) -> Text {
+        self.inlines.renderText(
+            baseURL: self.baseURL,
+            textStyles: .init(
+                code: self.theme.code,
+                emphasis: self.theme.emphasis,
+                strong: self.theme.strong,
+                strikethrough: self.theme.strikethrough,
+                link: self.theme.link
+            ),
+            images: images,
+            softBreakMode: self.softBreakMode,
+            attributes: attributes
+        )
     }
 
     private var currentImageLoadID: ImageLoadID {
@@ -98,6 +108,8 @@ private struct InlineImageLinksOverlay: ViewModifier {
         if self.isEnabled {
             content.overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                 InlineImageLinks(layouts: layouts)
+                    // Text layouts use left-to-right coordinates in both layout directions.
+                    .environment(\.layoutDirection, .leftToRight)
             }
         } else {
             content

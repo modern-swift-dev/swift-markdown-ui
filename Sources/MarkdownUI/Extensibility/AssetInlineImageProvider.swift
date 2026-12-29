@@ -41,18 +41,42 @@ public struct AssetInlineImageProvider: InlineImageProvider {
 
     /// Throws when the bundle has no image with the resource name, so the image's alt text is shown.
     public func image(with url: URL, label: String) async throws -> Image {
-        let name = self.name(url)
-        guard Self.hasImage(named: name, in: self.bundle) else {
+        guard let image = await Self.image(named: self.name(url), in: self.bundle, label: label) else {
             throw URLError(.fileDoesNotExist)
         }
-        return .init(name, bundle: self.bundle, label: Text(label))
+        return image
     }
 
-    private static func hasImage(named name: String, in bundle: Bundle?) -> Bool {
+    @MainActor private static func image(named name: String, in bundle: Bundle?, label: String) -> Image? {
         #if canImport(UIKit)
-            UIImage(named: name, in: bundle, with: nil) != nil
+            let resource = UIImage(named: name, in: bundle, with: nil)
         #elseif canImport(AppKit)
-            (bundle ?? .main).image(forResource: name) != nil
+            let resource = (bundle ?? .main).image(forResource: name)
+        #endif
+        guard let resource else {
+            return nil
+        }
+        let image = Image(name, bundle: bundle, label: Text(label))
+        // SwiftUI finds images by name only in asset catalogs; others are empty.
+        return image.naturalSize == .zero ? resource.image(label: label) : image
+    }
+}
+
+private extension PlatformImage {
+    /// An image for running text. `Image(uiImage:)` and `Image(nsImage:)` have no label.
+    @MainActor func image(label: String) -> Image {
+        guard let bitmap = self.uprightBitmap else {
+            return Image(platformImage: self).resized(to: self.size, label: label)
+        }
+        return Image(bitmap, scale: CGFloat(bitmap.width) / self.size.width, label: Text(label))
+    }
+
+    /// `nil` for a vector image, or one that needs to be rotated.
+    private var uprightBitmap: CGImage? {
+        #if canImport(UIKit)
+            self.imageOrientation == .up ? self.cgImage : nil
+        #elseif canImport(AppKit)
+            self.representations.compactMap { $0 as? NSBitmapImageRep }.max { $0.pixelsWide < $1.pixelsWide }?.cgImage
         #endif
     }
 }

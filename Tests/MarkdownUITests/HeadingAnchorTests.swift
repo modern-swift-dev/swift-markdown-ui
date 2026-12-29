@@ -98,7 +98,7 @@ private extension [BlockNode] {
         func testFragmentLinkScrollsToItsHeadingInsideAScrollView() async throws {
             let opened = OpenedURLs()
             let probe = OpenURLProbe()
-            let host = self.host(ScrollView { self.markdown(probe) }, opened: opened)
+            let host = try self.host(ScrollView { self.markdown(probe) }, opened: opened)
             defer { host.window?.close() }
             try await Task.sleep(for: .milliseconds(50))
             let scrollView = try XCTUnwrap(host.firstSubview(of: NSScrollView.self))
@@ -121,7 +121,7 @@ private extension [BlockNode] {
             ] {
                 let opened = OpenedURLs()
                 let probe = OpenURLProbe()
-                let host = self.host(ScrollView { self.markdown(probe, baseURL: baseURL) }, opened: opened)
+                let host = try self.host(ScrollView { self.markdown(probe, baseURL: baseURL) }, opened: opened)
                 defer { host.window?.close() }
                 try await Task.sleep(for: .milliseconds(50))
                 let scrollView = try XCTUnwrap(host.firstSubview(of: NSScrollView.self))
@@ -139,7 +139,7 @@ private extension [BlockNode] {
             for link in ["https://other.site/#hello-world", "https://example.com/other/#hello-world", "other.md#hello-world", "#missing", "https://example.com/docs/#missing"] {
                 let opened = OpenedURLs()
                 let probe = OpenURLProbe()
-                let host = self.host(ScrollView { self.markdown(probe, baseURL: baseURL) }, opened: opened)
+                let host = try self.host(ScrollView { self.markdown(probe, baseURL: baseURL) }, opened: opened)
                 defer { host.window?.close() }
                 try await Task.sleep(for: .milliseconds(50))
                 let scrollView = try XCTUnwrap(host.firstSubview(of: NSScrollView.self))
@@ -156,7 +156,7 @@ private extension [BlockNode] {
         func testAbsoluteLinkToTheCurrentPageGoesToTheOpenURLActionWithoutABaseURL() async throws {
             let opened = OpenedURLs()
             let probe = OpenURLProbe()
-            let host = self.host(ScrollView { self.markdown(probe) }, opened: opened)
+            let host = try self.host(ScrollView { self.markdown(probe) }, opened: opened)
             defer { host.window?.close() }
             try await Task.sleep(for: .milliseconds(50))
             let url = try XCTUnwrap(URL(string: "https://example.com/docs/#hello-world"))
@@ -169,7 +169,7 @@ private extension [BlockNode] {
         func testUnmatchedFragmentLinkGoesToTheOpenURLAction() async throws {
             let opened = OpenedURLs()
             let probe = OpenURLProbe()
-            let host = self.host(ScrollView { self.markdown(probe) }, opened: opened)
+            let host = try self.host(ScrollView { self.markdown(probe) }, opened: opened)
             defer { host.window?.close() }
             try await Task.sleep(for: .milliseconds(50))
 
@@ -181,7 +181,7 @@ private extension [BlockNode] {
         func testFragmentLinkOutsideAScrollViewGoesToTheOpenURLAction() async throws {
             let opened = OpenedURLs()
             let probe = OpenURLProbe()
-            let host = self.host(VStack { self.markdown(probe) }, opened: opened)
+            let host = try self.host(VStack { self.markdown(probe) }, opened: opened)
             defer { host.window?.close() }
             try await Task.sleep(for: .milliseconds(50))
 
@@ -197,27 +197,10 @@ private extension [BlockNode] {
                 }
         }
 
-        private func host(_ view: some View, opened: OpenedURLs) -> NSView {
-            let hosted = NSHostingView(
-                rootView: view
-                    .frame(width: 300, height: 200)
-                    .environment(\.openURL, OpenURLAction { url in
-                        opened.urls.append(url)
-                        return .handled
-                    })
-            )
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = hosted
-            // Scroll views apply programmatic scrolling only while their window is on screen.
-            window.orderFront(nil)
-            hosted.layoutSubtreeIfNeeded()
-            return hosted
+        private func host(_ view: some View, opened: OpenedURLs) throws -> NSView {
+            let window = HostedView.show(view.environment(\.openURL, opened.action), width: 300, height: 200)
+            return try XCTUnwrap(window.contentView)
         }
-    }
-
-    @MainActor private final class OpenedURLs {
-        var urls: [URL] = []
     }
 
     @MainActor private final class OpenURLProbe {

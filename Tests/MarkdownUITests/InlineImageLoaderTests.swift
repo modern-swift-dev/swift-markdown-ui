@@ -3,6 +3,7 @@ import ImageIO
 @testable import MarkdownUI
 import MarkdownUICore
 import os
+import SwiftUI
 import XCTest
 
 @MainActor final class InlineImageLoaderTests: XCTestCase {
@@ -339,6 +340,23 @@ import XCTest
         ].map { InlineImageProviderContext(provider: $0).id }
         for (index, id) in ids.enumerated() {
             XCTAssertEqual(ids.firstIndex(of: id), index, "Each resolution needs its own identity")
+        }
+    }
+
+    @MainActor func testDownsamplingAThinImagePreservesItsLayoutSize() async throws {
+        for height in [1, 3] {
+            let data = NSMutableData()
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, try makeImage(width: 5000, height: height), nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+            let decoded = try InlineImageLoader.decode(data as Data, resolution: .downsampled(maximumPixelDimension: 2048))
+            XCTAssertEqual(decoded.image.width, 2048)
+            XCTAssertEqual(decoded.size, CGSize(width: 5000, height: height))
+
+            let url = try XCTUnwrap(URL(string: "data:image/png;base64,\((data as Data).base64EncodedString())"))
+            let inline = try await DefaultInlineImageProvider().image(with: url, label: "divider")
+            XCTAssertEqual(inline.naturalSize, CGSize(width: 5000, height: height))
         }
     }
 

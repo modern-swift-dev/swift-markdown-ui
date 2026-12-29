@@ -2,6 +2,25 @@ internal import MarkdownUICore
 import os
 import SwiftUI
 
+/// An inline image, measured once when it has loaded.
+struct LoadedInlineImage {
+    let image: Image
+    let size: CGSize
+
+    @MainActor init(_ image: Image) {
+        self.image = image
+        self.size = image.naturalSize
+    }
+
+    /// The image, scaled down if it is wider than `width`.
+    func fitting(_ width: CGFloat, label: String) -> Image {
+        guard self.size.width > width else {
+            return self.image
+        }
+        return self.image.resized(to: CGSize(width: width, height: self.size.height * width / self.size.width), label: label)
+    }
+}
+
 /// Loads a paragraph's inline images, and shows each one as soon as it is loaded.
 ///
 /// Loads continue while the paragraph changes, so an image added to streamed text is the only one requested.
@@ -18,7 +37,7 @@ import SwiftUI
         var task: Task<Void, Never>?
     }
 
-    private(set) var images: [RawImageData: Image] = [:]
+    private(set) var images: [RawImageData: LoadedInlineImage] = [:]
     /// The images that are loading or waiting to load.
     @ObservationIgnored private var loads: [RawImageData: Load] = [:]
     /// Images that failed to load. They are requested again once the policy allows another image, or the
@@ -116,7 +135,7 @@ import SwiftUI
         loads[image] = nil
         queue.remove(image)
         if let loaded {
-            images[image] = loaded
+            images[image] = LoadedInlineImage(loaded)
         } else {
             failedImages.insert(image)
         }

@@ -10,9 +10,10 @@ extension MarkdownContent {
             return self.blocks
         }
         var result = self.blocks
-        for index in indices {
+        // In reverse, so removing a block doesn't move the ones that are still to be filtered.
+        for index in indices.reversed() {
             if let changed = self.blocks[index].filteringImagesIfChanged(matching: colorScheme) {
-                result[index] = changed
+                result.replaceSubrange(index ... index, with: changed)
             }
         }
         return result
@@ -62,44 +63,45 @@ extension Sequence<BlockNode> {
 }
 
 private extension BlockNode {
-    /// `nil` means the original node and all its array storage can be retained.
-    func filteringImagesIfChanged(matching colorScheme: ColorScheme) -> BlockNode? {
+    /// `nil` means the original node and all its array storage can be retained. The result is empty if the
+    /// node was a paragraph that has nothing left to show.
+    func filteringImagesIfChanged(matching colorScheme: ColorScheme) -> [BlockNode]? {
         switch self {
             case let .blockquote(children):
                 children.updatingChangedElements {
                     $0.filteringImagesIfChanged(matching: colorScheme)
-                }.map { .blockquote(children: $0) }
+                }.map { [.blockquote(children: $0)] }
             case let .bulletedList(isTight, items):
                 items.updatingChangedElements { item in
                     item.children.updatingChangedElements {
                         $0.filteringImagesIfChanged(matching: colorScheme)
-                    }.map { RawListItem(children: $0, isCompleted: item.isCompleted) }
-                }.map { .bulletedList(isTight: isTight, items: $0) }
+                    }.map { [RawListItem(children: $0, isCompleted: item.isCompleted)] }
+                }.map { [.bulletedList(isTight: isTight, items: $0)] }
             case let .numberedList(isTight, start, items):
                 items.updatingChangedElements { item in
                     item.children.updatingChangedElements {
                         $0.filteringImagesIfChanged(matching: colorScheme)
-                    }.map { RawListItem(children: $0, isCompleted: item.isCompleted) }
-                }.map { .numberedList(isTight: isTight, start: start, items: $0) }
+                    }.map { [RawListItem(children: $0, isCompleted: item.isCompleted)] }
+                }.map { [.numberedList(isTight: isTight, start: start, items: $0)] }
             case let .taskList(isTight, items):
                 items.updatingChangedElements { item in
                     item.children.updatingChangedElements {
                         $0.filteringImagesIfChanged(matching: colorScheme)
-                    }.map { RawTaskListItem(isCompleted: item.isCompleted, children: $0) }
-                }.map { .taskList(isTight: isTight, items: $0) }
+                    }.map { [RawTaskListItem(isCompleted: item.isCompleted, children: $0)] }
+                }.map { [.taskList(isTight: isTight, items: $0)] }
             case let .paragraph(content):
                 content.filteringImagesIfChanged(matching: colorScheme)
-                    .map { .paragraph(content: $0) }
+                    .map { $0.allSatisfy(\.isSpace) ? [] : [.paragraph(content: $0)] }
             case let .heading(level, content, identifier):
                 content.filteringImagesIfChanged(matching: colorScheme)
-                    .map { .heading(level: level, content: $0, identifier: identifier) }
+                    .map { [.heading(level: level, content: $0, identifier: identifier)] }
             case let .table(columnAlignments, rows):
                 rows.updatingChangedElements { row in
                     row.cells.updatingChangedElements { cell in
                         cell.content.filteringImagesIfChanged(matching: colorScheme)
-                            .map { RawTableCell(content: $0) }
-                    }.map { RawTableRow(cells: $0) }
-                }.map { .table(columnAlignments: columnAlignments, rows: $0) }
+                            .map { [RawTableCell(content: $0)] }
+                    }.map { [RawTableRow(cells: $0)] }
+                }.map { [.table(columnAlignments: columnAlignments, rows: $0)] }
             case .codeBlock,
                  .htmlBlock,
                  .thematicBreak:
@@ -109,46 +111,64 @@ private extension BlockNode {
 }
 
 private extension Array {
-    /// Copy only when a descendant supplies a replacement. `nil` denotes no changes.
-    func updatingChangedElements(_ transform: (Element) -> Element?) -> Self? {
-        var result = self
-        var changed = false
+    /// Copy only when a descendant supplies a replacement, which is empty to remove the element.
+    /// `nil` denotes no changes.
+    func updatingChangedElements(_ transform: (Element) -> [Element]?) -> Self? {
+        var result: Self?
         for index in self.indices {
             if let replacement = transform(self[index]) {
-                result[index] = replacement
-                changed = true
+                if result == nil {
+                    result = Array(self[..<index])
+                }
+                result?.append(contentsOf: replacement)
+            } else {
+                result?.append(self[index])
             }
         }
-        return changed ? result : nil
+        return result
     }
 }
 
 private extension [InlineNode] {
     func filteringImagesIfChanged(matching colorScheme: ColorScheme) -> Self? {
-        var result: Self?
-        for index in self.indices {
-            let inline = self[index]
+        self.updatingChangedElements { inline in
             if case let .image(source, _, _) = inline,
                source.contains("#"),
                let url = URL(string: source),
                !url.matchesColorScheme(colorScheme) {
-                if result == nil {
-                    result = Array(self[..<index])
-                }
-                continue
+                return []
             }
-            if let children = inline.children.filteringImagesIfChanged(matching: colorScheme) {
+            return inline.children.filteringImagesIfChanged(matching: colorScheme).map { children in
+                if children.isEmpty, !inline.isImage {
+                    return []
+                }
                 var replacement = inline
                 replacement.children = children
-                if result == nil {
-                    result = Array(self[..<index])
-                }
-                result?.append(replacement)
-            } else {
-                result?.append(inline)
+                return [replacement]
             }
         }
-        return result
+    }
+}
+
+private extension InlineNode {
+    var isImage: Bool {
+        if case .image = self {
+            return true
+        }
+        return false
+    }
+
+    /// Whether the node only separates other nodes.
+    var isSpace: Bool {
+        switch self {
+            case .softBreak,
+                 .lineBreak:
+                true
+            case let .text(text):
+                text.allSatisfy(\.isWhitespace)
+            default:
+                false
+        }
     }
 }
 

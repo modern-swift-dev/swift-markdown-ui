@@ -85,6 +85,7 @@ struct DefaultImageView: View {
                 ResizeToFit {
                     // ImageView supplies the occurrence's accessibility label and link.
                     Image(image.image, scale: image.scale, label: Text("")).resizable()
+                        .frame(idealWidth: image.size.width, idealHeight: image.size.height)
                 }
             case let .failed(key) where key == self.key:
                 self.failurePlaceholder

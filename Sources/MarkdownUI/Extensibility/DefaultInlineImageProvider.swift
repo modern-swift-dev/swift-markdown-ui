@@ -54,7 +54,9 @@ public struct DefaultInlineImageProvider: InlineImageProvider {
         ))
         try Task.checkCancellation()
         // Labels belong to occurrences, not cached backing images.
-        return Image(decoded.image, scale: decoded.scale, label: Text(label))
+        let image = Image(decoded.image, scale: decoded.scale, label: Text(label))
+        // SwiftUI draws a resized image at its natural size first, which is too large for a photo.
+        return decoded.isDistorted ? image.resized(to: decoded.size, label: label) : image
     }
 }
 

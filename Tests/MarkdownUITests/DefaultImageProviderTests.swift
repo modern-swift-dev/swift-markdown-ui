@@ -83,13 +83,22 @@
             let loader = InlineImageLoader(load: { _ in
                 let decoded = try InlineImageLoader.decode(data, resolution: .original, maximumPixelCount: 800)
                 XCTAssertEqual(decoded.image.width, 40)
-                return .init(image: decoded.image, scale: decoded.scale, expiration: nil)
+                return .init(image: decoded.image, size: decoded.size, expiration: nil)
             })
             let url = try XCTUnwrap(URL(string: "https://example.com/large"))
             let host = NSHostingView(rootView: DefaultImageView(url: url, loader: loader))
             let window = makeWindow(host)
             defer { window.contentView = nil }
             try await wait { host.fittingSize == CGSize(width: 80, height: 40) }
+        }
+
+        func testAThinImageKeepsItsHeightWhenDownsampled() async throws {
+            let data = try BlockImageProbe.encodedImage(width: 5000, height: 1)
+            let url = try XCTUnwrap(URL(string: "data:image/png;base64,\(data.base64EncodedString())"))
+            let host = NSHostingView(rootView: DefaultImageView(url: url, loader: InlineImageLoader()))
+            let window = makeWindow(host)
+            defer { window.contentView = nil }
+            try await wait { host.fittingSize == CGSize(width: 5000, height: 1) }
         }
 
         func testReappearingKeepsLoadedImageWithoutReloading() async throws {
@@ -171,9 +180,9 @@
             self.data = try Self.encodedImage()
         }
 
-        static func encodedImage() throws -> Data {
+        static func encodedImage(width: Int = 80, height: Int = 40) throws -> Data {
             let context = try XCTUnwrap(CGContext(
-                data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             ))
             let image = try XCTUnwrap(context.makeImage())
@@ -197,7 +206,7 @@
             let decoded = try InlineImageLoader.decode(self.data, resolution: key.resolution)
             return .init(
                 image: decoded.image,
-                scale: decoded.scale,
+                size: decoded.size,
                 expiration: self.expiration.map { Date().addingTimeInterval($0) }
             )
         }
