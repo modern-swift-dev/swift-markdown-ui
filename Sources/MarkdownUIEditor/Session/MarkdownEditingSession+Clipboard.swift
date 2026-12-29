@@ -81,14 +81,14 @@ import Foundation
             let after = MarkdownAttributedInlineDecoder.decode(bridge.markdownTextStorage.attributedSubstring(from: NSRange(location: afterStart, length: lastEnd - afterStart)))
             var blocks = fragment.blocks
             if !before.isEmpty {
-                if let content = inlineContent(of: blocks[0]) {
+                if let content = MarkdownEditingEngine.inlineContent(of: blocks[0]) {
                     blocks[0] = replacingInlineContent(of: blocks[0], with: before + content)
                 } else {
                     blocks.insert(.paragraph(before), at: 0)
                 }
             }
             let insertedCaretOffset: Int
-            if let content = inlineContent(of: blocks[blocks.count - 1]) {
+            if let content = MarkdownEditingEngine.inlineContent(of: blocks[blocks.count - 1]) {
                 insertedCaretOffset = plainTextLength(content)
                 blocks[blocks.count - 1] = replacingInlineContent(of: blocks[blocks.count - 1], with: content + after)
             } else {

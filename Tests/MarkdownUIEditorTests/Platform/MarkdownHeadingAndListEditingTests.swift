@@ -1,0 +1,269 @@
+#if os(macOS) || os(iOS) || os(visionOS)
+    @testable import MarkdownUIEditor
+    import XCTest
+
+    /// Deleting lines, Return, Tab and Shift-Tab around headings and list items.
+    @MainActor final class MarkdownHeadingAndListEditingTests: XCTestCase {
+        func testDeletingALineKeepsTheNextLinesStyle() {
+            let empty = [MarkdownBlock.paragraph([])]
+            let code = MarkdownBlock.codeBlock(info: nil, content: "xyz\n")
+            let cases: [(name: String, blocks: [MarkdownBlock], selection: NSRange, expected: String)] = [
+                ("empty paragraph before a heading", empty + blocks("## Title"), NSRange(location: 1, length: 0), "## Title"),
+                ("empty paragraph before a list", empty + blocks("- [x] a\n- [ ] b"), NSRange(location: 1, length: 0), "- [x] a\n- [ ] b"),
+                ("empty paragraph before an item with children", empty + blocks("- b\n  - c"), NSRange(location: 1, length: 0), "- b\n  - c"),
+                ("heading line", blocks("# Title\n\nbody"), NSRange(location: 0, length: 6), "body"),
+                ("checked task", blocks("- [x] a\n- [ ] b"), NSRange(location: 0, length: 2), "- [ ] b"),
+                ("several lines", blocks("# Title\n\nbody\n\n1. a\n2. b"), NSRange(location: 0, length: 11), "1. a\n2. b"),
+                ("start of the next line", blocks("text\n\n## Title"), NSRange(location: 0, length: 7), "## tle"),
+                ("item before one with children", blocks("- a\n- b\n  - c"), NSRange(location: 0, length: 2), "- b\n  - c"),
+                ("item with children", blocks("- a\n  - [x] b\n    - c\n  - d\n- e"), NSRange(location: 0, length: 2), "- [x] b\n  - c\n- d\n- e"),
+                ("item with children and text after them", blocks("- a\n\n  - x\n  - y\n\n  tail\n- b"), NSRange(location: 0, length: 2), "- x\n\n- y\n\n  tail\n\n- b"),
+                ("item up to a nested one", blocks("- a\n- b\n  - c"), NSRange(location: 0, length: 4), "- c"),
+                ("first paragraph of an item", blocks("- a\n\n  a2\n- b"), NSRange(location: 0, length: 2), "- a2\n\n- b"),
+                ("code before a list", [code] + blocks("- [x] b\n- [ ] c"), NSRange(location: 0, length: 5), "- [x] b\n- [ ] c"),
+                ("line before code", blocks("p") + [code], NSRange(location: 0, length: 2), "```\nxyz\n```"),
+                ("empty last item", blocks("a") + blocks("- "), NSRange(location: 0, length: 2), "- ")
+            ]
+            for (name, blocks, selection, expected) in cases {
+                let editor = MarkdownTextView.editing("", in: self)
+                editor.document = MarkdownDocument(blocks: blocks)
+                editor.selectedRange = selection
+
+                editor.pressBackspace()
+
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), name)
+                XCTAssertEqual(editor.selectedRange, NSRange(location: 0, length: 0), name)
+                editor.assertProjectsDocument(name)
+            }
+        }
+
+        func testDeletingAnItemBeforeACodeBlockKeepsTheCodeOutOfTheList() {
+            let editor = MarkdownTextView.editing("- a\n- p\n\n```\nxyz\n```", in: self)
+            editor.selectedRange = NSRange(location: 2, length: 2)
+
+            editor.pressBackspace()
+
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "- a\n\n```\nxyz\n```"))
+            editor.assertProjectsDocument("item before code")
+        }
+
+        /// Without text or a line break left, the last line doesn't survive, so its style goes too.
+        func testDeletingAllTextLeavesAParagraph() {
+            let cases: [(source: String, length: Int?, expected: String)] = [
+                ("intro\n\n- [x] a", nil, "z"),
+                ("intro\n\n# T", nil, "z"),
+                ("intro\n\n# T\n\nafter", 7, "z\n\nafter"),
+                ("intro\n\n- a\n  - x", 7, "z\n\n- x")
+            ]
+            for (source, length, expected) in cases {
+                // Select All includes the last line break, while a drag to the end of the text doesn't.
+                let text = MarkdownTextView.editing(source, in: self).projectedText.utf16.count
+                for length in length.map({ [$0] }) ?? [text, text - 1] {
+                    let editor = MarkdownTextView.editing(source, in: self)
+                    editor.selectedRange = NSRange(location: 0, length: length)
+
+                    editor.pressBackspace()
+                    editor.type("z")
+
+                    XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), "\(source) \(length)")
+                }
+            }
+        }
+
+        func testPastingAListIntoAnItemKeepsItsItemsAsSiblings() {
+            for (marker, first, second) in [("-", "-", "-"), ("1.", "1.", "2.")] {
+                let list = blocks("\(first) x\n\(second) y\n\(second) z")[0]
+                let cases: [(name: String, item: String, range: NSRange, after: String)] = [
+                    ("empty item", "", NSRange(location: 2, length: 0), "!"),
+                    ("start of an item", "bc", NSRange(location: 2, length: 0), "!bc"),
+                    ("whole text of an item", "bc", NSRange(location: 2, length: 2), "!")
+                ]
+                for (name, item, range, after) in cases {
+                    let editor = MarkdownTextView.editing("\(marker) a\n\(second) \(item)", in: self)
+                    editor.selectedRange = range
+
+                    XCTAssertTrue(editor.editingSession.paste(MarkdownClipboardPayload(
+                        markdown: MarkdownDocument(blocks: [list]).markdown, plainText: nil
+                    )), name)
+                    editor.type("!")
+
+                    guard case let .list(outer)? = editor.document.blocks.first else {
+                        return XCTFail("Expected a list")
+                    }
+                    XCTAssertEqual(outer.items.map(\.blocks), [
+                        [.paragraph([.text("a")])], [list, .paragraph([.text(after)])]
+                    ], "\(name) \(marker)")
+                    XCTAssertEqual(editor.projectedText, "a\nx\ny\nz\n\(after)\n", "\(name) \(marker)")
+                }
+            }
+        }
+
+        func testForwardDeleteInAnEmptyParagraphKeepsTheNextLinesStyle() {
+            let editor = MarkdownTextView.editing("", in: self)
+            editor.document = MarkdownDocument(blocks: [.paragraph([])] + blocks("## Title"))
+            editor.selectedRange = NSRange(location: 0, length: 0)
+
+            editor.pressForwardDelete()
+
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "## Title"))
+        }
+
+        /// The children of an item move with its text, instead of staying in an item without text.
+        func testJoiningAnItemWithChildrenLeavesNoEmptyBullet() {
+            let cases: [(source: String, selection: NSRange, expected: String)] = [
+                ("text\n\n- b\n  - c", NSRange(location: 5, length: 0), "textb\n\n- c"),
+                ("text\n\n- b\n  - c\n\nd", NSRange(location: 3, length: 3), "tex\n\n- c\n\nd"),
+                ("- a\n- b\n  - c", NSRange(location: 2, length: 0), "- ab\n  - c"),
+                ("- alpha\n- b\n  - cde\n    - f\n  - g", NSRange(location: 2, length: 7), "- alde\n  - f\n  - g")
+            ]
+            for (source, selection, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = selection
+
+                editor.pressBackspace()
+
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+                editor.assertProjectsDocument(source)
+            }
+        }
+
+        func testReturnAtTheStartOfAHeadingMovesTheHeadingDown() {
+            let title = MarkdownBlock.heading(level: .one, content: [.text("Title")])
+            let empty = MarkdownBlock.paragraph([])
+            let cases: [(source: String, expected: [MarkdownBlock])] = [
+                ("# Title", [empty, title]),
+                ("> # Title", [.blockquote([empty, title])]),
+                ("- # Title", [.list(MarkdownList(kind: .unordered, isTight: true, items: [
+                    MarkdownListItem(blocks: [empty]), MarkdownListItem(blocks: [title])
+                ]))])
+            ]
+            for (source, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = NSRange(location: 0, length: 0)
+
+                editor.pressReturn()
+
+                XCTAssertEqual(editor.document.blocks, expected, source)
+                XCTAssertEqual(editor.selectedRange, NSRange(location: 1, length: 0), source)
+                editor.assertProjectsDocument(source)
+            }
+        }
+
+        func testReturnInAHeadingInAListItemKeepsTheHeading() {
+            for (caret, expected) in [(5, "- # Title\n- \n- b"), (3, "- # Tit\n- le\n- b")] {
+                let editor = MarkdownTextView.editing("- # Title\n- b", in: self)
+                editor.selectedRange = NSRange(location: caret, length: 0)
+
+                editor.pressReturn()
+
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected))
+                XCTAssertEqual(editor.selectedRange, NSRange(location: caret + 1, length: 0))
+            }
+        }
+
+        func testReturnOverASelectionReplacesItAndKeepsBothLines() {
+            let cases: [(source: String, selection: NSRange, expected: String)] = [
+                ("- alpha\n- beta", NSRange(location: 2, length: 7), "- al\n- a"),
+                ("- alpha\n- x\n- [x] beta\n  - c", NSRange(location: 2, length: 9), "- al\n- [x] a\n  - c"),
+                ("- alpha\n\nbeta", NSRange(location: 2, length: 7), "- al\n\na"),
+                ("text\n\n## Title", NSRange(location: 2, length: 5), "te\n\n## tle"),
+                ("- bcd\n- e", NSRange(location: 0, length: 3), "-\n-\n- e")
+            ]
+            for (source, selection, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = selection
+
+                editor.pressReturn()
+
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+                XCTAssertEqual(editor.selectedRange, NSRange(location: selection.location + 1, length: 0), source)
+                editor.assertProjectsDocument(source)
+            }
+        }
+
+        func testReturnOverANestedItemsWholeTextReplacesIt() {
+            let editor = MarkdownTextView.editing("- a\n  - bcd", in: self)
+            editor.selectedRange = NSRange(location: 2, length: 3)
+
+            editor.pressReturn()
+
+            let empty = MarkdownListItem(blocks: [.paragraph([])])
+            XCTAssertEqual(editor.document.blocks, [.list(MarkdownList(kind: .unordered, isTight: true, items: [
+                MarkdownListItem(blocks: [
+                    .paragraph([.text("a")]), .list(MarkdownList(kind: .unordered, isTight: true, items: [empty, empty]))
+                ])
+            ]))])
+            XCTAssertEqual(editor.selectedRange, NSRange(location: 3, length: 0))
+        }
+
+        /// Two paragraphs in a tight item would read back as one.
+        func testAnItemWithTwoParagraphsReadsBackTheSame() {
+            let joined = blocks("- a") + blocks("- b\n\n  b2")
+            let cases: [(name: String, blocks: [MarkdownBlock], caret: Int, edit: (MarkdownTextView) -> Void)] = [
+                ("indent", blocks("- a\n  - x\n\n- b\n\n  b2"), 4, { $0.perform(.indent) }),
+                ("outdent", blocks("- a\n  - x\n\n    x2\n- b"), 2, { $0.perform(.outdent) }),
+                ("join", joined, 2, { $0.pressBackspace() }),
+                ("heading off", blocks("- # a\n  bc"), 0, { $0.perform(.convertBlock(.heading(.one))) }),
+                ("heading off in a quoted list", blocks("> - # a\n>   bc"), 0, { $0.perform(.convertBlock(.paragraph)) }),
+                ("rule", blocks("- a\n- b"), 0, { $0.perform(.insertThematicBreak) }),
+                ("paragraph after a quote", blocks("- a\n  > q\n  # h"), 4, { $0.perform(.convertBlock(.paragraph)) })
+            ]
+            for (name, blocks, caret, edit) in cases {
+                let editor = MarkdownTextView.editing("", in: self)
+                editor.document = MarkdownDocument(blocks: blocks)
+                editor.selectedRange = NSRange(location: caret, length: 0)
+
+                edit(editor)
+
+                XCTAssertNotEqual(editor.document.blocks, blocks, name)
+                XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown), editor.document, name)
+                editor.assertProjectsDocument(name)
+            }
+
+            // A list that already reads back the same stays tight, here and elsewhere in the document.
+            let tight = MarkdownTextView.editing("- # a\n  bc\n- d\n\ne", in: self)
+            tight.selectedRange = NSRange(location: 5, length: 0)
+            tight.perform(.convertBlock(.heading(.two)))
+            XCTAssertEqual(tight.document, MarkdownDocument(markdown: "- # a\n  bc\n- ## d\n\ne"))
+            tight.selectedRange = NSRange(location: 7, length: 0)
+            tight.perform(.convertBlock(.heading(.two)))
+            XCTAssertEqual(tight.document, MarkdownDocument(markdown: "- # a\n  bc\n- ## d\n\n## e"))
+
+            // Return in the second paragraph, and in a heading before one.
+            for (caret, expected) in [(3, "- # a\n\n  b\n\n  c"), (1, "- # a\n- x\n\n  bc")] {
+                let editor = MarkdownTextView.editing("- # a\n  bc", in: self)
+                editor.selectedRange = NSRange(location: caret, length: 0)
+
+                editor.pressReturn()
+                if caret == 1 {
+                    editor.type("x")
+                }
+
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected))
+                XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown), editor.document)
+            }
+        }
+
+        func testOutdentKeepsTheOrderOfTheTextAroundTheItem() {
+            let cases: [(source: String, caret: Int, expected: String)] = [
+                ("- a\n\n  - x\n\n  tail\n- b", 2, "- a\n\n- x\n\n  tail\n\n- b"),
+                ("- a\n\n  - x\n  - y\n\n  tail\n- b", 2, "- a\n\n- x\n\n  - y\n\n  tail\n\n- b")
+            ]
+            for (source, caret, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                let text = editor.projectedText
+                editor.selectedRange = NSRange(location: caret, length: 0)
+
+                editor.perform(.outdent)
+
+                XCTAssertEqual(editor.projectedText, text, source)
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+                XCTAssertEqual(editor.selectedRange, NSRange(location: caret, length: 0), source)
+            }
+        }
+
+        private func blocks(_ markdown: String) -> [MarkdownBlock] {
+            MarkdownDocument(markdown: markdown).blocks
+        }
+    }
+#endif

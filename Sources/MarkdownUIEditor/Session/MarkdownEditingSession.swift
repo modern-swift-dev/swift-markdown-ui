@@ -224,12 +224,6 @@ internal import MarkdownUICore
             if replacement == "\n", unit.kind != .codeBlock, handleReturn(in: unit, replacing: range) {
                 return false
             }
-            if replacement.isEmpty,
-               range.length == 1,
-               range.location == unit.projectionRange.upperBound - 1,
-               handleBackwardBoundaryDeletion(after: unit) {
-                return false
-            }
             if range.location == projection.index.projectionUTF16Length, range.length == 0 {
                 let end = NSRange(location: max(0, range.location - 1), length: 0)
                 return !replaceProjectedRange(end, with: attributedInsertion(replacement))

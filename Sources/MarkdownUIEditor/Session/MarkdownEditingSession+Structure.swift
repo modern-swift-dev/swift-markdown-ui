@@ -38,22 +38,17 @@ import Foundation
                 bridge.markdownTextStorage.attributedSubstring(from: afterRange)
             )
 
-            if handleListReturn(path: unit.path, before: before, after: after) {
+            if handleListReturn(path: unit.path, before: before, after: after, replacesText: range.length > 0) {
                 return true
             }
             if handleBlockquoteReturn(path: unit.path, before: before, after: after) {
                 return true
             }
-            guard let current = leafBlock(at: unit.path), let logical = logicalPath(for: unit.path) else {
+            guard let current = leafBlock(at: unit.path), let logical = logicalPath(for: unit.path),
+                  let lines = MarkdownEditingEngine.split(current, before: before, after: after) else {
                 return false
             }
-            let first: MarkdownBlock
-            switch current {
-                case .paragraph: first = .paragraph(before)
-                case let .heading(level, _): first = .heading(level: level, content: before)
-                default: return false
-            }
-            let replacement = rewritingDocument([unit.path: [first, .paragraph(after)]])
+            let replacement = rewritingDocument([unit.path: [lines.first, lines.second]])
             applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: siblingPath(logical, offset: 1)))
             return true
         }
@@ -61,7 +56,8 @@ import Foundation
         func handleListReturn(
             path: EditorNodePath,
             before: [MarkdownInline],
-            after: [MarkdownInline]
+            after: [MarkdownInline],
+            replacesText: Bool
         ) -> Bool {
             guard path.components.count >= 3,
                   case let .listItem(itemIndex) = path.components[path.components.count - 2],
@@ -74,7 +70,7 @@ import Foundation
                   let logicalList = logicalPath(for: listPath) else {
                 return false
             }
-            if before.isEmpty, after.isEmpty, list.items[itemIndex].blocks.count == 1 {
+            if before.isEmpty, after.isEmpty, !replacesText, list.items[itemIndex].blocks.count == 1 {
                 if case .listItemBlock = logicalList {
                     let result = MarkdownEditingEngine.apply(.outdent, to: document, selection: MarkdownLogicalSelection(path: .listItemBlock(list: logicalList, item: itemIndex, block: 0)))
                     if result.document != document {
@@ -103,18 +99,18 @@ import Foundation
                 applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: siblingPath(logicalList, offset: paragraphOffset)))
                 return true
             }
+            guard let lines = MarkdownEditingEngine.split(list.items[itemIndex].blocks[0], before: before, after: after) else {
+                return false
+            }
             let remaining = Array(list.items[itemIndex].blocks.dropFirst())
-            list.items[itemIndex].blocks = [.paragraph(before)]
+            list.items[itemIndex].blocks = [lines.first]
             var taskState: MarkdownTaskState? = list.items[itemIndex].taskState == nil ? nil : .unchecked
             if before.isEmpty {
                 // Return at the start adds an empty item above; the check stays with the text.
                 swap(&taskState, &list.items[itemIndex].taskState)
             }
-            list.items.insert(MarkdownListItem(taskState: taskState, blocks: [.paragraph(after)] + remaining), at: itemIndex + 1)
-            guard let replacement = replacingBlock(at: listPath, with: .list(list)) else {
-                return false
-            }
-            applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: .listItemBlock(list: logicalList, item: itemIndex + 1, block: 0)))
+            list.items.insert(MarkdownListItem(taskState: taskState, blocks: [lines.second] + remaining), at: itemIndex + 1)
+            applyStructuralReplacement(rewritingDocument([listPath: [.list(list)]]), selection: MarkdownLogicalSelection(path: .listItemBlock(list: logicalList, item: itemIndex + 1, block: 0)))
             return true
         }
 
@@ -133,134 +129,16 @@ import Foundation
             }
             let quotePath = EditorNodePath(Array(path.components.dropLast()))
             guard case var .blockquote(children)? = blockAtPath(quotePath), children.indices.contains(childIndex),
-                  let logicalQuote = logicalPath(for: quotePath) else {
+                  let logicalQuote = logicalPath(for: quotePath),
+                  let lines = MarkdownEditingEngine.split(children[childIndex], before: before, after: after) else {
                 return false
             }
-            let first: MarkdownBlock
-            switch children[childIndex] {
-                case .paragraph: first = .paragraph(before)
-                case let .heading(level, _): first = .heading(level: level, content: before)
-                default: return false
-            }
-            children.replaceSubrange(childIndex ... childIndex, with: [first, .paragraph(after)])
+            children.replaceSubrange(childIndex ... childIndex, with: [lines.first, lines.second])
             guard let replacement = replacingBlock(at: quotePath, with: .blockquote(children)) else {
                 return false
             }
             applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: .blockquote(parent: logicalQuote, child: childIndex + 1)))
             return true
-        }
-
-        func handleBackwardBoundaryDeletion(after unit: ProjectionUnit) -> Bool {
-            guard let next = projection.index.unit(after: unit.path) else {
-                return false
-            }
-            if handleTopLevelJoin(first: unit.path, second: next.path) {
-                return true
-            }
-            if handleListToTopLevelJoin(first: unit.path, second: next.path) {
-                return true
-            }
-            return handleListItemJoin(first: unit.path, second: next.path)
-        }
-
-        func handleTopLevelJoin(first: EditorNodePath, second: EditorNodePath) -> Bool {
-            guard first.components.count == 1,
-                  second.components.count == 1,
-                  case let .block(firstIndex) = first.components[0],
-                  case let .block(secondIndex) = second.components[0],
-                  secondIndex == firstIndex + 1,
-                  document.blocks.indices.contains(secondIndex),
-                  let firstContent = inlineContent(of: document.blocks[firstIndex]),
-                  let secondContent = inlineContent(of: document.blocks[secondIndex]) else {
-                return false
-            }
-            let joined: MarkdownBlock = switch document.blocks[firstIndex] {
-                case let .heading(level, _): .heading(level: level, content: firstContent + secondContent)
-                default: .paragraph(firstContent + secondContent)
-            }
-            var replacement = document
-            replacement.blocks.replaceSubrange(firstIndex ... secondIndex, with: [joined])
-            applyStructuralReplacement(
-                replacement,
-                selection: MarkdownLogicalSelection(
-                    path: .block(firstIndex),
-                    utf16Offset: plainTextLength(firstContent)
-                )
-            )
-            return true
-        }
-
-        func handleListToTopLevelJoin(first: EditorNodePath, second: EditorNodePath) -> Bool {
-            guard first.components.count == 3,
-                  second.components.count == 1,
-                  case let .block(firstBlockIndex) = first.components[0],
-                  case let .block(secondBlockIndex) = second.components[0],
-                  secondBlockIndex == firstBlockIndex + 1,
-                  case let .listItem(itemIndex) = first.components[1],
-                  case let .itemBlock(itemBlockIndex) = first.components[2],
-                  document.blocks.indices.contains(secondBlockIndex),
-                  case var .list(list) = document.blocks[firstBlockIndex],
-                  itemIndex == list.items.indices.last,
-                  itemBlockIndex == list.items[itemIndex].blocks.indices.last,
-                  let firstContent = inlineContent(of: list.items[itemIndex].blocks[itemBlockIndex]),
-                  let secondContent = inlineContent(of: document.blocks[secondBlockIndex]) else {
-                return false
-            }
-            let caretOffset = plainTextLength(firstContent)
-            let joined: MarkdownBlock = switch list.items[itemIndex].blocks[itemBlockIndex] {
-                case let .heading(level, _): .heading(level: level, content: firstContent + secondContent)
-                default: .paragraph(firstContent + secondContent)
-            }
-            list.items[itemIndex].blocks[itemBlockIndex] = joined
-            var replacement = document
-            replacement.blocks[firstBlockIndex] = .list(list)
-            replacement.blocks.remove(at: secondBlockIndex)
-            applyStructuralReplacement(
-                replacement,
-                selection: MarkdownLogicalSelection(
-                    path: .listItemBlock(
-                        list: .block(firstBlockIndex),
-                        item: itemIndex,
-                        block: itemBlockIndex
-                    ),
-                    utf16Offset: caretOffset
-                )
-            )
-            return true
-        }
-
-        func handleListItemJoin(first: EditorNodePath, second: EditorNodePath) -> Bool {
-            guard first.components.count >= 3, second.components.count == first.components.count,
-                  Array(first.components.dropLast(2)) == Array(second.components.dropLast(2)),
-                  case let .listItem(firstItem) = first.components[first.components.count - 2],
-                  case let .listItem(secondItem) = second.components[second.components.count - 2],
-                  secondItem == firstItem + 1,
-                  case .itemBlock(0) = first.components.last, case .itemBlock(0) = second.components.last else {
-                return false
-            }
-            let listPath = EditorNodePath(Array(first.components.dropLast(2)))
-            guard case var .list(list)? = blockAtPath(listPath), list.items.indices.contains(secondItem),
-                  case let .paragraph(firstContent) = list.items[firstItem].blocks.first,
-                  case let .paragraph(secondContent) = list.items[secondItem].blocks.first,
-                  let logicalList = logicalPath(for: listPath) else {
-                return false
-            }
-            list.items[firstItem].blocks[0] = .paragraph(firstContent + secondContent)
-            list.items[firstItem].blocks.append(contentsOf: list.items[secondItem].blocks.dropFirst())
-            list.items.remove(at: secondItem)
-            guard let replacement = replacingBlock(at: listPath, with: .list(list)) else {
-                return false
-            }
-            applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: .listItemBlock(list: logicalList, item: firstItem, block: 0), utf16Offset: plainTextLength(firstContent)))
-            return true
-        }
-
-        func inlineContent(of block: MarkdownBlock) -> [MarkdownInline]? {
-            switch block {
-                case let .paragraph(content),
-                     let .heading(_, content): content
-                default: nil
-            }
         }
 
         func plainTextLength(_ inlines: [MarkdownInline]) -> Int {
@@ -434,7 +312,7 @@ import Foundation
             guard let last = blocks.last, let block = leafBlock(at: unit.path), let logical = logicalPath(for: unit.path) else {
                 return false
             }
-            let selection = if let content = inlineContent(of: last) {
+            let selection = if let content = MarkdownEditingEngine.inlineContent(of: last) {
                 MarkdownLogicalSelection(path: siblingPath(logical, offset: blocks.count - 1), utf16Offset: plainTextLength(content))
             } else {
                 MarkdownLogicalSelection(path: siblingPath(logical, offset: blocks.count))
@@ -475,6 +353,18 @@ import Foundation
             let joined = NSMutableAttributedString(attributedString: before)
             joined.append(insertion)
             joined.append(after)
+            // The last line survives with its text, or with its line break when the range ends at its start.
+            let keepsLastLine = after.length > 0 || NSMaxRange(range) == lastStart
+            if first.path != last.path, before.length == 0, insertion.length == 0, keepsLastLine, !last.kind.isAtomic,
+               let lastBlock = leafBlock(at: last.path), let kept = replacingRichContent(in: lastBlock, with: after) {
+                // No text of the first line is left, so the last line stays as it is.
+                var replacements = Dictionary(uniqueKeysWithValues: units.map { ($0.path, [MarkdownBlock]()) })
+                replacements[last.path] = [kept]
+                applyStructuralReplacement(rewritingDocument(replacements)) {
+                    NSRange(location: firstStart, length: 0)
+                }
+                return true
+            }
             if first.path != last.path, first.kind == .codeBlock || last.kind == .codeBlock,
                let lastBlock = leafBlock(at: last.path), let logical = logicalPath(for: first.path) {
                 // A code block's text never merges with a neighbouring block's text.
@@ -499,17 +389,26 @@ import Foundation
                 )
                 return true
             }
+            if insertion.string == "\n", first.path == last.path,
+               handleReturn(in: first, replacing: NSRange(location: beforeEnd, length: afterStart - beforeEnd)) {
+                return true
+            }
             if insertion.string == "\n", first.kind != .codeBlock {
                 let leading = MarkdownAttributedInlineDecoder.decode(before)
                 let trailing = MarkdownAttributedInlineDecoder.decode(after)
-                let firstReplacement = replacingInlineContent(of: firstBlock, with: leading)
-                let leadingBlock = inlineContent(of: firstReplacement) == nil ? MarkdownBlock.paragraph(leading) : firstReplacement
+                // Each line stays where it is, so a list item stays an item. A heading stays one while it has text.
+                let isBlank = leading.isEmpty && !trailing.isEmpty
+                let leadingBlock = isBlank || MarkdownEditingEngine.inlineContent(of: firstBlock) == nil
+                    ? MarkdownBlock.paragraph(leading) : replacingInlineContent(of: firstBlock, with: leading)
+                let trailingBlock = leafBlock(at: last.path).flatMap { block in
+                    trailing.isEmpty || MarkdownEditingEngine.inlineContent(of: block) == nil ? nil : replacingInlineContent(of: block, with: trailing)
+                } ?? .paragraph(trailing)
                 var replacements = Dictionary(uniqueKeysWithValues: units.map { ($0.path, [MarkdownBlock]()) })
-                replacements[first.path] = [leadingBlock, .paragraph(trailing)]
-                guard let logical = logicalPath(for: first.path) else {
-                    return false
+                replacements[first.path] = [leadingBlock]
+                replacements[last.path, default: []].append(trailingBlock)
+                applyStructuralReplacement(rewritingDocument(replacements)) {
+                    NSRange(location: firstStart + before.length + 1, length: 0)
                 }
-                applyStructuralReplacement(rewritingDocument(replacements), selection: MarkdownLogicalSelection(path: siblingPath(logical, offset: 1)))
                 return true
             }
             if joined.length == 0, first.kind.isAtomic, last.kind.isAtomic {
@@ -529,13 +428,48 @@ import Foundation
                 default: .paragraph(content)
             }
             var replacements = Dictionary(uniqueKeysWithValues: units.map { ($0.path, [MarkdownBlock]()) })
-            replacements[first.path] = [block]
+            let children = childBlocks(after: last.path, outside: first.path)
+            for path in children.paths {
+                replacements[path] = []
+            }
+            replacements[first.path] = [block] + children.blocks
             let replacement = rewritingDocument(replacements)
             guard let logical = logicalPath(for: first.path) else {
                 return false
             }
             applyStructuralReplacement(replacement, selection: MarkdownLogicalSelection(path: logical, utf16Offset: before.length + insertion.length))
             return true
+        }
+
+        /// The blocks after a leaf in the list items it starts, which move with its text when it joins a
+        /// leaf outside those items, and their paths.
+        private func childBlocks(after leaf: EditorNodePath, outside other: EditorNodePath) -> (blocks: [MarkdownBlock], paths: [EditorNodePath]) {
+            // Holds the blocks only so that following items can join a list among them.
+            var carrierItem = MarkdownListItem(blocks: [])
+            var paths: [EditorNodePath] = []
+            var path = leaf
+            while case let .itemBlock(blockIndex)? = path.components.last,
+                  case let .listItem(itemIndex)? = path.components.dropLast().last,
+                  !other.components.starts(with: path.components.dropLast()) {
+                let listPath = EditorNodePath(Array(path.components.dropLast(2)))
+                guard case let .list(list)? = blockAtPath(listPath), list.items.indices.contains(itemIndex) else {
+                    break
+                }
+                func collect(_ item: Int, from start: Int) {
+                    paths += (start ..< list.items[item].blocks.count).map { listPath.appending(.listItem(item)).appending(.itemBlock($0)) }
+                }
+                collect(itemIndex, from: blockIndex + 1)
+                carrierItem.blocks += list.items[itemIndex].blocks[(blockIndex + 1)...]
+                // Items after this one stay in the list, unless its parent item gives its text away too.
+                path = listPath
+                guard case .itemBlock? = path.components.last, !other.components.starts(with: path.components.dropLast()),
+                      itemIndex + 1 < list.items.count else {
+                    continue
+                }
+                (itemIndex + 1 ..< list.items.count).forEach { collect($0, from: 0) }
+                carrierItem = MarkdownEditingEngine.adopting(Array(list.items[(itemIndex + 1)...]), of: list, into: carrierItem)
+            }
+            return (carrierItem.blocks, paths)
         }
     }
 

@@ -14,7 +14,18 @@ enum MarkdownEditingEngine {
         guard selectionIsValid(selection, in: document) else {
             return unchanged(document, selection)
         }
+        var result = applyWithoutLoosening(command, to: document, selection: selection)
+        if result.document != document {
+            result.document = loosened(result.document)
+        }
+        return result
+    }
 
+    private static func applyWithoutLoosening(
+        _ command: MarkdownEditorCommand,
+        to document: MarkdownDocument,
+        selection: MarkdownLogicalSelection
+    ) -> MarkdownEditingResult {
         switch command {
             case let .toggleInline(style):
                 return editInlines(document, selection) { inlines, range in
@@ -450,6 +461,117 @@ extension MarkdownEditingEngine {
         }
     }
 
+    /// The text of a paragraph or heading, or nil for other blocks.
+    static func inlineContent(of block: MarkdownBlock) -> [MarkdownInline]? {
+        switch block {
+            case let .paragraph(content),
+                 let .heading(_, content): content
+            default: nil
+        }
+    }
+
+    /// Makes each tight list loose that has an item whose blocks need a blank line between them, because a
+    /// tight list is written without it. Every structural edit ends with this, so what it wrote reads back.
+    static func loosened(_ document: MarkdownDocument) -> MarkdownDocument {
+        loosened(document.blocks).map(MarkdownDocument.init(blocks:)) ?? document
+    }
+
+    /// Returns nil when nothing changes, so unchanged blocks keep sharing their storage.
+    private static func loosened(_ blocks: [MarkdownBlock]) -> [MarkdownBlock]? {
+        var result: [MarkdownBlock]?
+        for (index, block) in blocks.enumerated() {
+            if let block = loosened(block) {
+                result = result ?? blocks
+                result?[index] = block
+            }
+        }
+        return result
+    }
+
+    private static func loosened(_ block: MarkdownBlock) -> MarkdownBlock? {
+        switch block {
+            case let .blockquote(children):
+                return loosened(children).map(MarkdownBlock.blockquote)
+            case let .list(list):
+                var result: MarkdownList?
+                for (index, item) in list.items.enumerated() {
+                    if let blocks = loosened(item.blocks) {
+                        result = result ?? list
+                        result?.items[index].blocks = blocks
+                    }
+                    if list.isTight, zip(item.blocks, item.blocks.dropFirst()).contains(where: needsBlankLine) {
+                        result = result ?? list
+                        result?.isTight = false
+                    }
+                }
+                return result.map(MarkdownBlock.list)
+            default:
+                return nil
+        }
+    }
+
+    private static func needsBlankLine(between block: MarkdownBlock, and next: MarkdownBlock) -> Bool {
+        switch (block, next) {
+            // An HTML block ends at a blank line, and dashes below a paragraph make it a heading.
+            case (.html, _),
+                 (.paragraph, .thematicBreak),
+                 (.blockquote, .blockquote): true
+            // The text would continue the block before it.
+            case (.paragraph, .paragraph),
+                 (.blockquote, .paragraph),
+                 (.blockquote, .table),
+                 (.list, .paragraph),
+                 (.list, .table),
+                 (.table, .paragraph),
+                 (.table, .table): true
+            default: false
+        }
+    }
+
+    /// Adds the items that followed `item` in `list` as its children, so they keep their place in the text.
+    static func adopting(_ following: [MarkdownListItem], of list: MarkdownList, into item: MarkdownListItem) -> MarkdownListItem {
+        guard !following.isEmpty else {
+            return item
+        }
+        var item = item
+        if let last = item.blocks.indices.last,
+           case var .list(children) = item.blocks[last], sameMarkerType(children.kind, list.kind) {
+            children.items += following
+            item.blocks[last] = .list(children)
+        } else {
+            var children = list
+            children.kind = restartedKind(list.kind)
+            children.items = following
+            item.blocks.append(.list(children))
+        }
+        return item
+    }
+
+    /// The nested items that take the place of an item without text of its own, which starts with their
+    /// list. The item's other blocks follow the last of them.
+    static func promotingChildren(of item: MarkdownListItem) -> [MarkdownListItem] {
+        guard case let .list(nested)? = item.blocks.first, var last = nested.items.last else {
+            return [item]
+        }
+        last.blocks += item.blocks.dropFirst()
+        return nested.items.dropLast() + [last]
+    }
+
+    /// Splits a paragraph or heading at Return. A heading keeps its style on the line with its text, and
+    /// the other line is a paragraph. Returns nil for other blocks.
+    static func split(_ block: MarkdownBlock, before: [MarkdownInline], after: [MarkdownInline]) -> (first: MarkdownBlock, second: MarkdownBlock)? {
+        switch block {
+            case .paragraph:
+                (.paragraph(before), .paragraph(after))
+            case let .heading(level, _):
+                before.isEmpty && !after.isEmpty
+                    ? (.paragraph([]), .heading(level: level, content: after))
+                    : (.heading(level: level, content: before), .paragraph(after))
+            default:
+                nil
+        }
+    }
+
     /// Drops line breaks that end inline content, including inside trailing
     /// styles. A paragraph's final hard break has no Markdown representation.
     static func trimmingTrailingBreaks(_ inlines: [MarkdownInline]) -> [MarkdownInline] {
@@ -876,14 +998,6 @@ private extension MarkdownEditingEngine {
         return (paragraphs, (target.paragraph, target.offset ?? lengths[target.paragraph]))
     }
 
-    static func inlineContent(of block: MarkdownBlock) -> [MarkdownInline]? {
-        switch block {
-            case let .paragraph(content),
-                 let .heading(_, content): content
-            default: nil
-        }
-    }
-
     static func convertList(_ style: MarkdownListStyle, _ document: MarkdownDocument, _ selection: MarkdownLogicalSelection) -> MarkdownEditingResult {
         if styleIsActive(.convertList(style), in: document, selection: selection) {
             return liftListItem(document, selection)
@@ -1011,24 +1125,11 @@ private extension MarkdownEditingEngine {
                 return
             }
             // Siblings after the moved item become its children, so reading order is kept.
-            var following = list
-            following.items = Array(list.items[(inner.item + 1)...])
-            list.items.removeSubrange((inner.item + 1)...)
-            var moved = list.items.remove(at: inner.item)
-            if !following.items.isEmpty {
-                if let last = moved.blocks.indices.last,
-                   case var .list(children) = moved.blocks[last], sameMarkerType(children.kind, list.kind) {
-                    children.items += following.items
-                    moved.blocks[last] = .list(children)
-                } else {
-                    following.kind = restartedKind(list.kind)
-                    moved.blocks.append(.list(following))
-                }
-            }
-            movedItem = moved
+            movedItem = adopting(Array(list.items[(inner.item + 1)...]), of: list, into: list.items[inner.item])
+            list.items.removeSubrange(inner.item...)
             block = .list(list)
         }
-        guard let movedItem else {
+        guard var movedItem else {
             return unchanged(document, selection)
         }
         var inserted = false
@@ -1036,6 +1137,9 @@ private extension MarkdownEditingEngine {
             guard case var .list(list) = block, list.items.indices.contains(parentItem) else {
                 return
             }
+            // So do the parent's blocks after the nested list.
+            movedItem.blocks += list.items[parentItem].blocks[(nestedBlock + 1)...]
+            list.items[parentItem].blocks.removeSubrange((nestedBlock + 1)...)
             list.items.insert(movedItem, at: parentItem + 1)
             if list.items[parentItem].blocks.indices.contains(nestedBlock),
                case let .list(nested) = list.items[parentItem].blocks[nestedBlock], nested.items.isEmpty {
@@ -1119,10 +1223,6 @@ private extension MarkdownEditingEngine {
     }
 
     /// Replaces one block with several in its container.
-    ///
-    /// A list item that then holds a non-list block after its first block makes
-    /// its list loose, because a tight list renders those blocks without the
-    /// blank line that keeps them apart when the Markdown is parsed again.
     static func replaceBlock(at path: MarkdownLogicalPath, with replacement: [MarkdownBlock], in blocks: inout [MarkdownBlock]) -> Bool {
         switch path {
             case let .block(index):
@@ -1150,15 +1250,6 @@ private extension MarkdownEditingEngine {
                         return
                     }
                     list.items[item].blocks.replaceSubrange(blockIndex ... blockIndex, with: replacement)
-                    if list.items[item].blocks.dropFirst().contains(where: {
-                        if case .list = $0 {
-                            false
-                        } else {
-                            true
-                        }
-                    }) {
-                        list.isTight = false
-                    }
                     block = .list(list)
                     replaced = true
                 }

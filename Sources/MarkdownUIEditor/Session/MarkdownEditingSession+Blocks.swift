@@ -386,7 +386,8 @@ import Foundation
             return block
         }
 
-        /// Applies replacements to original structural paths, pruning only removed containers.
+        /// Applies replacements to original structural paths, pruning only removed containers. An item whose
+        /// text is removed before a nested list gives its place to the nested items, so no bullet stays without text.
         func rewritingDocument(_ replacements: [EditorNodePath: [MarkdownBlock]]) -> MarkdownDocument {
             func visit(_ block: MarkdownBlock, at path: EditorNodePath) -> [MarkdownBlock] {
                 if let replacement = replacements[path] {
@@ -397,16 +398,21 @@ import Foundation
                         let updated = children.enumerated().flatMap { visit($0.element, at: path.appending(.blockquoteBlock($0.offset))) }
                         return updated.isEmpty ? [] : [.blockquote(updated)]
                     case var .list(list):
-                        list.items = list.items.enumerated().compactMap { index, item in
-                            var item = item
-                            item.blocks = item.blocks.enumerated().flatMap { visit($0.element, at: path.appending(.listItem(index)).appending(.itemBlock($0.offset))) }
-                            return item.blocks.isEmpty ? nil : item
+                        list.items = list.items.enumerated().flatMap { index, item -> [MarkdownListItem] in
+                            let blocks = item.blocks.enumerated().map { visit($0.element, at: path.appending(.listItem(index)).appending(.itemBlock($0.offset))) }
+                            guard let firstKept = blocks.firstIndex(where: { !$0.isEmpty }) else {
+                                return []
+                            }
+                            let updated = MarkdownListItem(taskState: item.taskState, blocks: Array(blocks.joined()))
+                            // A list that replaced the item's text, such as a pasted one, stays nested.
+                            return firstKept > 0 ? MarkdownEditingEngine.promotingChildren(of: updated) : [updated]
                         }
                         return list.items.isEmpty ? [] : [.list(list)]
                     default: return [block]
                 }
             }
-            return Self.editableDocument(MarkdownDocument(blocks: document.blocks.enumerated().flatMap { visit($0.element, at: EditorNodePath([.block($0.offset)])) }))
+            let blocks = document.blocks.enumerated().flatMap { visit($0.element, at: EditorNodePath([.block($0.offset)])) }
+            return Self.editableDocument(MarkdownEditingEngine.loosened(MarkdownDocument(blocks: blocks)))
         }
     }
 #endif
