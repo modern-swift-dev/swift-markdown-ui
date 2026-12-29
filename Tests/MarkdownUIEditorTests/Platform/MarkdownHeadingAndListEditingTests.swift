@@ -4,6 +4,21 @@
 
     /// Deleting lines, Return, Tab and Shift-Tab around headings and list items.
     @MainActor final class MarkdownHeadingAndListEditingTests: XCTestCase {
+        func testTextTypedIntoAnEmptyQuoteIsKept() {
+            let cases: [(source: String, caret: Int, expected: String)] = [
+                (">", 0, "> x\n"), (">", 1, "> x\n"), ("> >", 0, "> > x\n"), ("a\n\n>\n\nb", 2, "a\n\n> x\n\nb\n")
+            ]
+            for (source, caret, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = NSRange(location: caret, length: 0)
+
+                editor.type("x")
+
+                XCTAssertEqual(editor.document.markdown, expected, source)
+                editor.assertProjectsDocument(source)
+            }
+        }
+
         func testDeletingALineKeepsTheNextLinesStyle() {
             let empty = [MarkdownBlock.paragraph([])]
             let code = MarkdownBlock.codeBlock(info: nil, content: "xyz\n")

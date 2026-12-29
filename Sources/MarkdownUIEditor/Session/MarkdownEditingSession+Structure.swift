@@ -231,7 +231,7 @@ import Foundation
             let contentEnd = unit.projectionRange.upperBound - 1
             if replacement == "\n", range.length == 0, unit.kind == .codeBlock,
                range.location >= unit.projectionRange.location, range.location <= contentEnd,
-               case let .codeBlock(info, content)? = leafBlock(at: unit.path) {
+               case let .codeBlock(info, _)? = leafBlock(at: unit.path) {
                 let text = bridge.markdownTextStorage.string as NSString
                 let before = text.substring(with: NSRange(
                     location: unit.projectionRange.location,
@@ -241,7 +241,7 @@ import Foundation
                 guard before.hasSuffix("\n"), after.isEmpty || after == "\n" else {
                     return false
                 }
-                let kept = MarkdownBlock.codeBlock(info: info, content: content.isEmpty ? content : before)
+                let kept = MarkdownBlock.codeBlock(info: info, content: before == "\n" ? "" : before)
                 guard let logical = logicalPath(for: unit.path) else {
                     return false
                 }
@@ -366,6 +366,15 @@ import Foundation
             if first.path != last.path, first.kind == .codeBlock || last.kind == .codeBlock,
                let lastBlock = leafBlock(at: last.path), let logical = logicalPath(for: first.path) {
                 // A code block's text never merges with a neighbouring block's text.
+                if insertion.string == "\n", first.kind != .codeBlock, let code = replacingRichContent(in: lastBlock, with: after) {
+                    // Return only splits the text from the code, since a paragraph can't end with a line break.
+                    let content = MarkdownEditingEngine.trimmingTrailingBreaks(MarkdownAttributedInlineDecoder.decode(before))
+                    let split = first.kind.isAtomic || content.isEmpty ? .paragraph(content) : replacingInlineContent(of: firstBlock, with: content)
+                    var replacements = Dictionary(uniqueKeysWithValues: units.map { ($0.path, [MarkdownBlock]()) })
+                    replacements[first.path] = [split, code]
+                    applyStructuralReplacement(rewritingDocument(replacements), selection: MarkdownLogicalSelection(path: siblingPath(logical, offset: 1)))
+                    return handledEdit
+                }
                 let leading = NSMutableAttributedString(attributedString: before)
                 leading.append(insertion)
                 var blocks: [MarkdownBlock] = []

@@ -496,7 +496,8 @@ import Foundation
                             appendMapped(source: value, projection: value, attributes: codeAttributes)
                         }
                         if !content.hasSuffix("\n") {
-                            appendMapped(source: "\n", projection: "\n", attributes: codeAttributes)
+                            // Only the source needs a line break before the closing fence.
+                            appendHidden("\n")
                         }
                         appendHidden(continuationPrefix + fence)
                     }

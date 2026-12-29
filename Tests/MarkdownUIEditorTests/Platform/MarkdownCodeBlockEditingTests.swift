@@ -2,6 +2,12 @@
     @testable import MarkdownUIEditor
     import XCTest
 
+    #if os(macOS)
+        import AppKit
+    #else
+        import UIKit
+    #endif
+
     /// Code blocks are text containers: edits inside them stay inside, and edits
     /// at their edges never change their kind.
     @MainActor final class MarkdownCodeBlockEditingTests: XCTestCase {
@@ -73,6 +79,109 @@
             XCTAssertEqual(editor.document.blocks, [.codeBlock(info: "swift", content: "let value = 1value\n")])
             XCTAssertEqual(editor.selectedRange, NSRange(location: 18, length: 0))
             editor.assertProjectsDocument("paste in code")
+        }
+
+        func testTypingInCodeAndEditingACellKeepsEveryCharacterOfLaterText() {
+            let editor = MarkdownTextView.editing("```\na\n```\n\n| A |\n| --- |\n| 1 |\n\nHello world\n\nNext", in: self)
+            editor.selectedRange = NSRange(location: 2, length: 0)
+            editor.type("b")
+
+            editor.markdownTextStorage.enumerateAttribute(
+                .attachment, in: NSRange(location: 0, length: editor.markdownTextStorage.length)
+            ) { value, _, _ in
+                (value as? MarkdownTableAttachment)?.controller
+                    .updateCell(at: MarkdownTableCellPosition(section: .body(row: 0), column: 0), source: "2")
+            }
+            editor.selectedRange = NSRange(location: NSMaxRange((editor.projectedText as NSString).range(of: "Hello world")), length: 0)
+            editor.type("!")
+
+            XCTAssertEqual(editor.document.blocks[0], .codeBlock(info: nil, content: "a\nb"))
+            XCTAssertEqual(editor.document.blocks[2], .paragraph([.text("Hello world!")]))
+            editor.assertProjectsDocument("cell edit after typing in code")
+        }
+
+        func testRenderingAgainAfterTypingInCodeKeepsTheSelection() {
+            let editor = MarkdownTextView.editing("```\na\n```\n\nHello", in: self)
+            editor.selectedRange = NSRange(location: 2, length: 0)
+            editor.type("b")
+            let text = editor.projectedText
+            editor.selectedRange = (text as NSString).range(of: "Hello")
+
+            editor.editorTheme = .gitHub
+
+            XCTAssertEqual(editor.projectedText, text)
+            XCTAssertEqual((editor.projectedText as NSString).substring(with: editor.selectedRange), "Hello")
+        }
+
+        func testDeletingTheFinalLineBreakOfCodeKeepsTextAndDocumentTogether() {
+            let editor = MarkdownTextView.editing("```\ncode\n```\n\nafter", in: self)
+            editor.selectedRange = NSRange(location: 5, length: 0)
+
+            editor.pressBackspace()
+
+            XCTAssertEqual(editor.document.blocks, [.codeBlock(info: nil, content: "code"), .paragraph([.text("after")])])
+            XCTAssertEqual(editor.projectedText, "code\nafter\n")
+            editor.assertProjectsDocument("final line break")
+            XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown).blocks, [Self.code, .paragraph([.text("after")])])
+        }
+
+        func testUndoAfterTypingOnTheLastLineOfCodeLeavesNoExtraLine() throws {
+            let editor = MarkdownTextView.editing("```\na\n```", in: self)
+            #if os(macOS)
+                // An AppKit text view gets its undo manager from its window.
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = editor
+                defer { window.contentView = nil }
+            #endif
+            let original = editor.document
+            let undoManager = try XCTUnwrap(editor.undoManager)
+            editor.selectedRange = NSRange(location: 2, length: 0)
+            editor.type("1")
+            RunLoop.current.run(until: Date())
+            editor.selectedRange = NSRange(location: 1, length: 2)
+            editor.type("*")
+            RunLoop.current.run(until: Date())
+
+            while undoManager.canUndo {
+                undoManager.undo()
+                editor.assertProjectsDocument("undo")
+            }
+
+            XCTAssertEqual(editor.document, original)
+        }
+
+        func testReturnTwiceInAnEmptyCodeBlockLeavesItEmpty() {
+            let editor = MarkdownTextView.editing("```\n```", in: self)
+            editor.selectedRange = NSRange(location: 0, length: 0)
+
+            editor.pressReturn()
+            editor.pressReturn()
+
+            XCTAssertEqual(editor.document.blocks, [.codeBlock(info: nil, content: ""), .paragraph([])])
+            XCTAssertEqual(editor.selectedRange, NSRange(location: 1, length: 0))
+            editor.assertProjectsDocument("empty code block")
+        }
+
+        func testReturnOverASelectionIntoCodeSplitsWithoutATrailingBreak() {
+            let cases: [(source: String, range: NSRange, expected: [MarkdownBlock], caret: Int)] = [
+                ("text\n\n```\ncode\n```", NSRange(location: 2, length: 5), [.paragraph([.text("te")]), .codeBlock(info: nil, content: "de\n")], 3),
+                ("text\n\n```\ncode\n```", NSRange(location: 0, length: 7), [.paragraph([]), .codeBlock(info: nil, content: "de\n")], 1),
+                ("a\nb\n\n```\ncode\n```", NSRange(location: 2, length: 4), [.paragraph([.text("a")]), .codeBlock(info: nil, content: "de\n")], 2),
+                ("---\n\n```\ncode\n```", NSRange(location: 0, length: 4), [.paragraph([]), .codeBlock(info: nil, content: "de\n")], 1),
+                ("```\ncode\n```\n\ntext", NSRange(location: 2, length: 6), [.codeBlock(info: nil, content: "co\n"), .paragraph([.text("xt")])], 3)
+            ]
+            for (source, range, expected, caret) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                editor.selectedRange = range
+
+                editor.pressReturn()
+
+                XCTAssertEqual(editor.document.blocks, expected, "\(source) \(range)")
+                XCTAssertEqual(editor.selectedRange, NSRange(location: caret, length: 0), "\(source) \(range)")
+                editor.assertProjectsDocument("\(source) \(range)")
+                XCTAssertFalse(editor.document.markdown.contains("\\"), source)
+            }
         }
 
         func testReturnTwiceAtEndOfLastCodeBlockStartsParagraph() {

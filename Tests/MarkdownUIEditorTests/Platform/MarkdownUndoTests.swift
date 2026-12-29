@@ -466,7 +466,7 @@
         private func editRandomly(seed: UInt64, steps: Int) throws {
             var random = SeededGenerator(state: seed)
             let (editor, undoManager) = try makeEditor(
-                "# Title\n\nSome **bold** text\n\n- one\n- two\n\n|A|B|\n|-|-|\n|c|d|\n\n> quote\n\n---\n\nlast [words](u)"
+                "# Title\n\nSome **bold** text\n\n- one\n- two\n\n|A|B|\n|-|-|\n|c|d|\n\n> quote\n\n---\n\n```\ncode\n```\n\nlast [words](u)"
             )
             #if os(macOS)
                 // Corrections arrive in a later event, outside the test's undo groups.

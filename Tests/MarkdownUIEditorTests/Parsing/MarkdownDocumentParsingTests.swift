@@ -407,6 +407,20 @@ final class MarkdownDocumentParsingTests: XCTestCase {
         XCTAssertEqual(MarkdownDocument(markdown: document.markdown), document, document.markdown)
     }
 
+    func testEmptyQuoteHasAnEmptyParagraphAndRoundTrips() {
+        let quote = MarkdownBlock.blockquote([.paragraph([])])
+        for (source, expected) in [
+            (">", [quote]),
+            ("> >", [.blockquote([quote])]),
+            ("a\n\n>\n\nb", [.paragraph([.text("a")]), quote, .paragraph([.text("b")])])
+        ] {
+            let document = MarkdownDocument(markdown: source)
+
+            XCTAssertEqual(document.blocks, expected, source)
+            XCTAssertEqual(MarkdownDocument(markdown: document.markdown), document, source)
+        }
+    }
+
     func testProgrammaticallyBuiltDocumentRoundTrips() {
         let document = MarkdownDocument(blocks: [
             .heading(level: .six, content: [.text("Small")]),

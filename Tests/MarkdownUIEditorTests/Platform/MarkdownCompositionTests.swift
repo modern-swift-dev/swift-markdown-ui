@@ -10,7 +10,7 @@
 
     /// Text composed with an input method or a dead key goes where typed text would.
     @MainActor final class MarkdownCompositionTests: XCTestCase {
-        private static let blocks = "ab\n\n---\n\n| h |\n|---|\n| c |\n\n# cd\n\n- one\n- two"
+        private static let blocks = "ab\n\n---\n\n| h |\n|---|\n| c |\n\n```\ncode\n```\n\n# cd\n\n- one\n- two"
 
         func testCompositionAtTheEndOfTheDocumentIsKept() {
             for (markdown, expected) in [("hi", "hi感x\n"), ("", "感x\n"), ("a\n\n# b", "a\n\n# b感x\n"), ("- a", "  - a感x\n")] {
@@ -52,7 +52,7 @@
             }
         }
 
-        /// Composes over every short selection, across paragraphs, rules, tables and lists.
+        /// Composes over every short selection, across paragraphs, rules, tables, code and lists.
         func testComposingReplacesAnySelectionAsTypingDoes() {
             let length = MarkdownProjectionBuilder().build(document: MarkdownDocument(markdown: Self.blocks)).string.utf16.count
             let typing = MarkdownTextView.editing("", in: self)

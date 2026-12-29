@@ -60,7 +60,7 @@ private extension MarkdownBlock {
     init?(cmarkNode node: CMarkNode) {
         switch node.type {
             case .blockquote:
-                self = .blockquote(node.children.markdownBlocks)
+                self = .blockquote(node.children.editableBlocks)
             case .list:
                 let kind: MarkdownListKind
                 switch cmark_node_get_list_type(node) {
@@ -111,11 +111,7 @@ private extension MarkdownListItem {
             default:
                 nil
         }
-        let blocks = node.children.markdownBlocks
-        self.init(
-            taskState: taskState,
-            blocks: blocks.isEmpty ? [.paragraph([])] : blocks
-        )
+        self.init(taskState: taskState, blocks: node.children.editableBlocks)
     }
 }
 
@@ -531,6 +527,12 @@ private struct CMarkNodeSequence: Sequence {
 }
 
 private extension CMarkNodeSequence {
+    /// The blocks of a list item or quote, with an empty paragraph to type in when it has none.
+    var editableBlocks: [MarkdownBlock] {
+        let blocks = markdownBlocks
+        return blocks.isEmpty ? [.paragraph([])] : blocks
+    }
+
     var markdownBlocks: [MarkdownBlock] {
         let nodes = Array(self)
         return nodes.enumerated().compactMap { index, node in
