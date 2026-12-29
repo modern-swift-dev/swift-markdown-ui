@@ -1,6 +1,7 @@
 #if os(macOS)
     import AppKit
     @testable import MarkdownUI
+    import MarkdownUICore
     import SwiftUI
     import XCTest
 
@@ -140,6 +141,103 @@
                 "https://example.com/first/second.png",
                 "https://example.com/first/third.png"
             ])
+        }
+
+        @MainActor func testLoadedImagesAppearWhileOthersLoad() async throws {
+            let model = ImageContextModel()
+            model.markdown = "x ![a](loaded.png) y"
+            let expected = NSHostingView(rootView: ImageContextView(model: model).markdownInlineImageProvider(StallingInlineImageProvider()))
+            let expectedWindow = self.host(expected)
+            defer { expectedWindow.contentView = nil }
+            let stalledModel = ImageContextModel()
+            // One server stalls every request that a paragraph may have running with it.
+            stalledModel.markdown = "x ![a](loaded.png) y" + (0 ..< 5).map { " ![](https://stalled.invalid/\($0))" }.joined()
+            let provider = StallingInlineImageProvider()
+            let hostingView = NSHostingView(rootView: ImageContextView(model: stalledModel).markdownInlineImageProvider(provider))
+            let window = self.host(hostingView)
+            defer { window.contentView = nil }
+
+            for _ in 0 ..< 100 where hostingView.fittingSize.height < 60 || expected.fittingSize.height < 60 {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertGreaterThanOrEqual(expected.fittingSize.height, 60)
+            XCTAssertEqual(hostingView.fittingSize.height, expected.fittingSize.height, accuracy: 1, "The loaded image is shown")
+        }
+
+        @MainActor func testAddingImagesWhileOthersLoadRequestsOnlyTheNewImages() async throws {
+            let model = ImageContextModel()
+            model.markdown = "t ![a](a.png) ![failed](failed.png) ![s](https://stalled.invalid/s.png)"
+            let provider = StallingInlineImageProvider()
+            let hostingView = NSHostingView(rootView: ImageContextView(model: model).markdownInlineImageProvider(provider))
+            let window = self.host(hostingView)
+            defer { window.contentView = nil }
+            var expected = ["a.png", "failed.png", "s.png"]
+            for index in 0 ..< 6 {
+                for _ in 0 ..< 100 where await provider.requests.count < expected.count {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                // Give a repeated request the time to start.
+                try await Task.sleep(for: .milliseconds(50))
+                let requests = await provider.requests
+                XCTAssertEqual(requests.sorted(), expected.sorted())
+                model.markdown += " ![\(index)](\(index).png)"
+                expected.append("\(index).png")
+                hostingView.layoutSubtreeIfNeeded()
+            }
+        }
+
+        @MainActor func testImageThatFailedLoadsOnceAPolicyChangeAllowsAnotherImage() async throws {
+            let model = ImageContextModel()
+            model.markdown = "t ![a](https://img.invalid/redirect.png) ![b](https://cdn.invalid/b.png)"
+            let provider = RedirectingInlineImageProvider()
+            func view(_ policy: ImageLoadingPolicy) -> some View {
+                ImageContextView(model: model).markdownInlineImageProvider(provider).markdownImageLoadingPolicy(policy)
+            }
+            let hostingView = NSHostingView(rootView: view(.allowing(schemes: ["https"], hosts: ["img.invalid"])))
+            let window = self.host(hostingView)
+            defer { window.contentView = nil }
+            for _ in 0 ..< 100 where await provider.failed.isEmpty {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let failed = await provider.failed
+            XCTAssertEqual(failed, ["redirect.png"])
+            // Let the failure reach the view.
+            try await Task.sleep(for: .milliseconds(50))
+
+            hostingView.rootView = view(.allowAll)
+            hostingView.layoutSubtreeIfNeeded()
+            for _ in 0 ..< 100 where await provider.loaded.count < 2 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let loaded = await provider.loaded
+            XCTAssertEqual(loaded, ["b.png", "redirect.png"], "Every allowed image loads")
+        }
+
+        @MainActor func testRemovedImagesAndRemovedViewsStopLoading() async throws {
+            let model = ImageContextModel()
+            model.markdown = "t ![a](https://stalled.invalid/a.png) ![b](https://stalled.invalid/b.png)"
+            let provider = StallingInlineImageProvider()
+            let hostingView = NSHostingView(
+                rootView: AnyView(ImageContextView(model: model).markdownInlineImageProvider(provider))
+            )
+            let window = self.host(hostingView)
+            defer { window.contentView = nil }
+            func waitForCancelled(_ expected: [String]) async throws {
+                for _ in 0 ..< 100 where await provider.cancelled != expected {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                let cancelled = await provider.cancelled
+                XCTAssertEqual(cancelled, expected)
+            }
+            for _ in 0 ..< 100 where await provider.requests.count < 2 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            model.markdown = "t ![b](https://stalled.invalid/b.png)"
+            hostingView.layoutSubtreeIfNeeded()
+            try await waitForCancelled(["a.png"])
+            hostingView.rootView = AnyView(Text("gone"))
+            hostingView.layoutSubtreeIfNeeded()
+            try await waitForCancelled(["a.png", "b.png"])
         }
 
         @MainActor func testRemovedImagesAreReleasedAndLoadedAgainWhenReinserted() async throws {
@@ -282,6 +380,47 @@
             self.requests.append(url.absoluteURL.absoluteString)
             self.labels.append(label)
             return Image(systemName: "photo")
+        }
+    }
+
+    /// Redirects `redirect.png` to `cdn.invalid`.
+    private actor RedirectingInlineImageProvider: InlineImageProvider {
+        private(set) var loaded: Set<String> = []
+        private(set) var failed: Set<String> = []
+
+        func image(with url: URL, label: String) async throws -> Image {
+            if url.lastPathComponent == "redirect.png", let end = URL(string: "https://cdn.invalid/end.png"),
+               !ImageURLRule.current.allows(end) {
+                self.failed.insert(url.lastPathComponent)
+                throw URLError(.badServerResponse)
+            }
+            self.loaded.insert(url.lastPathComponent)
+            return Image(systemName: "photo")
+        }
+    }
+
+    /// Never answers for `stalled.invalid`, fails for `failed.png`, and returns a 20×60 image otherwise.
+    private actor StallingInlineImageProvider: InlineImageProvider {
+        private(set) var requests: [String] = []
+        private(set) var cancelled: [String] = []
+
+        func image(with url: URL, label: String) async throws -> Image {
+            self.requests.append(url.lastPathComponent)
+            if url.host() == "stalled.invalid" {
+                do {
+                    try await Task.sleep(for: .seconds(600))
+                } catch {
+                    self.cancelled.append(url.lastPathComponent)
+                    throw error
+                }
+            }
+            guard url.lastPathComponent != "failed.png", let context = CGContext(
+                data: nil, width: 20, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ), let image = context.makeImage() else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            return Image(image, scale: 1, label: Text(label))
         }
     }
 

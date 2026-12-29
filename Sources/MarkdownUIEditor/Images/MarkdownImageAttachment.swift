@@ -67,7 +67,8 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
     /// Images are decoded off the main actor at the resolution image attachments display them,
     /// while keeping the point size that native platform decoding reports. Downloads use a
     /// dedicated URL session with its own HTTP cache, limited to 20 MB in memory and 200 MB on
-    /// disk, and a 15-second request timeout.
+    /// disk. A download fails when it takes longer than 22 seconds, or when no data arrives for
+    /// 15 seconds. The time it waits for its turn doesn't count.
     @MainActor public final class MarkdownURLSessionImageProvider: MarkdownEditorImageProvider {
         let loader: MarkdownEditorImageLoader
 

@@ -60,9 +60,7 @@ internal import MarkdownUICore
         private let load: @MainActor (URL, ImageHTTP.Caching) async throws -> LoadResult
         private var jobs: [UUID: Job] = [:]
         private var jobForURL: [URL: UUID] = [:]
-        private var pending: [UUID] = []
-        private var pendingHead = 0
-        private(set) var pendingLoadCount = 0
+        private var queue = ImageRequestQueue<UUID>(sharedSlots: 4)
         private var running: [UUID: Task<Void, Never>] = [:]
 
         /// The loader behind every `MarkdownURLSessionImageProvider()`, so editors share one cache.
@@ -71,8 +69,8 @@ internal import MarkdownUICore
         /// Images with more pixels than this (512 MB at 4 bytes per pixel) are rejected before decoding.
         nonisolated static let maximumPixelCount = 128 * 1024 * 1024
 
-        var pendingStorageCount: Int {
-            pending.count
+        var pendingLoadCount: Int {
+            queue.waitingCount
         }
 
         convenience init(
@@ -163,8 +161,7 @@ internal import MarkdownUICore
             let (stale, caching) = staleImage(for: url, rule: rule)
             jobs[jobID] = Job(url: url, revalidating: stale, caching: caching, waiters: [waiterID: continuation], rules: rules)
             jobForURL[url] = jobID
-            pending.append(jobID)
-            pendingLoadCount += 1
+            queue.add(jobID, url: url)
         }
 
         /// Returns the stale image that a conditional request may confirm, so a 304 response can reuse it without decoding.
@@ -192,8 +189,7 @@ internal import MarkdownUICore
                 jobs.removeValue(forKey: jobID)
                 jobForURL.removeValue(forKey: url)
                 if running[jobID] == nil {
-                    pendingLoadCount -= 1
-                    compactPendingIfNeeded()
+                    queue.remove(jobID)
                 }
                 // Cancellation keeps its slot occupied until the load actually finishes.
                 running[jobID]?.cancel()
@@ -201,13 +197,10 @@ internal import MarkdownUICore
         }
 
         private func startPendingLoads() {
-            while running.count < 4, pendingHead < pending.count {
-                let jobID = pending[pendingHead]
-                pendingHead += 1
+            while let jobID = queue.startNext() {
                 guard let job = jobs[jobID] else {
                     continue
                 }
-                pendingLoadCount -= 1
                 let load = self.load
                 running[jobID] = Task { @MainActor in
                     let result: Result<LoadResult, any Error>
@@ -224,23 +217,11 @@ internal import MarkdownUICore
                     self.finish(jobID: jobID, result: result)
                 }
             }
-            compactPendingIfNeeded()
-        }
-
-        /// Reclaim consumed and cancelled entries only after at least half the
-        /// storage is unused, keeping queue bookkeeping amortized linear.
-        private func compactPendingIfNeeded() {
-            if pendingLoadCount == 0 {
-                pending.removeAll(keepingCapacity: false)
-                pendingHead = 0
-            } else if pending.count >= 64, pendingLoadCount <= pending.count / 2 {
-                pending = pending[pendingHead...].filter { jobs[$0] != nil }
-                pendingHead = 0
-            }
         }
 
         private func finish(jobID: UUID, result: Result<LoadResult, any Error>) {
             running.removeValue(forKey: jobID)
+            queue.remove(jobID)
             if let job = jobs.removeValue(forKey: jobID) {
                 jobForURL.removeValue(forKey: job.url)
                 var reusedRedirects: Set<URL> = []

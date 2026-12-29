@@ -75,8 +75,6 @@ actor InlineImageLoader {
         var newer: Key?
     }
 
-    /// Limits downloads; decoding has its own limit so CPU-bound work doesn't hold network slots.
-    private let maximumConcurrentLoads: Int
     private let maximumConcurrentDecodes: Int
     private let maximumCacheCost: Int
     private let maximumCacheCount: Int
@@ -90,16 +88,14 @@ actor InlineImageLoader {
     private let decode: Decode
     private var jobs: [UUID: Job] = [:]
     private var jobForKey: [Key: UUID] = [:]
-    private var pending: [UUID] = []
-    private var pendingHead = 0
-    private(set) var pendingLoadCount = 0
+    /// Limits downloads; decoding has its own limit so CPU-bound work doesn't hold network slots.
+    private var downloads: ImageRequestQueue<UUID>
 
-    var pendingStorageCount: Int {
-        pending.count
+    var pendingLoadCount: Int {
+        downloads.waitingCount
     }
 
     private var running: [UUID: Task<Void, Never>] = [:]
-    private var downloadCount = 0
     private var decodeCount = 0
     private var decodeWaiters: [(jobID: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
     private var cache: [Key: CachedImage] = [:]
@@ -166,9 +162,9 @@ actor InlineImageLoader {
         loadResult: @escaping @Sendable (Key, ImageHTTP.Caching) async throws -> LoadResult,
         decode: @escaping Decode
     ) {
-        precondition(maximumConcurrentLoads > 0 && maximumConcurrentDecodes > 0)
+        precondition(maximumConcurrentDecodes > 0)
         precondition(maximumCacheCost >= 0 && maximumCacheCount > 0)
-        self.maximumConcurrentLoads = maximumConcurrentLoads
+        self.downloads = ImageRequestQueue(sharedSlots: maximumConcurrentLoads)
         self.maximumConcurrentDecodes = maximumConcurrentDecodes
         self.maximumCacheCost = maximumCacheCost
         self.maximumCacheCount = maximumCacheCount
@@ -223,8 +219,7 @@ actor InlineImageLoader {
         let (stale, caching) = staleImage(for: key, rule: rule)
         jobs[jobID] = Job(key: key, revalidating: stale, caching: caching, waiters: [waiterID: continuation], rules: rules)
         jobForKey[key] = jobID
-        pending.append(jobID)
-        pendingLoadCount += 1
+        downloads.add(jobID, url: key.url)
     }
 
     /// Returns the stale image that a conditional request may confirm, so a 304 response can reuse it without decoding.
@@ -255,8 +250,7 @@ actor InlineImageLoader {
             jobs.removeValue(forKey: jobID)
             jobForKey.removeValue(forKey: key)
             if running[jobID] == nil {
-                pendingLoadCount -= 1
-                compactPendingIfNeeded()
+                downloads.remove(jobID)
             }
             // Keep the running slot occupied until cancellation has actually completed.
             running[jobID]?.cancel()
@@ -264,18 +258,13 @@ actor InlineImageLoader {
     }
 
     private func startPendingLoads() {
-        while downloadCount < maximumConcurrentLoads, pendingHead < pending.count {
-            let jobID = pending[pendingHead]
-            pendingHead += 1
+        while let jobID = downloads.startNext() {
             guard let job = jobs[jobID] else {
                 continue
             }
-            pendingLoadCount -= 1
-            downloadCount += 1
             let load = self.load
             let decode = self.decode
             running[jobID] = Task.detached {
-                var downloading = true
                 let result: Result<LoadResult, any Error>
                 do {
                     try Task.checkCancellation()
@@ -284,8 +273,7 @@ actor InlineImageLoader {
                     }
                     if case let .downloaded(data, expiration, validators) = image {
                         // Let other downloads start while this body waits to be decoded.
-                        downloading = false
-                        await self.finishDownload()
+                        await self.finishDownload(jobID)
                         try await self.acquireDecodeSlot(for: jobID)
                         let decoded: Result<Decoded, any Error>
                         do {
@@ -304,14 +292,13 @@ actor InlineImageLoader {
                 } catch {
                     result = .failure(error)
                 }
-                await self.finish(jobID: jobID, result: result, releasingDownload: downloading)
+                await self.finish(jobID: jobID, result: result)
             }
         }
-        compactPendingIfNeeded()
     }
 
-    private func finishDownload() {
-        downloadCount -= 1
+    private func finishDownload(_ jobID: UUID) {
+        downloads.remove(jobID)
         startPendingLoads()
     }
 
@@ -349,23 +336,9 @@ actor InlineImageLoader {
         }
     }
 
-    /// Compact only after consuming/cancelling at least half the storage, so total
-    /// bookkeeping stays amortized linear even if every running slot is occupied.
-    private func compactPendingIfNeeded() {
-        if pendingLoadCount == 0 {
-            pending.removeAll(keepingCapacity: false)
-            pendingHead = 0
-        } else if pending.count >= 64, pendingLoadCount <= pending.count / 2 {
-            pending = pending[pendingHead...].filter { jobs[$0] != nil }
-            pendingHead = 0
-        }
-    }
-
-    private func finish(jobID: UUID, result: Result<LoadResult, any Error>, releasingDownload: Bool) {
+    private func finish(jobID: UUID, result: Result<LoadResult, any Error>) {
         running.removeValue(forKey: jobID)
-        if releasingDownload {
-            downloadCount -= 1
-        }
+        downloads.remove(jobID)
         if let job = jobs.removeValue(forKey: jobID) {
             jobForKey.removeValue(forKey: job.key)
             var reusedRedirects: Set<URL> = []

@@ -3,7 +3,7 @@ import Network
 import os
 import XCTest
 
-/// Serves images over loopback connections, so tests see how a session uses its cache.
+/// Serves images over loopback connections, so tests see how a session uses connections and timeouts.
 ///
 /// The path is the time in milliseconds that the response takes, such as `/2500/photo.png`. A slow
 /// response sends its body steadily. A path such as `/redirect-301/photo.png` redirects with that status.
@@ -60,6 +60,16 @@ final class LoopbackImageServer: Sendable {
     private func url(path: String) throws -> URL {
         let port = try XCTUnwrap(listener.port)
         return try XCTUnwrap(URL(string: "http://127.0.0.1:\(port.rawValue)/\(path)"))
+    }
+
+    /// A session like `session` with one timeout ten times as short.
+    static func session(
+        like session: URLSession, shortening timeout: ReferenceWritableKeyPath<URLSessionConfiguration, TimeInterval>
+    ) -> URLSession {
+        let configuration = session.configuration
+        configuration.urlCache = nil
+        configuration[keyPath: timeout] /= 10
+        return URLSession(configuration: configuration)
     }
 
     private static func receiveRequest(on connection: NWConnection, queue: DispatchQueue, state: OSAllocatedUnfairLock<State>) {

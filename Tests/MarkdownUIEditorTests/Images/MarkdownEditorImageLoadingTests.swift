@@ -108,7 +108,6 @@ import XCTest
             do { _ = try await request.value; XCTFail("Expected cancellation") } catch is CancellationError {} catch { throw error }
         }
         XCTAssertEqual(loader.pendingLoadCount, 64)
-        XCTAssertLessThanOrEqual(loader.pendingStorageCount, 128)
         probe.suspended = false
         for request in active + queued.suffix(64) {
             _ = try await request.value
@@ -116,7 +115,7 @@ import XCTest
         XCTAssertEqual(Set(probe.startedNames), Set(
             (0 ..< 4).map { "active-\($0)" } + (192 ..< 256).map { "queued-\($0)" }
         ))
-        XCTAssertEqual(loader.pendingStorageCount, 0)
+        XCTAssertEqual(loader.pendingLoadCount, 0)
     }
 
     func testCancellingEntireQueueReleasesStorageBeforeActiveRequestsFinish() async throws {
@@ -137,7 +136,6 @@ import XCTest
         for request in queued {
             do { _ = try await request.value; XCTFail("Expected cancellation") } catch is CancellationError {} catch { throw error }
         }
-        XCTAssertEqual(loader.pendingStorageCount, 0)
         XCTAssertEqual(loader.pendingLoadCount, 0)
         let replacement = Task { try await loader.image(for: baseURL.appendingPathComponent("replacement")) }
         try await wait { loader.pendingLoadCount == 1 }
@@ -146,7 +144,7 @@ import XCTest
             _ = try await request.value
         }
         XCTAssertEqual(Set(probe.startedNames), Set((0 ..< 4).map { "active-\($0)" } + ["replacement"]))
-        XCTAssertEqual(loader.pendingStorageCount, 0)
+        XCTAssertEqual(loader.pendingLoadCount, 0)
     }
 
     func testCancelledUncooperativeProviderCannotApplyLateResult() async throws {
@@ -320,11 +318,62 @@ import XCTest
         XCTAssertEqual(server.requests.count, 3)
     }
 
+    func testStalledServerDoesNotHoldUpImagesFromAnotherServer() async throws {
+        let probe = NativeImageProbe()
+        probe.suspended = false
+        let loader = MarkdownEditorImageLoader(load: { url in
+            if url.host() == "stalled.invalid" {
+                try await Task.sleep(for: .seconds(600))
+            }
+            return try await probe.load(url)
+        })
+        let stalled = try (0 ..< 20).map { index in
+            let url = try XCTUnwrap(URL(string: "https://stalled.invalid/\(index)"))
+            return Task { try await loader.image(for: url) }
+        }
+        try await wait { loader.pendingLoadCount == 16 }
+        var loaded = 0
+        let url = try imageURL()
+        let others = (0 ..< 3).map { index in
+            Task {
+                _ = try await loader.image(for: url.appendingPathComponent(String(index)))
+                loaded += 1
+            }
+        }
+        try await wait { loaded == 3 }
+        stalled.forEach { $0.cancel() }
+        others.forEach { $0.cancel() }
+    }
+
+    func testResponsesThatTrickleDataMakeRoomForOtherImages() async throws {
+        let server = try await LoopbackImageServer()
+        let session = LoopbackImageServer.session(like: MarkdownEditorImageLoader.session, shortening: \.timeoutIntervalForResource)
+        let loader = MarkdownEditorImageLoader(fetch: { try await ImageHTTP.fetch($0, session: session) })
+        let slow = try (0 ..< 4).map { index in
+            let url = try server.url("slow\(index).png", takingMilliseconds: 8000)
+            return Task { try await loader.image(for: url) }
+        }
+        try await wait { loader.pendingLoadCount == 0 }
+        let start = ContinuousClock.now
+        _ = try await loader.image(for: server.url("fast.png", takingMilliseconds: 0))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(6), "The slow responses time out before they end")
+        for task in slow {
+            guard case let .failure(error) = await task.result else {
+                XCTFail("The timeout applies to the whole request, not to each part of the response")
+                continue
+            }
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+    }
+
     func testImagesUseADedicatedBoundedSession() {
         let session = MarkdownEditorImageLoader.session
         XCTAssertFalse(session === URLSession.shared)
         XCTAssertEqual(session.configuration.timeoutIntervalForRequest, 15)
-        XCTAssertEqual(session.configuration.httpMaximumConnectionsPerHost, 4)
+        XCTAssertEqual(session.configuration.timeoutIntervalForResource, 22)
+        XCTAssertGreaterThanOrEqual(
+            session.configuration.httpMaximumConnectionsPerHost, 12, "Every running download has a connection"
+        )
         XCTAssertEqual(session.configuration.urlCache?.memoryCapacity, 20 * 1024 * 1024)
         XCTAssertEqual(session.configuration.urlCache?.diskCapacity, 200 * 1024 * 1024)
         XCTAssertFalse(session.configuration.urlCache === URLCache.shared)

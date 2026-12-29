@@ -23,6 +23,9 @@ package enum ImageHTTP {
     /// Responses larger than this are rejected before they are buffered in full.
     package static let maximumResponseByteCount = 50 * 1024 * 1024
 
+    /// The most requests that an ``ImageRequestQueue`` runs at once.
+    package static let maximumRunningRequests = 12
+
     /// Creates a session whose HTTP cache stays separate from `URLSession.shared`.
     package static func makeSession(cacheDirectoryName: String) -> URLSession {
         let configuration = URLSessionConfiguration.default
@@ -31,8 +34,12 @@ package enum ImageHTTP {
         configuration.urlCache = URLCache(
             memoryCapacity: 20 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024, directory: directory
         )
+        // The first limit restarts whenever data arrives, so the second one bounds the whole request.
         configuration.timeoutIntervalForRequest = 15
-        configuration.httpMaximumConnectionsPerHost = 4
+        configuration.timeoutIntervalForResource = 22
+        // Both limits include the time a request waits for a connection. With one for every running
+        // request, none waits, even when they all redirect to one host.
+        configuration.httpMaximumConnectionsPerHost = maximumRunningRequests
         return URLSession(configuration: configuration)
     }
 

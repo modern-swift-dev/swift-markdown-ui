@@ -55,9 +55,7 @@ import XCTest
             do { _ = try await task.value; XCTFail("Expected cancellation") } catch is CancellationError {} catch { throw error }
         }
         let remaining = await loader.pendingLoadCount
-        let storage = await loader.pendingStorageCount
-        XCTAssertEqual(remaining, 64)
-        XCTAssertLessThanOrEqual(storage, 128, "Cancelled entries should compact while the active slot is occupied")
+        XCTAssertEqual(remaining, 64, "Cancelled entries leave the queue while the active slot is occupied")
         await probe.release()
         _ = try await active.value
         for task in queued.suffix(64) {
@@ -65,8 +63,8 @@ import XCTest
         }
         let names = await probe.startedNames
         XCTAssertEqual(Set(names), Set(["active"] + (192 ..< 256).map { "queued-\($0)" }))
-        let drainedStorage = await loader.pendingStorageCount
-        XCTAssertEqual(drainedStorage, 0)
+        let drained = await loader.pendingLoadCount
+        XCTAssertEqual(drained, 0)
     }
 
     func testCancellingEntireLargeQueueReleasesStorageBeforeActiveLoadFinishes() async throws {
@@ -84,9 +82,7 @@ import XCTest
         for task in queued {
             do { _ = try await task.value; XCTFail("Expected cancellation") } catch is CancellationError {} catch { throw error }
         }
-        let storage = await loader.pendingStorageCount
         let remaining = await loader.pendingLoadCount
-        XCTAssertEqual(storage, 0)
         XCTAssertEqual(remaining, 0)
         let replacement = Task { try await loader.image(for: key("replacement")) }
         try await wait { await loader.pendingLoadCount == 1 }
@@ -623,11 +619,96 @@ import XCTest
         }
     }
 
+    func testStalledServerDoesNotHoldUpImagesFromAnotherServer() async throws {
+        let probe = LoaderProbe(suspended: false)
+        let loader = InlineImageLoader(maximumConcurrentLoads: 6, load: { key in
+            if key.url.host() == "stalled.invalid" {
+                try await Task.sleep(for: .seconds(600))
+            }
+            return try await probe.load(key)
+        })
+        let stalled = try (0 ..< 20).map { index in
+            let url = try XCTUnwrap(URL(string: "https://stalled.invalid/\(index)"))
+            return Task { try await loader.image(for: .init(url: url, resolution: .original)) }
+        }
+        try await wait { await loader.pendingLoadCount == 14 }
+        let loaded = OSAllocatedUnfairLock(initialState: 0)
+        let others = (0 ..< 3).map { index in
+            Task {
+                _ = try await loader.image(for: key("other-\(index)"))
+                loaded.withLock { $0 += 1 }
+            }
+        }
+        try await wait { loaded.withLock { $0 } == 3 }
+        stalled.forEach { $0.cancel() }
+        others.forEach { $0.cancel() }
+    }
+
+    func testFreeSlotGoesToTheServerWithTheFewestLoads() async throws {
+        let gates = LoadGates()
+        let loader = InlineImageLoader(maximumConcurrentLoads: 1, load: { key in
+            await gates.wait(key.url.absoluteString)
+            return .init(image: try makeImage(), expiration: nil)
+        })
+        func load(_ source: String) throws -> Task<Void, any Error> {
+            let url = try XCTUnwrap(URL(string: source))
+            return Task { _ = try await loader.image(for: .init(url: url, resolution: .original)) }
+        }
+        let busy = try load("https://busy.invalid/0")
+        try await wait { await gates.started == ["https://busy.invalid/0"] }
+        let other = try load("https://other.invalid/0")
+        try await wait { await gates.started.count == 2 }
+        let queued = try load("https://busy.invalid/1")
+        try await wait { await loader.pendingLoadCount == 1 }
+        let late = try load("https://late.invalid/0")
+        try await wait { await loader.pendingLoadCount == 2 }
+        await gates.open("https://other.invalid/0")
+        try await wait { await gates.started.count == 3 }
+        let started = await gates.started
+        XCTAssertEqual(started.last, "https://late.invalid/0", "The busy server's next image waits for its first")
+        for source in ["https://busy.invalid/0", "https://late.invalid/0", "https://busy.invalid/1"] {
+            await gates.open(source)
+        }
+        for task in [busy, other, queued, late] {
+            try await task.value
+        }
+    }
+
+    func testImagesOfASlowServerDoNotTimeOutWaitingForAConnection() async throws {
+        let server = try await LoopbackImageServer()
+        let session = LoopbackImageServer.session(like: InlineImageLoader.session, shortening: \.timeoutIntervalForRequest)
+        let loader = InlineImageLoader(fetch: { try await ImageHTTP.fetch($0, session: session) })
+        // Each response takes longer than the session waits for data.
+        let tasks = try (0 ..< 6).map { index in
+            let url = try server.url("\(index).png", takingMilliseconds: 2500)
+            return Task { try await loader.image(for: .init(url: url, resolution: .original)) }
+        }
+        for task in tasks {
+            _ = try await task.value
+        }
+    }
+
+    func testResponseThatTricklesDataTimesOut() async throws {
+        let server = try await LoopbackImageServer()
+        let session = LoopbackImageServer.session(like: InlineImageLoader.session, shortening: \.timeoutIntervalForResource)
+        let loader = InlineImageLoader(fetch: { try await ImageHTTP.fetch($0, session: session) })
+        let url = try server.url("trickle.png", takingMilliseconds: 6000)
+        do {
+            _ = try await loader.image(for: .init(url: url, resolution: .original))
+            XCTFail("The timeout applies to the whole request, not to each part of the response")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .timedOut)
+        }
+    }
+
     func testImagesUseADedicatedBoundedSession() {
         let session = InlineImageLoader.session
         XCTAssertFalse(session === URLSession.shared)
         XCTAssertEqual(session.configuration.timeoutIntervalForRequest, 15)
-        XCTAssertEqual(session.configuration.httpMaximumConnectionsPerHost, 4)
+        XCTAssertEqual(session.configuration.timeoutIntervalForResource, 22)
+        XCTAssertGreaterThanOrEqual(
+            session.configuration.httpMaximumConnectionsPerHost, 12, "Every running download has a connection"
+        )
         XCTAssertEqual(session.configuration.urlCache?.memoryCapacity, 20 * 1024 * 1024)
         XCTAssertEqual(session.configuration.urlCache?.diskCapacity, 200 * 1024 * 1024)
         XCTAssertFalse(session.configuration.urlCache === URLCache.shared)
@@ -675,6 +756,23 @@ private actor LoaderProbe {
             throw error
         }
         return .init(image: try makeImage(), expiration: Date().addingTimeInterval(60))
+    }
+}
+
+/// Holds each load until its gate is opened, and records the order in which loads started.
+private actor LoadGates {
+    private(set) var started: [String] = []
+    private var opened: Set<String> = []
+
+    func open(_ name: String) {
+        opened.insert(name)
+    }
+
+    func wait(_ name: String) async {
+        started.append(name)
+        while !opened.contains(name) {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
     }
 }
 

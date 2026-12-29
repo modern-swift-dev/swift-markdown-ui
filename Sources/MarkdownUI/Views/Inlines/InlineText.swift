@@ -1,4 +1,3 @@
-internal import MarkdownUICore
 import SwiftUI
 
 struct InlineText: View {
@@ -9,8 +8,8 @@ struct InlineText: View {
     @Environment(\.softBreakMode) private var softBreakMode
     @Environment(\.theme) private var theme
 
-    @State private var inlineImages: [RawImageData: Image] = [:]
-    @State private var imageLoadID: ImageLoadID?
+    /// `nil` until the text has an image to load.
+    @State private var imageLoads: InlineImageLoads?
 
     private let inlines: [InlineNode]
     private let imageData: Set<RawImageData>
@@ -31,6 +30,7 @@ struct InlineText: View {
 
     var body: some View {
         let loadID = self.currentImageLoadID
+        let images = self.imageLoads?.images ?? [:]
         return TextStyleAttributesReader { attributes in
             self.inlines.renderText(
                 baseURL: self.baseURL,
@@ -41,7 +41,7 @@ struct InlineText: View {
                     strikethrough: self.theme.strikethrough,
                     link: self.theme.link
                 ),
-                images: self.inlineImages,
+                images: images,
                 softBreakMode: self.softBreakMode,
                 attributes: attributes
             )
@@ -51,29 +51,18 @@ struct InlineText: View {
             guard !Task.isCancelled else {
                 return
             }
-            if self.imageLoadID?.baseURL != loadID.baseURL
-                || self.imageLoadID?.providerID != loadID.providerID {
-                self.inlineImages = [:]
-            } else if self.inlineImages.keys.contains(where: { !loadID.images.contains($0) }) {
-                self.inlineImages = self.inlineImages.filter { loadID.images.contains($0.key) }
+            if self.imageLoads == nil, !loadID.images.isEmpty {
+                self.imageLoads = InlineImageLoads()
             }
-            self.imageLoadID = loadID
-            let missingImages = loadID.images.subtracting(self.inlineImages.keys)
-            guard !missingImages.isEmpty else {
-                return
-            }
-            let images = await Self.loadInlineImages(
-                images: missingImages,
+            self.imageLoads?.load(
+                loadID.images,
                 baseURL: self.imageBaseURL,
-                imageProvider: self.inlineImageProvider.provider,
-                imageLoadingPolicy: self.imageLoadingPolicy
+                provider: self.inlineImageProvider,
+                policy: self.imageLoadingPolicy
             )
-            guard !Task.isCancelled, self.imageLoadID == loadID else {
-                return
-            }
-            if !images.isEmpty {
-                self.inlineImages.merge(images) { _, new in new }
-            }
+        }
+        .onDisappear {
+            self.imageLoads?.cancel()
         }
     }
 
@@ -97,74 +86,6 @@ struct InlineText: View {
                 default:
                     containsLinkedImage(inline.children, insideLink: insideLink)
             }
-        }
-    }
-
-    static func loadInlineImages(
-        in inlines: [InlineNode],
-        baseURL: URL?,
-        imageProvider: any InlineImageProvider,
-        imageLoadingPolicy: ImageLoadingPolicy = .allowAll
-    ) async -> [RawImageData: Image] {
-        await loadInlineImages(
-            images: inlines.inlineImageDataSet(),
-            baseURL: baseURL,
-            imageProvider: imageProvider,
-            imageLoadingPolicy: imageLoadingPolicy
-        )
-    }
-
-    private static func loadInlineImages(
-        images: Set<RawImageData>,
-        baseURL: URL?,
-        imageProvider: any InlineImageProvider,
-        imageLoadingPolicy: ImageLoadingPolicy
-    ) async -> [RawImageData: Image] {
-        guard !images.isEmpty else {
-            return [:]
-        }
-
-        return await withTaskGroup(of: (RawImageData, Image?).self) { taskGroup in
-            var pending = images.makeIterator()
-            func enqueueNext() {
-                guard !Task.isCancelled else {
-                    return
-                }
-                while let image = pending.next() {
-                    // Blocked images are never requested and keep rendering their alt text.
-                    guard let url = URL(string: image.source, relativeTo: baseURL),
-                          imageLoadingPolicy.allows(url) else {
-                        continue
-                    }
-                    taskGroup.addTask {
-                        do {
-                            try Task.checkCancellation()
-                            let loaded = try await ImageURLRule.$current.withValue(imageLoadingPolicy.rule) {
-                                try await imageProvider.image(with: url, label: image.alt)
-                            }
-                            return (image, loaded)
-                        } catch {
-                            return (image, nil)
-                        }
-                    }
-                    return
-                }
-            }
-            // Bound task creation as well as the default provider's shared network/decode work.
-            for _ in 0 ..< 4 {
-                enqueueNext()
-            }
-
-            var inlineImages: [RawImageData: Image] = [:]
-
-            for await (data, image) in taskGroup {
-                enqueueNext()
-                if let image {
-                    inlineImages[data] = image
-                }
-            }
-
-            return inlineImages
         }
     }
 }
