@@ -209,7 +209,11 @@ internal import MarkdownUICore
 
         /// Whether the platform makes an edit itself, which records it before TextKit mutates storage.
         func shouldReplaceCharacters(in range: NSRange, with replacement: String) -> Bool {
-            resolveEdit(replacing: range, with: replacement) == .native
+            guard resolveEdit(replacing: range, with: replacement) == .native else {
+                return false
+            }
+            bridge?.prepareLayout(forReplacing: range)
+            return true
         }
 
         /// The resolution of an edit that the session just made.
@@ -327,6 +331,7 @@ internal import MarkdownUICore
             switch resolveEdit(replacing: range, with: "\u{E000}") {
                 case .native:
                     recordComposition(in: range)
+                    bridge.prepareLayout(forReplacing: range)
                     return range
                 case .rejected:
                     return nil
@@ -450,6 +455,9 @@ internal import MarkdownUICore
                 range: nil,
                 leaves: edits.values.sorted { $0.unitRange.location < $1.unitRange.location }
             )
+            for range in ranges {
+                bridge?.prepareLayout(forReplacing: range)
+            }
             return true
         }
 

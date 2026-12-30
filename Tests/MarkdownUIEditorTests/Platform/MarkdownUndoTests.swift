@@ -479,6 +479,121 @@
             assertShows(MarkdownDocument(markdown: "AB"), editor)
         }
 
+        func testTypingAfterTheOwnerRemovesTheParagraphBelowATableDoesNotCrash() throws {
+            let (editor, undoManager) = try makeEditor("| A |\n| - |\n| c |\n\nquote\n\n---\n\n```\ncode\n```\n\nlast")
+            #if os(macOS)
+                editor.enabledTextCheckingTypes = 0
+            #endif
+            editor.convertsMarkdownShortcuts = true
+            func type(_ text: String, replacing range: NSRange) {
+                editor.selectedRange = range
+                event(undoManager) { editor.type(text) }
+                editor.layOutViewport()
+            }
+            func range(of text: String) -> NSRange {
+                (editor.projectedText as NSString).range(of: text)
+            }
+
+            // Replaces the last paragraph, including its line break.
+            type("#", replacing: range(of: "last\n"))
+            type("x", replacing: NSRange(location: range(of: "quote").location + 1, length: 0))
+            // Typing right after the table makes a new paragraph below it.
+            type("b", replacing: NSRange(location: range(of: "\u{FFFC}").location + 1, length: 0))
+            event(undoManager) { editor.type("c") }
+            editor.layOutViewport()
+            editor.document = MarkdownDocument(blocks: editor.document.blocks.filter { $0 != .paragraph([.text("bc")]) })
+            editor.layOutViewport()
+            type(" ", replacing: NSRange(location: range(of: "#").location + 1, length: 0))
+
+            XCTAssertEqual(editor.document.blocks.last, .heading(level: .one, content: []))
+        }
+
+        func testTypingBelowDeletedCodeThatWasNeverLaidOutDoesNotCrash() throws {
+            let lines = (100 ..< 500).map { "line \($0)" }
+            let (editor, undoManager) = try makeEditor("```\n" + lines.joined(separator: "\n") + "\n```\n\nlast")
+            func range(of text: String) -> NSRange {
+                (editor.projectedText as NSString).range(of: text)
+            }
+            // The top and the end of the text get a layout, as after jumping to the end.
+            editor.layOutViewport()
+            let layout = try XCTUnwrap(editor.textLayoutManager)
+            let content = try XCTUnwrap(layout.textContentManager)
+            let lastLine = try XCTUnwrap(content.location(content.documentRange.location, offsetBy: range(of: "line 499").location))
+            try layout.ensureLayout(for: XCTUnwrap(NSTextRange(location: lastLine, end: content.documentRange.endLocation)))
+
+            // The text view deletes these lines and types the letter itself.
+            editor.selectedRange = NSUnionRange(range(of: "line 400\n"), range(of: "line 409\n"))
+            event(undoManager) { editor.pressBackspace() }
+            editor.selectedRange = range(of: "last")
+            event(undoManager) { editor.type("z") }
+
+            let kept = lines[..<300] + lines[310...]
+            XCTAssertEqual(editor.document.blocks, [
+                .codeBlock(info: nil, content: kept.joined(separator: "\n") + "\n"),
+                .paragraph([.text("z")])
+            ])
+        }
+
+        func testRandomEditsBetweenLayoutsDoNotCrash() throws {
+            let (editor, undoManager) = try makeEditor("")
+            #if os(macOS)
+                editor.enabledTextCheckingTypes = 0
+            #endif
+            editor.convertsMarkdownShortcuts = true
+            let document = MarkdownDocument(
+                markdown: "# Title\n\ntext\n\n- one\n- two\n\n|A|\n|-|\n|c|\n\n> quote\n\n---\n\n```\ncode\nmore\nlines\n```\n\nlast"
+            )
+            let commands: [MarkdownEditorCommand] = [
+                .convertList(.unordered), .indent, .outdent, .convertBlock(.blockquote), .insertThematicBreak, .insertTable(columns: 1, bodyRows: 1)
+            ]
+            // On macOS and iOS 27.3, seed 490 crashes when TextKit is not told about each replacement.
+            for seed in 460 ... 520 as ClosedRange<UInt64> {
+                var random = SeededGenerator(state: seed)
+                editor.document = MarkdownDocument()
+                editor.document = document
+                editor.layOutViewport()
+                for step in 0 ..< 12 {
+                    let length = editor.projectedText.utf16.count
+                    // Edits close to the last one more often remove text that has no layout yet.
+                    let isClose = Int.random(in: 0 ..< 3, using: &random) > 0
+                    let location = isClose
+                        ? min(length, max(0, editor.selectedRange.location - Int.random(in: 0 ... 12, using: &random)))
+                        : Int.random(in: 0 ... length, using: &random)
+                    let selected = Bool.random(using: &random) ? Int.random(in: 0 ... min(24, length - location), using: &random) : 0
+                    editor.selectedRange = NSRange(location: location, length: selected)
+                    switch Int.random(in: 0 ..< 18, using: &random) {
+                        case 0 ..< 3: event(undoManager) { editor.type(["a", " ", "-", "#"].randomElement(using: &random) ?? "a") }
+                        case 3: event(undoManager) { editor.pressBackspace() }
+                        case 4: event(undoManager) { editor.pressReturn() }
+                        case 5: event(undoManager) { editor.perform(commands.randomElement(using: &random) ?? .indent) }
+                        case 6:
+                            editor.compose(["n", "ni"])
+                            event(undoManager) { Bool.random(using: &random) ? editor.commitComposition("é") : editor.cancelComposition() }
+                        case 7: undoManager.undo()
+                        case 8: undoManager.redo()
+                        case 9 ..< 13:
+                            // Shortening the last paragraph reads what TextKit kept about the end of the text.
+                            let line = (editor.projectedText as NSString).lineRange(for: NSRange(location: max(0, length - 1), length: 0))
+                            editor.selectedRange = NSRange(location: line.location, length: max(0, line.length - 1))
+                            event(undoManager) { editor.type(["z", "longer text"].randomElement(using: &random) ?? "z") }
+                        default:
+                            var blocks = editor.document.blocks
+                            if !blocks.isEmpty {
+                                blocks.remove(at: Int.random(in: 0 ..< blocks.count, using: &random))
+                            }
+                            if Bool.random(using: &random) {
+                                blocks.insert(.paragraph([.text("new")]), at: Int.random(in: 0 ... blocks.count, using: &random))
+                            }
+                            editor.document = MarkdownDocument(blocks: blocks)
+                    }
+                    if Int.random(in: 0 ..< 3, using: &random) == 0 {
+                        editor.layOutViewport()
+                    }
+                    editor.assertProjectsDocument("seed \(seed), step \(step)")
+                }
+            }
+        }
+
         func testRandomEditsUndoAndRedoKeepTextAndDocumentTogether() throws {
             for seed in 1 ... 12 as ClosedRange<UInt64> {
                 try editRandomly(seed: seed, steps: 60)
@@ -691,6 +806,16 @@
             #else
                 resignFirstResponder()
                 becomeFirstResponder()
+            #endif
+        }
+
+        /// Lays out the visible text, as the display does between events.
+        func layOutViewport() {
+            textLayoutManager?.textViewportLayoutController.layoutViewport()
+            #if os(macOS)
+                layoutSubtreeIfNeeded()
+            #else
+                layoutIfNeeded()
             #endif
         }
 

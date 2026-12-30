@@ -928,6 +928,7 @@
             if wasUndoRegistrationEnabled {
                 undoManager?.disableUndoRegistration()
             }
+            prepareLayout(forReplacing: range)
             markdownTextStorage.replaceCharacters(in: range, with: replacement)
             needsLayout = true
             if wasUndoRegistrationEnabled {

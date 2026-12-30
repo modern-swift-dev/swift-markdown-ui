@@ -598,6 +598,7 @@
 
         /// Replaces projected text.
         func replaceAttributedCharacters(in range: NSRange, with replacement: NSAttributedString) {
+            prepareLayout(forReplacing: range)
             markdownTextStorage.replaceCharacters(in: range, with: replacement)
             setNeedsLayout()
         }
