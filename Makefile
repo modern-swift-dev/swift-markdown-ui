@@ -39,16 +39,20 @@ test-macos:
 test-ios:
 	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk iphonesimulator -destination "$(IOS_SIMULATOR)" 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
-# A Mac Catalyst test bundle has no host app, so UIKit can't create the windows these
-# editor test classes put an editor in. They run on iOS instead.
-CATALYST_SKIPPED_TESTS := MarkdownAtomicBlockEditingTests MarkdownCodeBlockEditingTests \
-	MarkdownCompositionTests MarkdownEditorAppearanceTests MarkdownEditorListBindingTests MarkdownTableAttachmentTests \
-	MarkdownTextViewDynamicTypeTests MarkdownTextViewReadOnlyTests MarkdownTextViewSnapshotTests \
-	MarkdownTextViewTests MarkdownUndoTests
+# A Mac Catalyst test bundle has no host app, so UIKit can't create the windows that
+# these test classes put views in. They run on iOS instead.
+CATALYST_SKIPPED_TESTS := $(addprefix MarkdownUIEditorTests/, \
+	MarkdownAtomicBlockEditingTests MarkdownCodeBlockEditingTests \
+	MarkdownCommandAvailabilityTests MarkdownCompositionTests MarkdownEditingSessionTests \
+	MarkdownEditorAppearanceTests MarkdownEditorListBindingTests MarkdownHeadingAndListEditingTests \
+	MarkdownHostChangeTests MarkdownPasteboardTests MarkdownPastingTests MarkdownTableAttachmentTests \
+	MarkdownTaskCheckboxLayerTests MarkdownTextViewDynamicTypeTests MarkdownTextViewReadOnlyTests \
+	MarkdownTextViewSnapshotTests MarkdownTextViewTests MarkdownUndoTests) \
+	$(addprefix MarkdownUITests/, BlockMarginTests MarkdownAccessibilityTests TableDecorationTests)
 
 test-maccatalyst:
 	set -o pipefail && xcodebuild test -scheme $(SCHEME) -sdk macosx -destination 'platform=macOS,variant=Mac Catalyst' \
-		$(foreach test,$(CATALYST_SKIPPED_TESTS),-skip-testing:MarkdownUIEditorTests/$(test)) 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
+		$(foreach test,$(CATALYST_SKIPPED_TESTS),-skip-testing:$(test)) 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
 build-macos:
 	set -o pipefail && xcodebuild build -scheme $(SCHEME) -sdk macosx -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q

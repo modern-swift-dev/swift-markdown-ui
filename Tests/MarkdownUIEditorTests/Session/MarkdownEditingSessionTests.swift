@@ -2,16 +2,16 @@ import Foundation
 @testable import MarkdownUIEditor
 import XCTest
 
-#if canImport(AppKit)
-    import AppKit
-
-    private typealias PlatformColor = NSColor
-    private typealias PlatformFont = NSFont
-#elseif canImport(UIKit)
+#if canImport(UIKit)
     import UIKit
 
     private typealias PlatformColor = UIColor
     private typealias PlatformFont = UIFont
+#elseif canImport(AppKit)
+    import AppKit
+
+    private typealias PlatformColor = NSColor
+    private typealias PlatformFont = NSFont
 #endif
 
 @MainActor final class MarkdownEditingSessionTests: XCTestCase {
