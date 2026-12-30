@@ -36,8 +36,15 @@ it with `markdownEditorImageProvider(_:)`. Relative image paths resolve against
 the editor's `baseURL`. Without a provider, the image attachment displays its
 alternative text.
 
-On macOS, animated images such as GIFs play unless Reduce Motion is on. iOS and visionOS
-show their first frame.
+On macOS, animated GIF and PNG images play unless Reduce Motion is on. An animation with more
+than 4 megapixels per frame shows its first frame, as does a PNG whose frames together have
+more than 32 megapixels. iOS and visionOS always show the first frame.
+
+``MarkdownURLSessionImageProvider`` limits the memory that decoding an image can take, and
+rejects images that need more. It reads bitmap formats, such as PNG, JPEG and HEIC. Vector
+images, such as SVG and PDF files, show their alternative text. To show them, draw them in
+your own ``MarkdownEditorImageProvider``, and only for sources you trust: drawing a small SVG
+file can take a lot of memory and time.
 
 ```swift
 import MarkdownUIEditor

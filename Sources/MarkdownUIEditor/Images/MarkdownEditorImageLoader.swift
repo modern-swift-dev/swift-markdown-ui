@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 internal import MarkdownUICore
+import UniformTypeIdentifiers
 
 #if os(iOS) || os(visionOS)
     import UIKit
@@ -66,8 +67,16 @@ internal import MarkdownUICore
         /// The loader behind every `MarkdownURLSessionImageProvider()`, so editors share one cache.
         static let shared = MarkdownEditorImageLoader()
 
-        /// Images with more pixels than this (512 MB at 4 bytes per pixel) are rejected before decoding.
+        /// Images with more pixels than this are rejected, even if they could be decoded at a reduced size.
         nonisolated static let maximumPixelCount = 128 * 1024 * 1024
+
+        /// Files with more frames or pages are rejected, because reading so many headers is slow as well.
+        nonisolated static let maximumFrameCount = 10000
+
+        #if !(os(iOS) || os(visionOS))
+            /// Larger animations show their first frame, because AppKit decodes each frame on the main thread.
+            nonisolated static let maximumAnimatedPixelCount = 4 * 1024 * 1024
+        #endif
 
         var pendingLoadCount: Int {
             queue.waitingCount
@@ -372,38 +381,17 @@ internal import MarkdownUICore
             _ data: Data, maximumPixelSize: Int, maximumPixelCount: Int = maximumPixelCount
         ) throws -> (image: MarkdownEditorPlatformImage, cost: Int) {
             try Task.checkCancellation()
-            let source = CGImageSourceCreateWithData(data as CFData, nil)
-            let index = source.map(CGImageSourceGetPrimaryImageIndex) ?? 0
-            guard let source,
-                  let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
-                  let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-                  let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-                  width > 0, height > 0 else {
-                // Formats ImageIO can't describe keep their native decoding and are never cached.
-                return (try nativeImage(data), Int.max)
+            guard let source = try EncodedImage.source(of: data),
+                  let image = try primaryImage(of: source, maximumPixelCount: maximumPixelCount) else {
+                throw MarkdownEditorImageProviderError.invalidImageData
             }
-            let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
-            // Header dimensions are checked first, so a small file can't claim a huge bitmap.
-            guard !overflow, pixels <= maximumPixelCount else {
-                throw URLError(.cannotDecodeContentData, userInfo: [
-                    NSLocalizedDescriptionKey: "The image's \(width)×\(height) pixels exceed the \(maximumPixelCount)-pixel limit."
-                ])
-            }
-            // Native images keep the encoded data and decode one 4-byte-per-pixel frame when drawn.
-            let (nativeCost, nativeOverflow) = data.count.addingReportingOverflow(pixels * 4)
             #if !(os(iOS) || os(visionOS))
-                // NSImageView animates multi-frame bitmaps such as GIFs, which a single thumbnail can't.
-                if CGImageSourceGetCount(source) > 1 {
-                    return (try nativeImage(data), nativeOverflow ? Int.max : nativeCost)
+                if let animation = animation(data, source: source, image: image) {
+                    return animation
                 }
             #endif
-            guard let bitmap = CGImageSourceCreateThumbnailAtIndex(source, index, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: max(1, min(maximumPixelSize, max(width, height)))
-            ] as CFDictionary) else {
-                return (try nativeImage(data), nativeOverflow ? Int.max : nativeCost)
+            guard let bitmap = image.decoded(maximumPixelDimension: maximumPixelSize) else {
+                throw MarkdownEditorImageProviderError.invalidImageData
             }
             try Task.checkCancellation()
             // Only this bitmap is retained; the encoded data and any other frames are released.
@@ -411,39 +399,66 @@ internal import MarkdownUICore
             let cost = bitmapOverflow ? Int.max : bitmapCost
             #if os(iOS) || os(visionOS)
                 // UIImage(data:) has a scale of 1, so a smaller bitmap gets a proportionally smaller scale.
-                let scale = CGFloat(max(bitmap.width, bitmap.height)) / CGFloat(max(width, height))
+                let scale = CGFloat(max(bitmap.width, bitmap.height)) / CGFloat(image.longestSide)
                 return (UIImage(cgImage: bitmap, scale: scale, orientation: .up), cost)
             #else
                 // Each stored axis measures 72 / DPI points per pixel. DPI describes the stored axes, so
                 // a rotation that swaps them swaps their point lengths too. AppKit draws the bitmap
                 // into this size, whether or not ImageIO resampled it to the same proportions.
                 func points(_ pixels: Int, dpi key: CFString) -> CGFloat {
-                    let dpi = (properties[key] as? NSNumber)?.doubleValue ?? 72
+                    let dpi = (image.properties[key] as? NSNumber)?.doubleValue ?? 72
                     return CGFloat(pixels) * 72 / (dpi > 0 ? dpi : 72)
                 }
-                let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)
-                    .flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
-                let swapsAxes = [.left, .leftMirrored, .right, .rightMirrored].contains(orientation)
-                let storedWidth = points(width, dpi: kCGImagePropertyDPIWidth)
-                let storedHeight = points(height, dpi: kCGImagePropertyDPIHeight)
-                let size = swapsAxes
+                let storedWidth = points(image.width, dpi: kCGImagePropertyDPIWidth)
+                let storedHeight = points(image.height, dpi: kCGImagePropertyDPIHeight)
+                let size = image.orientation.swapsAxes
                     ? NSSize(width: storedHeight, height: storedWidth)
                     : NSSize(width: storedWidth, height: storedHeight)
                 return (NSImage(cgImage: bitmap, size: size), cost)
             #endif
         }
 
-        private nonisolated static func nativeImage(_ data: Data) throws -> MarkdownEditorPlatformImage {
-            #if os(iOS) || os(visionOS)
-                guard let image = UIImage(data: data) else {
-                    throw MarkdownEditorImageProviderError.invalidImageData
+        /// Checks the size of every frame or page, and returns the one that is shown first.
+        private nonisolated static func primaryImage(of source: CGImageSource, maximumPixelCount: Int) throws -> EncodedImage? {
+            let count = CGImageSourceGetCount(source)
+            guard count <= maximumFrameCount else {
+                throw URLError(.cannotDecodeContentData, userInfo: [
+                    NSLocalizedDescriptionKey: "The image has more than \(maximumFrameCount) frames."
+                ])
+            }
+            let primaryIndex = CGImageSourceGetPrimaryImageIndex(source)
+            var primaryImage: EncodedImage?
+            for index in 0 ..< count {
+                let image = try EncodedImage(source: source, index: index, maximumPixelCount: maximumPixelCount)
+                if index == primaryIndex {
+                    primaryImage = image
                 }
-            #else
-                guard let image = NSImage(data: data) else {
-                    throw MarkdownEditorImageProviderError.invalidImageData
-                }
-            #endif
-            return image
+            }
+            return primaryImage
         }
+
+        #if !(os(iOS) || os(visionOS))
+            /// Keeps an animated GIF or PNG encoded, so that image views play it, if its frames need little memory.
+            private nonisolated static func animation(
+                _ data: Data, source: CGImageSource, image: EncodedImage
+            ) -> (image: NSImage, cost: Int)? {
+                let count = CGImageSourceGetCount(source)
+                guard count > 1, image.width * image.height <= maximumAnimatedPixelCount else {
+                    return nil
+                }
+                // AppKit reuses one bitmap for a GIF, but keeps every frame of a PNG once it was shown.
+                let bitmaps: Int
+                switch CGImageSourceGetType(source) as String? {
+                    case UTType.gif.identifier: bitmaps = 1
+                    case UTType.png.identifier: bitmaps = count
+                    default: return nil
+                }
+                let pixelCount = image.width * image.height * bitmaps
+                guard pixelCount <= EncodedImage.maximumBitmapPixelCount else {
+                    return nil
+                }
+                return NSImage(data: data).map { ($0, data.count + pixelCount * 4) }
+            }
+        #endif
     }
 #endif

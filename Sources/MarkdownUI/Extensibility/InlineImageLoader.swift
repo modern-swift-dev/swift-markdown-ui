@@ -65,10 +65,6 @@ actor InlineImageLoader {
     typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
     typealias Decode = @Sendable (Data, Key) async throws -> Decoded
 
-    /// Images with more pixels than this (128 MB at 4 bytes per pixel) are decoded at a
-    /// reduced size that keeps their natural layout size, whatever the requested resolution.
-    static let maximumDecodedPixelCount = 32 * 1024 * 1024
-
     static let shared = InlineImageLoader()
 
     private struct Job {
@@ -93,6 +89,9 @@ actor InlineImageLoader {
         var newer: Key?
     }
 
+    /// Downloaded bodies that may wait to be decoded without holding a download slot.
+    static let maximumWaitingBodies = 4
+
     private let maximumConcurrentDecodes: Int
     private let maximumCacheCost: Int
     private let maximumCacheCount: Int
@@ -106,7 +105,8 @@ actor InlineImageLoader {
     private let decode: Decode
     private var jobs: [UUID: Job] = [:]
     private var jobForKey: [Key: UUID] = [:]
-    /// Limits downloads; decoding has its own limit so CPU-bound work doesn't hold network slots.
+    /// Limits downloads. Decoding has its own limit so CPU-bound work doesn't hold network slots, but a download
+    /// keeps its slot while ``maximumWaitingBodies`` others wait to be decoded, so bodies can't pile up in memory.
     private var downloads: ImageRequestQueue<UUID>
 
     var pendingLoadCount: Int {
@@ -290,8 +290,6 @@ actor InlineImageLoader {
                         try await load(job.key, job.caching)
                     }
                     if case let .downloaded(data, expiration, validators) = image {
-                        // Let other downloads start while this body waits to be decoded.
-                        await self.finishDownload(jobID)
                         try await self.acquireDecodeSlot(for: jobID)
                         let decoded: Result<Decoded, any Error>
                         do {
@@ -315,15 +313,11 @@ actor InlineImageLoader {
         }
     }
 
-    private func finishDownload(_ jobID: UUID) {
-        downloads.remove(jobID)
-        startPendingLoads()
-    }
-
     private func acquireDecodeSlot(for jobID: UUID) async throws {
         try Task.checkCancellation()
         guard decodeCount >= maximumConcurrentDecodes else {
             decodeCount += 1
+            releaseDownloadSlot(of: jobID)
             return
         }
         try await withTaskCancellationHandler {
@@ -333,6 +327,7 @@ actor InlineImageLoader {
                     return
                 }
                 decodeWaiters.append((jobID, continuation))
+                releaseDownloadSlotsOfWaitingBodies()
             }
         } onCancel: {
             Task { await self.cancelDecodeWait(for: jobID) }
@@ -344,14 +339,30 @@ actor InlineImageLoader {
             decodeCount -= 1
         } else {
             // Hand the slot directly to the oldest waiter.
-            decodeWaiters.removeFirst().continuation.resume()
+            let next = decodeWaiters.removeFirst()
+            releaseDownloadSlot(of: next.jobID)
+            next.continuation.resume()
+            releaseDownloadSlotsOfWaitingBodies()
         }
     }
 
     private func cancelDecodeWait(for jobID: UUID) {
         if let index = decodeWaiters.firstIndex(where: { $0.jobID == jobID }) {
             decodeWaiters.remove(at: index).continuation.resume(throwing: CancellationError())
+            releaseDownloadSlotsOfWaitingBodies()
         }
+    }
+
+    private func releaseDownloadSlotsOfWaitingBodies() {
+        for waiter in decodeWaiters.prefix(Self.maximumWaitingBodies) {
+            releaseDownloadSlot(of: waiter.jobID)
+        }
+    }
+
+    /// Lets another download start. Does nothing when the slot was released before.
+    private func releaseDownloadSlot(of jobID: UUID) {
+        downloads.remove(jobID)
+        startPendingLoads()
     }
 
     private func finish(jobID: UUID, result: Result<LoadResult, any Error>) {
@@ -573,40 +584,21 @@ actor InlineImageLoader {
     static func decode(
         _ data: Data,
         resolution: DefaultInlineImageProvider.Resolution,
-        maximumPixelCount: Int = maximumDecodedPixelCount
+        maximumBitmapPixelCount: Int = EncodedImage.maximumBitmapPixelCount
     ) throws -> Decoded {
         try Task.checkCancellation()
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+        guard let source = try EncodedImage.source(of: data),
+              let encoded = try EncodedImage(source: source, index: 0, maximumBitmapPixelCount: maximumBitmapPixelCount) else {
             throw URLError(.cannotDecodeContentData)
         }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        guard let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              width > 0, height > 0 else {
-            throw URLError(.cannotDecodeContentData)
-        }
-        let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)
-            .flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
-
-        // Pixel dimensions come from the header, so oversized images never decode at full size.
-        let longestSide = max(width, height)
+        let width = encoded.width, height = encoded.height, longestSide = encoded.longestSide
         let (layoutLongestSide, decodingLimit) = switch resolution {
             case .original: (longestSide, longestSide)
             case let .maximumPixelDimension(dimension): (min(longestSide, dimension), min(longestSide, dimension))
             case let .downsampled(dimension): (longestSide, min(longestSide, dimension))
         }
-        let pixelBudgetScale = (Double(maximumPixelCount) / (Double(width) * Double(height))).squareRoot()
-        let decodedLongestSide = max(1, Int(min(Double(decodingLimit), Double(longestSide) * pixelBudgetScale)))
-
-        let image: CGImage? = if decodedLongestSide == longestSide, orientation == .up {
-            CGImageSourceCreateImageAtIndex(source, 0, [
-                kCGImageSourceShouldCacheImmediately: true
-            ] as CFDictionary)
-        } else {
-            // CGImage has no orientation metadata, so thumbnails also normalize the pixels
-            // without first decoding a second bitmap.
-            thumbnail(source, maximumPixelDimension: decodedLongestSide)
-        }
+        let decodedLongestSide = min(decodingLimit, encoded.longestDecodableSide)
+        let image = encoded.decoded(maximumPixelDimension: decodedLongestSide)
         try Task.checkCancellation()
         guard let image else {
             throw URLError(.cannotDecodeContentData)
@@ -616,33 +608,7 @@ actor InlineImageLoader {
         }
         let layoutScale = CGFloat(layoutLongestSide) / CGFloat(longestSide)
         let size = CGSize(width: CGFloat(width) * layoutScale, height: CGFloat(height) * layoutScale)
-        return Decoded(image: image, size: orientation.swapsAxes ? CGSize(width: size.height, height: size.width) : size)
-    }
-
-    private static func thumbnail(_ source: CGImageSource, maximumPixelDimension: Int) -> CGImage? {
-        CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maximumPixelDimension
-        ] as CFDictionary)
-    }
-}
-
-private extension CGImagePropertyOrientation {
-    var swapsAxes: Bool {
-        switch self {
-            case .left,
-                 .leftMirrored,
-                 .right,
-                 .rightMirrored:
-                true
-            case .down,
-                 .downMirrored,
-                 .up,
-                 .upMirrored:
-                false
-        }
+        return Decoded(image: image, size: encoded.orientation.swapsAxes ? CGSize(width: size.height, height: size.width) : size)
     }
 }
 

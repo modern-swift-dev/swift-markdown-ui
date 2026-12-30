@@ -28,7 +28,7 @@ final class ImageDecodingOrientationTests: XCTestCase {
                 XCTAssertEqual(try quadrantColors(image), expectedColors, "Orientation \(orientation), \(resolution)")
             }
             // Decoding above the pixel budget also normalizes orientation and keeps the layout size.
-            let reduced = try InlineImageLoader.decode(data, resolution: .original, maximumPixelCount: 800)
+            let reduced = try InlineImageLoader.decode(data, resolution: .original, maximumBitmapPixelCount: 800)
             XCTAssertEqual(reduced.image.width, swapsAxes ? 20 : 40, "Orientation \(orientation)")
             XCTAssertEqual(reduced.image.height, swapsAxes ? 40 : 20, "Orientation \(orientation)")
             XCTAssertEqual(reduced.scale, 0.5, "Orientation \(orientation)")

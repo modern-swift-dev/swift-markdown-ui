@@ -572,6 +572,109 @@ import XCTest
         }
     }
 
+    func testEveryPageOfAFileCountsAgainstThePixelLimit() throws {
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, UTType.tiff.identifier as CFString, 2, nil))
+        for side in [10, 100] {
+            CGImageDestinationAddImage(destination, try grayImage(side: side), nil)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        XCTAssertThrowsError(try MarkdownEditorImageLoader.decode(data as Data, maximumPixelSize: 480, maximumPixelCount: 9999)) { error in
+            XCTAssertEqual((error as? URLError)?.code, .cannotDecodeContentData)
+        }
+        // Only the first page is kept, as a bitmap.
+        let (image, cost) = try MarkdownEditorImageLoader.decode(data as Data, maximumPixelSize: 480, maximumPixelCount: 10000)
+        XCTAssertEqual(image.size, CGSize(width: 10, height: 10))
+        XCTAssertLessThan(cost, 100 * 100)
+        #if os(macOS)
+            XCTAssertEqual(image.representations.count, 1)
+        #endif
+    }
+
+    func testFilesWithTooManyFramesFail() throws {
+        let frame: [UInt8] = [0x21, 0xF9, 4, 4, 10, 0, 0, 0, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0]
+        func gif(frameCount: Int) -> Data {
+            Data(Array("GIF89a".utf8) + [1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255])
+                + Data(repeatElement(frame, count: frameCount).joined()) + Data([0x3B])
+        }
+        XCTAssertNoThrow(try MarkdownEditorImageLoader.decode(gif(frameCount: 100), maximumPixelSize: 480))
+        let tooMany = gif(frameCount: MarkdownEditorImageLoader.maximumFrameCount + 1)
+        XCTAssertThrowsError(try MarkdownEditorImageLoader.decode(tooMany, maximumPixelSize: 480)) { error in
+            XCTAssertEqual((error as? URLError)?.code, .cannotDecodeContentData)
+        }
+    }
+
+    #if os(macOS)
+        func testOnlyAnimationsThatNeedLittleMemoryPlay() throws {
+            func frameCount(_ data: Data) throws -> Int {
+                let image = try MarkdownEditorImageLoader.decode(data, maximumPixelSize: 480).image
+                let bitmap = image.representations.first as? NSBitmapImageRep
+                return bitmap?.value(forProperty: .frameCount) as? Int ?? 1
+            }
+            XCTAssertEqual(try frameCount(encodedImage(.gif, width: 300, height: 200, frames: 3)), 3)
+            XCTAssertEqual(try frameCount(encodedImage(.png, width: 300, height: 200, frames: 3)), 3)
+            // 4 megapixels are 2048 × 2048 pixels.
+            XCTAssertEqual(try frameCount(encodedImage(.gif, width: 2048, height: 2048, frames: 2)), 2)
+            XCTAssertEqual(try frameCount(encodedImage(.gif, width: 2048, height: 2049, frames: 2)), 1)
+            // AppKit keeps every frame of a PNG, so many small ones need as much memory as a large image.
+            XCTAssertEqual(try frameCount(encodedImage(.png, width: 1024, height: 1024, frames: 32)), 32)
+            XCTAssertEqual(try frameCount(encodedImage(.png, width: 1024, height: 1024, frames: 33)), 1)
+        }
+    #endif
+
+    func testHEICPicturesThatAreLargerThanTheFileClaimsFail() throws {
+        // The header of an image that claims 512 × 512 pixels, but has 16384 × 8192.
+        let file = try XCTUnwrap(Data(base64Encoded: """
+        AAAAGGZ0eXBoZWljAAAAAG1pZjFoZWljAAABO21ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAADnBpdG0AAAAAAAEAAAAeaWxvYwAA
+        AABEAAABAAEAAAABAAABWwAAAAgAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAL9pcHJwAAAAoWlwY28AAAB1aHZjQwEECAAAAJ+oAAAAANLw
+        APz9+PgAAA8DoAABABdAAQwB//8ECAAAAwCfqAAAAwAA0roCQKEAAQAqQgEBBAgAAAMAn6gAAAMAANKgACAAgAIAFlukpMLwFoCAAAADAIAAAAyEogABAAZEAcBx
+        gxIAAAAUaXNwZQAAAAAAAAIAAAACAAAAABBwaXhpAAAAAAMICAgAAAAWaXBtYQAAAAAAAAABAAEDgQIDAAAAEG1kYXQAAAAEKAGtwA==
+        """, options: .ignoreUnknownCharacters))
+        XCTAssertThrowsError(try MarkdownEditorImageLoader.decode(file, maximumPixelSize: 100)) { error in
+            XCTAssertEqual((error as? URLError)?.code, .cannotDecodeContentData)
+        }
+    }
+
+    func testVectorImagesAreShownOnlyByCustomProviders() async throws {
+        let svg = Data("<svg xmlns='http://www.w3.org/2000/svg' width='90' height='20'><rect width='90' height='20'/></svg>".utf8)
+        for (name, data) in [("image.svg", svg), ("image.pdf", try pdf())] {
+            let url = try XCTUnwrap(URL(string: "https://example.invalid/\(name)"))
+            let builtIn = MarkdownURLSessionImageProvider(loader: MarkdownEditorImageLoader(fetch: { _ in
+                (data, URLResponse(url: url, mimeType: nil, expectedContentLength: data.count, textEncodingName: nil))
+            }))
+            do {
+                _ = try await builtIn.image(for: url)
+                XCTFail("\(name) isn't a bitmap")
+            } catch {
+                XCTAssertEqual(error as? MarkdownEditorImageProviderError, .invalidImageData, name)
+            }
+            let custom = DrawingProvider()
+            let image = MarkdownImageViewLoader(provider: custom, url: url)
+            var shown: MarkdownEditorPlatformImage?
+            image.start(for: self) { shown = $0 }
+            try await wait { shown != nil }
+            XCTAssertTrue(shown === custom.image, name)
+        }
+    }
+
+    private func pdf() throws -> Data {
+        let data = NSMutableData()
+        var page = CGRect(x: 0, y: 0, width: 20, height: 20)
+        let context = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: data)), mediaBox: &page, nil))
+        context.beginPDFPage(nil)
+        context.fill(CGRect(x: 0, y: 0, width: 10, height: 20))
+        context.endPDFPage()
+        context.closePDF()
+        return data as Data
+    }
+
+    private func grayImage(side: Int) throws -> CGImage {
+        try XCTUnwrap(CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        )?.makeImage())
+    }
+
     func testDecodeResolutionCoversTheAttachmentViewAtDisplayScale() {
         let longestSide = max(MarkdownImageAttachment.imageViewSize.width, MarkdownImageAttachment.imageViewSize.height)
         let pixelSize = MarkdownEditorImageLoader.maximumPixelSize()
@@ -635,6 +738,15 @@ import XCTest
             throw error
         }
         return .init(image: nativeImage(), cost: 1024, expiration: Date().addingTimeInterval(60))
+    }
+}
+
+/// Supplies an image of its own for any URL.
+@MainActor private final class DrawingProvider: MarkdownEditorImageProvider {
+    let image = MarkdownEditorPlatformImage()
+
+    func image(for url: URL) async throws -> MarkdownEditorPlatformImage {
+        image
     }
 }
 

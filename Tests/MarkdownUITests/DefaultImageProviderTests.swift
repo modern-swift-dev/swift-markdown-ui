@@ -81,7 +81,7 @@
         func testReducedDecodesKeepTheirNaturalLayoutSize() async throws {
             let data = try BlockImageProbe.encodedImage()
             let loader = InlineImageLoader(load: { _ in
-                let decoded = try InlineImageLoader.decode(data, resolution: .original, maximumPixelCount: 800)
+                let decoded = try InlineImageLoader.decode(data, resolution: .original, maximumBitmapPixelCount: 800)
                 XCTAssertEqual(decoded.image.width, 40)
                 return .init(image: decoded.image, size: decoded.size, expiration: nil)
             })

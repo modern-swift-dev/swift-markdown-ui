@@ -236,8 +236,14 @@ desired display size and screen scale in mind. The decoded-image cache budget do
 include images retained by visible views, downloads in progress, or active decoding
 allocations.
 
-Whatever the resolution, images with more than 32 megapixels decode at a reduced pixel
-size that keeps their layout size, and responses larger than 50 MB fail to load.
+Whatever the resolution, decoding never fills a bitmap of more than 128 MB. That is enough
+for 32 megapixels in most images. It is enough for more in grayscale images and in PNG images
+with a palette of up to 16 colors, and for fewer in images with more than 8 bits per channel
+and in animations. Larger JPEG, tiled HEIC and AVIF, and ordinary PNG images are read at a half
+or a quarter of their width and height, and keep their layout size. Images that can only be
+decoded as a whole, such as interlaced PNG, GIF and WebP images, fail to load instead, as do
+images that are still too large at a quarter of their size and responses larger than 50 MB. Up
+to four downloaded images can wait to be decoded without holding up other downloads.
 Downloads use a dedicated URL session with its own HTTP cache, limited to 20 MB in memory
 and 200 MB on disk. A download fails when it takes longer than 22 seconds, or when no data
 arrives for 15 seconds. The time it waits for its turn doesn't count.

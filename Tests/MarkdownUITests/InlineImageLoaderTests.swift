@@ -366,11 +366,11 @@ import XCTest
         CGImageDestinationAddImage(destination, try makeImage(width: 80, height: 40), nil)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
 
-        let withinBudget = try InlineImageLoader.decode(data as Data, resolution: .original, maximumPixelCount: 3200)
+        let withinBudget = try InlineImageLoader.decode(data as Data, resolution: .original, maximumBitmapPixelCount: 3200)
         XCTAssertEqual(withinBudget.image.width, 80)
         XCTAssertEqual(withinBudget.scale, 1)
 
-        let original = try InlineImageLoader.decode(data as Data, resolution: .original, maximumPixelCount: 800)
+        let original = try InlineImageLoader.decode(data as Data, resolution: .original, maximumBitmapPixelCount: 800)
         XCTAssertEqual(original.image.width, 40)
         XCTAssertEqual(original.image.height, 20)
         XCTAssertEqual(CGFloat(original.image.width) / original.scale, 80)
@@ -378,7 +378,7 @@ import XCTest
 
         // The budget also bounds explicit dimensions, keeping their requested layout size.
         let limited = try InlineImageLoader.decode(
-            data as Data, resolution: .maximumPixelDimension(60), maximumPixelCount: 800
+            data as Data, resolution: .maximumPixelDimension(60), maximumBitmapPixelCount: 800
         )
         XCTAssertEqual(limited.image.width, 40)
         XCTAssertEqual(CGFloat(limited.image.width) / limited.scale, 60, accuracy: 0.001)
@@ -602,6 +602,52 @@ import XCTest
         started = await decodes.started
         XCTAssertEqual(started.count, 2)
         XCTAssertFalse(started.contains(waiting.0))
+    }
+
+    func testDownloadsPauseWhileBodiesWaitToBeDecoded() async throws {
+        let fetches = try FetchProbe()
+        let decodes = DecodeProbe()
+        let loader = InlineImageLoader(
+            maximumConcurrentLoads: 2,
+            maximumConcurrentDecodes: 1,
+            fetch: { request in
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [:]))
+                await fetches.record(request)
+                return (fetches.png, response)
+            },
+            decode: { data, key in try await decodes.decode(data, key: key) }
+        )
+        let tasks = try (0 ..< 40).map { index in
+            let key = try key("\(index)")
+            return Task { try await loader.image(for: key) }
+        }
+        // One body is decoded, a few wait, and the others keep the two download slots.
+        let limit = 1 + InlineImageLoader.maximumWaitingBodies + 2
+        try await wait { await fetches.requests.count == limit }
+        try await Task.sleep(for: .milliseconds(100))
+        var requestCount = await fetches.requests.count
+        XCTAssertEqual(requestCount, limit)
+
+        // Cancelling the images that wait makes room for as many others.
+        let requested = await fetches.requests.compactMap { $0.url.flatMap { Int($0.lastPathComponent) } }
+        let decoding = await decodes.started.compactMap { Int($0) }
+        let cancelled = requested.filter { !decoding.contains($0) }
+        for index in cancelled {
+            tasks[index].cancel()
+            _ = await tasks[index].result
+        }
+        try await wait { await fetches.requests.count == limit + cancelled.count }
+        try await Task.sleep(for: .milliseconds(100))
+        requestCount = await fetches.requests.count
+        XCTAssertEqual(requestCount, limit + cancelled.count)
+
+        await decodes.release()
+        for (index, task) in tasks.enumerated() where !cancelled.contains(index) {
+            _ = try await task.value
+        }
+        let started = await decodes.started
+        XCTAssertEqual(started.count, tasks.count - cancelled.count)
     }
 
     func testFileAndDataURLsAreDecodedWithTheResolutionLimit() async throws {

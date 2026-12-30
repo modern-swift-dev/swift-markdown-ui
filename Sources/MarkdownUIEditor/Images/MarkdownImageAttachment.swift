@@ -69,6 +69,14 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
     /// dedicated URL session with its own HTTP cache, limited to 20 MB in memory and 200 MB on
     /// disk. A download fails when it takes longer than 22 seconds, or when no data arrives for
     /// 15 seconds. The time it waits for its turn doesn't count.
+    ///
+    /// Loading fails for a response over 50 MB, and for a file in which any image, frame or page has more than
+    /// 128 megapixels (128 × 1,024 × 1,024 pixels) or can't be decoded with a bitmap of at most 128 MB. That is
+    /// enough for 32 megapixels in most images. It is enough for more in grayscale images and in PNG images with a
+    /// palette of up to 16 colors, and for fewer in images with more than 8 bits per channel and in animations.
+    /// Larger images load if their format can be read at a reduced size, as JPEG, tiled HEIC and AVIF, and most PNG
+    /// images can.
+    /// Only bitmap formats load. For SVG and PDF files, use a provider of your own.
     @MainActor public final class MarkdownURLSessionImageProvider: MarkdownEditorImageProvider {
         let loader: MarkdownEditorImageLoader
 
