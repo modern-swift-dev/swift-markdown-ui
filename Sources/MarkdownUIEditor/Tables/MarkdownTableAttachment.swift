@@ -213,6 +213,8 @@ func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     var commitComposition: (() -> Void)?
     /// Whether an input method is composing text in a cell of the grid.
     var isComposing: (() -> Bool)?
+    /// The texts that the cells of the grid show.
+    var cellTexts: (() -> [NSAttributedString])?
     /// Runs once, after the text being composed in a cell is committed or cancelled.
     var onCompositionEnd: (() -> Void)?
     /// Whether the grid's cells accept edits, following the enclosing text view.
@@ -669,25 +671,27 @@ enum MarkdownTableCellSourceCodec {
 #if os(iOS) || os(visionOS) || canImport(AppKit)
     /// The editor theme and image loading that cell text is projected with.
     ///
-    /// Equal configurations hold the same theme and image provider objects, so a
-    /// theme or provider is never mistaken for another one created at its address.
-    /// Image loading policies can't be compared, so equality ignores them.
+    /// Equal configurations hold the same theme, image provider and policy store objects, so
+    /// one of them is never mistaken for another one created at its address.
     struct MarkdownTableCellConfiguration: Hashable {
         /// The editor theme, already scaled to the editor's text size, or nil for the
         /// basic theme of a table outside an editor.
         var theme: MarkdownEditorTheme?
         var baseURL: URL?
         var imageProvider: any MarkdownEditorImageProvider?
-        var imageLoadingPolicy = MarkdownEditorImageLoadingPolicy.allowAll
+        /// Images follow changes of its policy themselves.
+        var imagePolicyStore: MarkdownEditorImagePolicyStore?
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.theme === rhs.theme && lhs.baseURL == rhs.baseURL && lhs.imageProvider === rhs.imageProvider
+                && lhs.imagePolicyStore === rhs.imagePolicyStore
         }
 
         func hash(into hasher: inout Hasher) {
             hasher.combine(theme.map(ObjectIdentifier.init))
             hasher.combine(baseURL)
             hasher.combine(imageProvider.map(ObjectIdentifier.init))
+            hasher.combine(imagePolicyStore.map(ObjectIdentifier.init))
         }
     }
 
@@ -696,7 +700,6 @@ enum MarkdownTableCellSourceCodec {
         /// the cells of a loaded grid when the configuration changed.
         func configureCells(_ configuration: MarkdownTableCellConfiguration) {
             let changed = cellConfiguration != configuration
-            // A new image loading policy applies to cells projected afterwards, as in the editor's text.
             cellConfiguration = configuration
             if changed {
                 presentCells()
@@ -724,7 +727,7 @@ enum MarkdownTableCellSourceCodec {
             reusing images: MarkdownProjectionBuilder.ReusableAttachments?
         ) -> NSAttributedString {
             let content = table.content(at: position) ?? []
-            // Image attachments keep the image loading policy, which a cache key can't compare.
+            // Image attachments belong to one cell, so they can't be cached.
             guard !content.contains(where: \.containsImage) else {
                 return projectRichText(content, at: position, defaultTheme: defaultTheme, reusing: images)
             }
@@ -800,7 +803,7 @@ enum MarkdownTableCellSourceCodec {
                 theme: theme,
                 baseURL: configuration.baseURL,
                 imageProvider: configuration.imageProvider,
-                imageLoadingPolicy: configuration.imageLoadingPolicy,
+                imagePolicyStore: configuration.imagePolicyStore,
                 callbacks: .init(),
                 reusing: images
             )
@@ -1311,6 +1314,9 @@ enum MarkdownTableCellSourceCodec {
             }
             controller.isComposing = { [weak self] in
                 self?.fields.values.contains { $0.markedTextRange != nil } ?? false
+            }
+            controller.cellTexts = { [weak self] in
+                self?.fields.values.map(\.textStorage) ?? []
             }
             controller.onEditabilityChange = { [weak self] in
                 guard let self, let controller = self.controller else {
@@ -2069,6 +2075,9 @@ enum MarkdownTableCellSourceCodec {
             }
             controller.isComposing = { [weak self] in
                 self?.fields.values.contains { $0.hasMarkedText() } ?? false
+            }
+            controller.cellTexts = { [weak self] in
+                self?.fields.values.map { $0.attributedString() } ?? []
             }
             controller.onEditabilityChange = { [weak self] in
                 guard let self, let controller = self.controller else {

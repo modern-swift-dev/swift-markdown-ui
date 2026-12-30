@@ -20,9 +20,8 @@ internal import MarkdownUICore
 ///   .markdownEditorImageLoadingPolicy(.allowing(schemes: ["https"], hosts: ["images.example.com"]))
 /// ```
 ///
-/// In SwiftUI, set the policy before the editor appears. Changing it applies to images the editor
-/// displays afterwards and doesn't reload images that are already requested or shown. Setting a text
-/// view's `imageLoadingPolicy` redraws the document instead.
+/// A new policy applies to all of an editor's images at once, including those in table cells. Images it blocks,
+/// or whose redirects it blocks, stop loading and show their alternative text. Images it now allows load.
 public struct MarkdownEditorImageLoadingPolicy: Sendable {
     let rule: ImageURLRule
 

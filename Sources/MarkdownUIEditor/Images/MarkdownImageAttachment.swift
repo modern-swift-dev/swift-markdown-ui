@@ -106,87 +106,138 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
     }
 
     /// Owns an image attachment's request for its native views, retaining a completed image
-    /// across detach/reattach cycles.
+    /// across detach/reattach cycles. Follows changes of the image loading policy.
     @MainActor final class MarkdownImageViewLoader {
+        private struct WeakView {
+            weak var view: AnyObject?
+            /// Shows an image, or the alternative text if there is none.
+            let show: @MainActor (MarkdownEditorPlatformImage?) -> Void
+        }
+
         let provider: any MarkdownEditorImageProvider?
         let url: URL?
-        /// The rule redirects must follow. A blocked URL has no provider.
-        let rule: ImageURLRule
+        let policyStore: MarkdownEditorImagePolicyStore
+        private let decisions: MarkdownImagePolicyDecisions
         private var task: Task<Void, Never>?
-        private var image: MarkdownEditorPlatformImage?
-        /// The views waiting for the request in progress, by identity.
-        private var waiting: [ObjectIdentifier: @MainActor (MarkdownEditorPlatformImage) -> Void] = [:]
+        private(set) var image: MarkdownEditorPlatformImage?
+        /// Whether a new policy decided differently, and the image wasn't requested since then.
+        private var needsLoad = false
+        /// The views showing this image, by identity.
+        private var views: [ObjectIdentifier: WeakView] = [:]
 
-        init(provider: any MarkdownEditorImageProvider?, url: URL?, rule: ImageURLRule = .allowAll) {
+        init(provider: any MarkdownEditorImageProvider?, url: URL?, policyStore: MarkdownEditorImagePolicyStore? = nil) {
+            let policyStore = policyStore ?? MarkdownEditorImagePolicyStore()
             self.provider = provider
             self.url = url
-            self.rule = rule
+            self.policyStore = policyStore
+            self.decisions = MarkdownImagePolicyDecisions(policyStore)
+            policyStore.add(self)
         }
 
         deinit { task?.cancel() }
 
-        /// Calls `onLoad` with the image once it is loaded, starting the request unless one is in progress.
-        func start(for view: AnyObject, onLoad: @escaping @MainActor (MarkdownEditorPlatformImage) -> Void) {
+        /// Calls `show` with the image once it is loaded, and again whenever that changes because of the policy,
+        /// with `nil` for no image. Starts the request unless one is in progress or the policy blocks it.
+        func start(for view: AnyObject, show: @escaping @MainActor (MarkdownEditorPlatformImage?) -> Void) {
+            views[ObjectIdentifier(view)] = WeakView(view: view, show: show)
             if let image {
-                onLoad(image); return
+                show(image)
+            } else {
+                load()
             }
-            guard let provider, let url else {
+        }
+
+        private func load() {
+            needsLoad = false
+            guard image == nil, task == nil, let provider, let url, decisions.allows(url) else {
                 return
             }
-            waiting[ObjectIdentifier(view)] = onLoad
-            guard task == nil else {
-                return
-            }
-            task = Task { @MainActor [weak self, rule] in
-                do {
-                    let image = try await ImageURLRule.$current.withValue(rule) {
-                        try await provider.image(for: url)
-                    }
-                    try Task.checkCancellation()
-                    guard let self else {
-                        return
-                    }
+            task = Task { @MainActor [weak self, rule = decisions.rule] in
+                // A new policy may have blocked the image before this task started.
+                guard !Task.isCancelled else {
+                    return
+                }
+                let image = try? await ImageURLRule.$current.withValue(rule) {
+                    try await provider.image(for: url)
+                }
+                // A cancelled request may already have been replaced.
+                guard !Task.isCancelled, let self else {
+                    return
+                }
+                task = nil
+                if let image {
                     self.image = image
-                    self.task = nil
-                    let waiting = self.waiting.values
-                    self.waiting = [:]
-                    waiting.forEach { $0(image) }
-                } catch {
-                    guard !Task.isCancelled else {
-                        return
-                    }
-                    self?.task = nil
-                    self?.waiting = [:]
+                    showImage()
                 }
             }
         }
 
-        /// Stops waiting for `view`, and cancels the request if no view waits for it on the next turn
+        private func showImage() {
+            for view in views.values where view.view != nil {
+                view.show(image)
+            }
+        }
+
+        /// Hides the image and stops its request if a new policy decides differently about it.
+        ///
+        /// It isn't requested again yet, because the document may change together with the policy.
+        /// - Returns: Whether the policy decides differently.
+        func policyDidChange() -> Bool {
+            guard decisions.update() else {
+                return false
+            }
+            task?.cancel()
+            task = nil
+            image = nil
+            needsLoad = true
+            showImage()
+            return true
+        }
+
+        /// Requests the image if a new policy decided differently about it and a view shows it.
+        func loadAfterPolicyChange() {
+            if needsLoad, hasViews {
+                load()
+            }
+        }
+
+        private var hasViews: Bool {
+            views = views.filter { $0.value.view != nil }
+            return !views.isEmpty
+        }
+
+        /// Stops updating `view`, and cancels the request if no view shows this image on the next turn
         /// of the main actor. A view replacing this one, as when the attachment's text is replaced or
-        /// a table cell is rendered again, waits in the same turn and keeps the request.
+        /// a table cell is rendered again, starts in the same turn and keeps the request.
         func cancel(for view: AnyObject) {
-            waiting[ObjectIdentifier(view)] = nil
+            views[ObjectIdentifier(view)] = nil
             Task { @MainActor [weak self] in
-                guard let self, self.waiting.isEmpty else {
+                guard let self, !hasViews else {
                     return
                 }
-                self.task?.cancel()
-                self.task = nil
+                task?.cancel()
+                task = nil
             }
         }
     }
 
-    /// Keeps an image attachment's loader while the URL and provider it loads with are unchanged.
+    /// Keeps an image attachment's loader while the URL, provider and policy it loads with are unchanged.
     @MainActor final class MarkdownImageRequest {
         private var loader: MarkdownImageViewLoader?
 
         nonisolated init() {}
 
-        func loader(provider: any MarkdownEditorImageProvider?, url: URL?, rule: ImageURLRule) -> MarkdownImageViewLoader {
-            if let loader, loader.provider === provider, loader.url == url {
+        func loadAfterPolicyChange() {
+            loader?.loadAfterPolicyChange()
+        }
+
+        func loader(
+            provider: any MarkdownEditorImageProvider?, url: URL?, policyStore: MarkdownEditorImagePolicyStore?
+        ) -> MarkdownImageViewLoader {
+            if let loader, loader.provider === provider, loader.url == url, policyStore == nil || loader.policyStore === policyStore {
                 return loader
             }
-            let loader = MarkdownImageViewLoader(provider: provider, url: url, rule: rule)
+            let loader = MarkdownImageViewLoader(provider: provider, url: url, policyStore: policyStore)
             self.loader = loader
             return loader
         }
@@ -218,16 +269,8 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
         public var onChange: ((MarkdownImageMetadata) -> Void)?
         /// The editor path reported by `onChange`, updated when earlier blocks change.
         var pathReference: EditorPathReference?
-        /// Decides whether native views may request ``resolvedURL`` from ``imageProvider``.
-        var imageLoadingPolicy = MarkdownEditorImageLoadingPolicy.allowAll
-
-        /// The provider native views may request ``resolvedURL`` from, or `nil` when the policy blocks it.
-        var permittedImageProvider: any MarkdownEditorImageProvider? {
-            guard let url = resolvedURL, !imageLoadingPolicy.allows(url) else {
-                return imageProvider
-            }
-            return nil
-        }
+        /// The policy of the editor showing this attachment. Without one, every image may load.
+        var imagePolicyStore: MarkdownEditorImagePolicyStore?
 
         /// The request of this attachment's image. Native views share it, since TextKit
         /// creates a new view each time the attachment's text is replaced.
@@ -352,11 +395,11 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             }
             let altText = attachment.metadata.altText
             let request = attachment.imageRequest
-            let provider = attachment.permittedImageProvider
+            let provider = attachment.imageProvider
             let url = attachment.resolvedURL
-            let rule = attachment.imageLoadingPolicy.rule
+            let policyStore = attachment.imagePolicyStore
             let imageView = MainActor.assumeIsolated {
-                UIKitMarkdownImageView(altText: altText, loader: request.loader(provider: provider, url: url, rule: rule))
+                UIKitMarkdownImageView(altText: altText, loader: request.loader(provider: provider, url: url, policyStore: policyStore))
             }
             tracksTextAttachmentViewBounds = true
             view = imageView
@@ -412,12 +455,14 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
         }
 
         private func loadImage() {
+            // The policy may have changed while this view was outside a window.
+            show(loader.image)
             loader.start(for: self) { [weak self] image in self?.show(image) }
         }
 
-        func show(_ image: UIImage) {
+        private func show(_ image: UIImage?) {
             imageView.image = image
-            altLabel.isHidden = true
+            altLabel.isHidden = image != nil
         }
     }
 #elseif canImport(AppKit)
@@ -431,11 +476,13 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
             }
             let altText = attachment.metadata.altText
             let request = attachment.imageRequest
-            let provider = attachment.permittedImageProvider
+            let provider = attachment.imageProvider
             let url = attachment.resolvedURL
-            let rule = attachment.imageLoadingPolicy.rule
+            let policyStore = attachment.imagePolicyStore
             let imageView = MainActor.assumeIsolated {
-                AppKitMarkdownImageView(altText: altText, request: request, loader: request.loader(provider: provider, url: url, rule: rule))
+                AppKitMarkdownImageView(
+                    altText: altText, request: request, loader: request.loader(provider: provider, url: url, policyStore: policyStore)
+                )
             }
             tracksTextAttachmentViewBounds = true
             view = imageView
@@ -551,12 +598,17 @@ public struct MarkdownImageMetadata: Hashable, Sendable {
         }
 
         private func loadImage() {
+            // The policy may have changed while this view was outside a window.
+            show(loader.image)
             loader.start(for: self) { [weak self] image in self?.show(image) }
         }
 
-        func show(_ image: NSImage) {
+        private func show(_ image: NSImage?) {
+            guard imageView.image !== image else {
+                return
+            }
             imageView.image = image
-            altLabel.isHidden = true
+            altLabel.isHidden = image != nil
             updateSelection()
         }
     }

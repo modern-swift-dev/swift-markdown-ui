@@ -121,9 +121,39 @@ internal import MarkdownUICore
             didSet { configurationDidChange() }
         }
 
-        /// Decides which resolved image URLs attachments may request. Policies can't be compared,
-        /// so a change applies to attachments projected afterwards without a full rebuild.
-        var imageLoadingPolicy: MarkdownEditorImageLoadingPolicy
+        /// Decides which resolved image URLs attachments may request. Every image of the projection shares it.
+        private let imagePolicyStore: MarkdownEditorImagePolicyStore
+
+        /// The current image loading policy. Images follow a change without a new projection.
+        ///
+        /// Images that a new policy blocks disappear at once. Those that it allows load on the next turn of the main
+        /// actor, so that a document, base URL or provider that is set together with the policy replaces them first.
+        var imageLoadingPolicy: MarkdownEditorImageLoadingPolicy {
+            get { imagePolicyStore.policy }
+            set {
+                if imagePolicyStore.replace(with: newValue) {
+                    Task { @MainActor [weak self] in self?.loadImagesAfterPolicyChange() }
+                }
+            }
+        }
+
+        private func loadImagesAfterPolicyChange() {
+            guard let bridge else {
+                return
+            }
+            func load(in text: NSAttributedString) {
+                text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+                    if let table = value as? MarkdownTableAttachment {
+                        table.controller.cellTexts?().forEach(load)
+                    } else if let image = value as? MarkdownImageAttachment, image.baseURL == baseURL,
+                              sameImageProvider(image.imageProvider, imageProvider) {
+                        // Others are about to be replaced, once text that is being composed is committed.
+                        image.imageRequest.loadAfterPolicyChange()
+                    }
+                }
+            }
+            load(in: bridge.markdownTextStorage)
+        }
 
         /// Platform adapter that owns TextKit storage and native selection.
         private(set) weak var bridge: any TextViewBridge?
@@ -198,7 +228,7 @@ internal import MarkdownUICore
             #endif
             self.baseURL = baseURL
             self.imageProvider = imageProvider
-            self.imageLoadingPolicy = imageLoadingPolicy
+            self.imagePolicyStore = MarkdownEditorImagePolicyStore(imageLoadingPolicy)
             self.onDocumentChange = onDocumentChange
         }
 
@@ -682,14 +712,6 @@ internal import MarkdownUICore
             renderConfiguration()
         }
 
-        /// Replaces the image loading policy and redraws the document with it. Policies can't be
-        /// compared, so this always redraws.
-        func replaceImageLoadingPolicy(_ policy: MarkdownEditorImageLoadingPolicy) {
-            imageLoadingPolicy = policy
-            needsFullProjection = true
-            renderConfiguration()
-        }
-
         /// Renders the document with a new configuration, once text still being composed is committed.
         private func renderConfiguration() {
             guard !needsCompositionFlush else {
@@ -1036,7 +1058,7 @@ internal import MarkdownUICore
                 theme: theme,
                 baseURL: baseURL,
                 imageProvider: imageProvider,
-                imageLoadingPolicy: imageLoadingPolicy,
+                imagePolicyStore: imagePolicyStore,
                 callbacks: projectionCallbacks
             )
         }
@@ -1057,7 +1079,7 @@ internal import MarkdownUICore
                 theme: theme,
                 baseURL: baseURL,
                 imageProvider: imageProvider,
-                imageLoadingPolicy: imageLoadingPolicy,
+                imagePolicyStore: imagePolicyStore,
                 callbacks: projectionCallbacks,
                 reusing: attachments
             )
@@ -1142,7 +1164,7 @@ internal import MarkdownUICore
                     theme: theme,
                     baseURL: baseURL,
                     imageProvider: imageProvider,
-                    imageLoadingPolicy: imageLoadingPolicy,
+                    imagePolicyStore: imagePolicyStore,
                     callbacks: projectionCallbacks,
                     reusing: attachments
                 )

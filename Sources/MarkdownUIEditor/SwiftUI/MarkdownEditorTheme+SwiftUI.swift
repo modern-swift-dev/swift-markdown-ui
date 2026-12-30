@@ -100,8 +100,8 @@
         /// Sets the policy that decides which URLs descendant Markdown editors may load images from.
         ///
         /// The policy applies whichever image provider the editor uses. Blocked images are never
-        /// requested and show their alternative text instead. Set the policy before the editor appears;
-        /// a change applies to images the editor displays afterwards.
+        /// requested and show their alternative text instead. A new policy applies at once, also to
+        /// images that are already loading or shown.
         /// - Parameter policy: The image loading policy to set. The default is
         ///   ``MarkdownEditorImageLoadingPolicy/allowAll``.
         func markdownEditorImageLoadingPolicy(_ policy: MarkdownEditorImageLoadingPolicy) -> some View {

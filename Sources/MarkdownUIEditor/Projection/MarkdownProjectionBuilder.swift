@@ -358,7 +358,7 @@ import Foundation
             theme: MarkdownEditorTheme = .basic,
             baseURL: URL? = nil,
             imageProvider: any MarkdownEditorImageProvider? = nil,
-            imageLoadingPolicy: MarkdownEditorImageLoadingPolicy = .allowAll,
+            imagePolicyStore: MarkdownEditorImagePolicyStore? = nil,
             onTableChange: ((EditorNodePath, MarkdownTable) -> Void)? = nil,
             tableSelection: ((EditorNodePath) -> MarkdownTableCellSelection?)? = nil,
             onTableSelectionChange: ((EditorNodePath, MarkdownTableCellSelection?) -> Void)? = nil,
@@ -370,7 +370,7 @@ import Foundation
                 theme: theme,
                 baseURL: baseURL,
                 imageProvider: imageProvider,
-                imageLoadingPolicy: imageLoadingPolicy,
+                imagePolicyStore: imagePolicyStore,
                 callbacks: Callbacks(
                     onTableChange: onTableChange,
                     tableSelection: tableSelection,
@@ -386,7 +386,7 @@ import Foundation
             theme: MarkdownEditorTheme,
             baseURL: URL?,
             imageProvider: any MarkdownEditorImageProvider?,
-            imageLoadingPolicy: MarkdownEditorImageLoadingPolicy = .allowAll,
+            imagePolicyStore: MarkdownEditorImagePolicyStore? = nil,
             callbacks: Callbacks,
             reusing attachments: ReusableAttachments? = nil
         ) -> DocumentProjection {
@@ -399,7 +399,7 @@ import Foundation
                 theme: theme,
                 baseURL: baseURL,
                 imageProvider: imageProvider,
-                imageLoadingPolicy: imageLoadingPolicy,
+                imagePolicyStore: imagePolicyStore,
                 callbacks: callbacks,
                 reusing: attachments
             )
@@ -427,7 +427,7 @@ import Foundation
             theme: MarkdownEditorTheme,
             baseURL: URL?,
             imageProvider: any MarkdownEditorImageProvider?,
-            imageLoadingPolicy: MarkdownEditorImageLoadingPolicy = .allowAll,
+            imagePolicyStore: MarkdownEditorImagePolicyStore? = nil,
             callbacks: Callbacks,
             reusing attachments: ReusableAttachments? = nil
         ) -> ProjectionFragment {
@@ -436,7 +436,7 @@ import Foundation
                 theme: theme,
                 baseURL: baseURL,
                 imageProvider: imageProvider,
-                imageLoadingPolicy: imageLoadingPolicy,
+                imagePolicyStore: imagePolicyStore,
                 callbacks: callbacks,
                 reusableAttachments: attachments,
                 projectionOrigin: projectionOrigin,
@@ -568,7 +568,7 @@ import Foundation
         private let theme: MarkdownEditorTheme
         private let baseURL: URL?
         private let imageProvider: any MarkdownEditorImageProvider?
-        private let imageLoadingPolicy: MarkdownEditorImageLoadingPolicy
+        private let imagePolicyStore: MarkdownEditorImagePolicyStore?
         private let callbacks: MarkdownProjectionBuilder.Callbacks
         private let reusableAttachments: MarkdownProjectionBuilder.ReusableAttachments?
         private let identities = EditorIdentityTree()
@@ -580,7 +580,7 @@ import Foundation
             theme: MarkdownEditorTheme,
             baseURL: URL?,
             imageProvider: any MarkdownEditorImageProvider?,
-            imageLoadingPolicy: MarkdownEditorImageLoadingPolicy,
+            imagePolicyStore: MarkdownEditorImagePolicyStore?,
             callbacks: MarkdownProjectionBuilder.Callbacks,
             reusableAttachments: MarkdownProjectionBuilder.ReusableAttachments?,
             projectionOrigin: Int,
@@ -590,7 +590,7 @@ import Foundation
             self.theme = theme
             self.baseURL = baseURL
             self.imageProvider = imageProvider
-            self.imageLoadingPolicy = imageLoadingPolicy
+            self.imagePolicyStore = imagePolicyStore
             self.callbacks = callbacks
             self.reusableAttachments = reusableAttachments
             self.projectionOrigin = projectionOrigin
@@ -681,7 +681,7 @@ import Foundation
                             theme: theme,
                             baseURL: baseURL,
                             imageProvider: imageProvider,
-                            imageLoadingPolicy: imageLoadingPolicy
+                            imagePolicyStore: imagePolicyStore
                         ))
                         attachment.onChange = { [onTableChange = callbacks.onTableChange] table in
                             onTableChange?(reference.path, table)
@@ -1031,7 +1031,7 @@ import Foundation
                     }
                     attachment.pathReference = reference
                     attachment.altContent = children
-                    attachment.imageLoadingPolicy = imageLoadingPolicy
+                    attachment.imagePolicyStore = imagePolicyStore
                     appendAttachment(
                         attachment,
                         source: "![" + alt + "](" + Self.linkDestination(source) + Self.titleSuffix(title) + ")",

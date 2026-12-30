@@ -1,5 +1,4 @@
 internal import MarkdownUICore
-import os
 import SwiftUI
 
 /// An inline image, measured once when it has loaded.
@@ -47,7 +46,9 @@ struct LoadedInlineImage {
     @ObservationIgnored private var queue = ImageRequestQueue<RawImageData>(sharedSlots: 4)
     @ObservationIgnored private var source: Source?
     /// The policy passed to the latest call to `load`.
-    @ObservationIgnored private let policy = OSAllocatedUnfairLock(initialState: ImageLoadingPolicy.allowAll)
+    @ObservationIgnored private var policy = ImageLoadingPolicy.allowAll
+    /// The rule that redirects follow, including those of loads in progress.
+    @ObservationIgnored private let currentRule = CurrentImageURLRule()
 
     var isLoading: Bool {
         !loads.isEmpty
@@ -57,6 +58,11 @@ struct LoadedInlineImage {
         for load in loads.values {
             load.task?.cancel()
         }
+    }
+
+    /// Applies a new policy to redirects. A policy that allows other images also needs a call to `load`.
+    func updateRedirectPolicy(_ policy: ImageLoadingPolicy) {
+        currentRule.replace(with: policy.rule)
     }
 
     /// Loads the images that aren't loaded yet, and drops the ones that `requestedImages` no longer contains.
@@ -78,10 +84,9 @@ struct LoadedInlineImage {
         if images.keys.contains(where: { !requestedImages.contains($0) }) {
             images = images.filter { requestedImages.contains($0.key) }
         }
-        let previousPolicy = self.policy.withLock { current in
-            defer { current = policy }
-            return current
-        }
+        let previousPolicy = self.policy
+        self.policy = policy
+        updateRedirectPolicy(policy)
         var missing: [RawImageData: URL] = [:]
         for image in requestedImages where images[image] == nil && loads[image] == nil {
             if let url = URL(markdownDestination: image.source, relativeTo: baseURL), policy.allows(url) {
@@ -117,8 +122,11 @@ struct LoadedInlineImage {
             guard let load = loads[image] else {
                 continue
             }
-            let rule = ImageURLRule { [policy] url in policy.withLock { $0 }.allows(url) }
-            loads[image]?.task = Task { [weak self] in
+            loads[image]?.task = Task { [weak self, rule = currentRule.rule] in
+                // A new policy may have blocked the image before this task started.
+                guard !Task.isCancelled else {
+                    return
+                }
                 let loaded = try? await ImageURLRule.$current.withValue(rule) {
                     try await load.provider.image(with: load.url, label: image.alt)
                 }

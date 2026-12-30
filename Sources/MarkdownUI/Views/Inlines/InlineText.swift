@@ -32,6 +32,8 @@ struct InlineText: View {
     var body: some View {
         let loadID = self.currentImageLoadID
         let images = self.imageLoads?.images ?? [:]
+        // Policies can't be compared, and the task below restarts only when other images are allowed.
+        self.imageLoads?.updateRedirectPolicy(self.imageLoadingPolicy)
         return TextStyleAttributesReader { attributes in
             if self.imageData.isEmpty {
                 self.text(images: [:], attributes: attributes)

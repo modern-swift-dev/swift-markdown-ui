@@ -20,7 +20,8 @@ internal import MarkdownUICore
 /// ```
 ///
 /// When the policy changes, images whose URL it now allows load, and images whose URL it now blocks show their
-/// alternative text. Redirects that were already followed or blocked aren't checked again.
+/// alternative text. Images that are still loading follow it for their next redirects. Redirects that were already
+/// followed or blocked aren't checked again.
 public struct ImageLoadingPolicy: Sendable {
     let rule: ImageURLRule
 

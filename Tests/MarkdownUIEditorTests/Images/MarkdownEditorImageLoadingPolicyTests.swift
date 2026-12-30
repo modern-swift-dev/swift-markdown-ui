@@ -115,6 +115,17 @@ import XCTest
         XCTAssertEqual(provider.requests.count, 1)
     }
 
+    func testImageBlockedRightAfterItsViewIsCreatedIsNotRequested() async throws {
+        let provider = RecordingPolicyImageProvider()
+        let session = MarkdownEditingSession(
+            document: MarkdownDocument(markdown: "![a](https://example.com/a.png)"), imageProvider: provider
+        )
+        _ = try imageViews(in: session.projection.attributedString)
+        session.imageLoadingPolicy = .allowing(schemes: [])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(provider.requests, [])
+    }
+
     #if os(macOS)
         func testSwiftUIModifierSetsTheEditorPolicy() throws {
             let host = NSHostingView(

@@ -2,6 +2,7 @@
     import AppKit
     @testable import MarkdownUI
     import MarkdownUICore
+    import os
     import SwiftUI
     import XCTest
 
@@ -334,6 +335,58 @@
             try await self.waitForRequest("https://example.com/first/logo.png", from: second)
         }
 
+        @MainActor func testImageBlockedRightAfterItsLoadStartsIsNotRequested() async throws {
+            let provider = RecordingInlineImageProvider()
+            let context = InlineImageProviderContext(provider: provider)
+            let image = RawImageData(source: "https://img.invalid/a.png", alt: "a")
+            let loads = InlineImageLoads()
+            loads.load([image], baseURL: nil, provider: context, policy: .allowAll)
+            loads.load([], baseURL: nil, provider: context, policy: .allowing(schemes: []))
+            try await Task.sleep(for: .milliseconds(50))
+            let requests = await provider.requests
+            XCTAssertEqual(requests, [])
+        }
+
+        @MainActor func testRedirectsOfLoadsInProgressFollowTheNewPolicy() async throws {
+            let loose = ImageLoadingPolicy.allowAll
+            let strict = ImageLoadingPolicy.allowing(schemes: ["https"], hosts: ["img.invalid"])
+            for (before, after, isAllowed) in [(loose, strict, false), (strict, loose, true)] {
+                for isBlock in [false, true] {
+                    let server = HeldRedirectServer()
+                    let loader = InlineImageLoader(fetch: { try await server.respond(to: $0) })
+                    let provider = LoaderInlineImageProvider(loader: loader)
+                    let url = try XCTUnwrap(URL(string: "https://img.invalid/start.png"))
+                    func view(_ policy: ImageLoadingPolicy) -> some View {
+                        Group {
+                            if isBlock {
+                                DefaultImageView(url: url, loader: loader)
+                            } else {
+                                MarkdownView("t ![a](https://img.invalid/start.png)")
+                                    .markdownInlineImageProvider(provider)
+                            }
+                        }
+                        .markdownImageLoadingPolicy(policy)
+                    }
+                    let hostingView = NSHostingView(rootView: view(before))
+                    let window = self.host(hostingView)
+                    defer { window.contentView = nil }
+                    for _ in 0 ..< 200 where server.requestCount == 0 {
+                        try await Task.sleep(for: .milliseconds(5))
+                    }
+                    XCTAssertEqual(server.requestCount, 1)
+
+                    hostingView.rootView = view(after)
+                    hostingView.layoutSubtreeIfNeeded()
+                    server.release()
+                    for _ in 0 ..< 200 where server.decisions.isEmpty {
+                        try await Task.sleep(for: .milliseconds(5))
+                    }
+                    XCTAssertEqual(server.decisions, [isAllowed], isBlock ? "Block image" : "Inline image")
+                    XCTAssertEqual(server.requestCount, 1, "The load in progress continues: \(isBlock ? "block" : "inline") image")
+                }
+            }
+        }
+
         @MainActor private func host(_ hostingView: NSView) -> NSWindow {
             let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
@@ -396,6 +449,56 @@
             }
             self.loaded.insert(url.lastPathComponent)
             return Image(systemName: "photo")
+        }
+    }
+
+    private final class LoaderInlineImageProvider: InlineImageProvider {
+        let loader: InlineImageLoader
+
+        init(loader: InlineImageLoader) {
+            self.loader = loader
+        }
+
+        func image(with url: URL, label: String) async throws -> Image {
+            let image = try await self.loader.image(for: .init(url: url, resolution: .original))
+            return Image(image.image, scale: image.scale, label: Text(label))
+        }
+    }
+
+    /// Holds requests, then redirects them to `cdn.invalid`, the way `ImageHTTP.fetch` does.
+    private final class HeldRedirectServer: Sendable {
+        private struct State {
+            var requestCount = 0
+            var decisions: [Bool] = []
+            var isHolding = true
+        }
+
+        private let state = OSAllocatedUnfairLock(initialState: State())
+
+        var requestCount: Int {
+            self.state.withLock { $0.requestCount }
+        }
+
+        /// Whether each redirect was allowed.
+        var decisions: [Bool] {
+            self.state.withLock { $0.decisions }
+        }
+
+        func release() {
+            self.state.withLock { $0.isHolding = false }
+        }
+
+        func respond(to request: URLRequest) async throws -> (Data, URLResponse) {
+            self.state.withLock { $0.requestCount += 1 }
+            while self.state.withLock({ $0.isHolding }) {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let url = try XCTUnwrap(request.url)
+            let isAllowed = ImageURLRule.current.allows(try XCTUnwrap(URL(string: "https://cdn.invalid/end.png")))
+            self.state.withLock { $0.decisions.append(isAllowed) }
+            let image = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jYioAAAAASUVORK5CYII="))
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: isAllowed ? 200 : 302, httpVersion: nil, headerFields: nil))
+            return (isAllowed ? image : Data(), response)
         }
     }
 

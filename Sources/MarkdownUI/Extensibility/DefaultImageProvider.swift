@@ -41,6 +41,8 @@ struct DefaultImageView: View {
     private let loader: InlineImageLoader
     @Environment(\.imageLoadingPolicy) private var imageLoadingPolicy
     @State private var phase: Phase?
+    /// Lets redirects of a load in progress follow a new policy.
+    @State private var currentRule = CurrentImageURLRule()
 
     init(
         url: URL?,
@@ -52,7 +54,8 @@ struct DefaultImageView: View {
     }
 
     var body: some View {
-        self.content.task(id: self.key) {
+        self.currentRule.replace(with: self.imageLoadingPolicy.rule)
+        return self.content.task(id: self.key) {
             guard !Task.isCancelled else {
                 return
             }
@@ -68,7 +71,7 @@ struct DefaultImageView: View {
             // Release any backing image from the previous resource while loading.
             self.phase = nil
             do {
-                let image = try await self.loader.image(for: key, rule: self.imageLoadingPolicy.rule)
+                let image = try await self.loader.image(for: key, rule: self.currentRule.rule)
                 try Task.checkCancellation()
                 self.phase = .loaded(key, image)
             } catch {
