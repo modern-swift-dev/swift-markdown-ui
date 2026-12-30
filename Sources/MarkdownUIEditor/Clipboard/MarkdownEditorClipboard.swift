@@ -36,6 +36,35 @@ public struct MarkdownClipboardPayload: Hashable, Sendable {
     }
 }
 
+#if os(iOS) || os(visionOS) || canImport(AppKit)
+    @MainActor
+    extension MarkdownClipboardPayload {
+        /// Whether the text ends with the end of its last line, such as a line copied with its line break.
+        var endsWithLineEnd: Bool {
+            let hasLineEnd = { (text: String) in MarkdownEditingSession.normalizingSeparators(text).hasSuffix("\n") }
+            return markdown.map(hasLineEnd) == true && plainText.map(hasLineEnd) != false
+        }
+
+        /// The white space at the ends of a pasteboard's text that `text`, read from its Markdown, lacks,
+        /// because a Markdown document has none there.
+        func missingOuterSpace(of text: String) -> (leading: String, trailing: String) {
+            // Markdown source commonly ends with a line break that is not part of its text. UIKit also offers it as plain text.
+            var source = MarkdownEditingSession.normalizingSeparators(plainText ?? markdown ?? "")
+            if plainText == nil || plainText == markdown {
+                source = source.trimmingCharacters(in: .newlines)
+            } else if markdown?.hasSuffix("\n") == true {
+                source = String(source.reversed().drop { $0 == "\n" }.reversed())
+            }
+            let start = source.prefix(while: \.isWhitespace)
+            let end = source.dropFirst(start.count).reversed().prefix(while: \.isWhitespace)
+            return (
+                String(start.dropLast(text.prefix(while: \.isWhitespace).count)),
+                String(end.dropLast(text.reversed().prefix(while: \.isWhitespace).count).reversed())
+            )
+        }
+    }
+#endif
+
 #if os(iOS) || os(visionOS)
     /// Reads and writes the Markdown and plain-text representations of a pasteboard.
     ///
@@ -47,10 +76,15 @@ public struct MarkdownClipboardPayload: Hashable, Sendable {
             plainText: String,
             to pasteboard: UIPasteboard = .general
         ) {
+            write(MarkdownClipboardPayload(markdown: markdown, plainText: plainText), to: pasteboard)
+        }
+
+        /// Writes the representations that a payload has to a UIKit pasteboard.
+        static func write(_ payload: MarkdownClipboardPayload, to pasteboard: UIPasteboard) {
             pasteboard.setItems([[
-                UTType.markdown.identifier: markdown,
-                UTType.plainText.identifier: plainText
-            ]])
+                UTType.markdown.identifier: payload.markdown,
+                UTType.plainText.identifier: payload.plainText
+            ].compactMapValues(\.self)])
         }
 
         /// Reads Markdown and plain text from a UIKit pasteboard.
@@ -86,9 +120,18 @@ public struct MarkdownClipboardPayload: Hashable, Sendable {
             plainText: String,
             to pasteboard: NSPasteboard = .general
         ) {
+            write(MarkdownClipboardPayload(markdown: markdown, plainText: plainText), to: pasteboard)
+        }
+
+        /// Writes the representations that a payload has to an AppKit pasteboard.
+        static func write(_ payload: MarkdownClipboardPayload, to pasteboard: NSPasteboard) {
             pasteboard.clearContents()
-            pasteboard.setString(markdown, forType: NSPasteboard.PasteboardType(UTType.markdown.identifier))
-            pasteboard.setString(plainText, forType: .string)
+            if let markdown = payload.markdown {
+                pasteboard.setString(markdown, forType: NSPasteboard.PasteboardType(UTType.markdown.identifier))
+            }
+            if let plainText = payload.plainText {
+                pasteboard.setString(plainText, forType: .string)
+            }
         }
 
         /// Reads Markdown and plain text from an AppKit pasteboard.

@@ -112,6 +112,9 @@
         /// Presents the SwiftUI editor's link dialog. ⌘K is offered only while it is set.
         var presentLinkEditor: (() -> Void)?
 
+        /// The pasteboard that the editor copies to and pastes from.
+        var pasteboard = UIPasteboard.general
+
         /// Prevents installing the session and native delegate more than once.
         private var hasAttachedEditingSession = false
         /// Owns the document, projection, selection mapping, and undo state.
@@ -454,23 +457,22 @@
         }
 
         override public func copy(_ sender: Any?) {
-            guard let payload = editingSession.clipboardPayload(),
-                  let markdown = payload.markdown,
-                  let plainText = payload.plainText else {
+            guard let payload = editingSession.clipboardPayload() else {
                 super.copy(sender)
                 return
             }
-            MarkdownEditorClipboard.write(markdown: markdown, plainText: plainText)
+            MarkdownEditorClipboard.write(payload, to: pasteboard)
         }
 
         override public func paste(_ sender: Any?) {
             // The plain-text fallback below must not convert a pasted marker either.
             editingSession.isPasting = true
             defer { editingSession.isPasting = false }
-            guard let payload = MarkdownEditorClipboard.read(), editingSession.paste(payload) else {
+            guard let payload = MarkdownEditorClipboard.read(from: pasteboard), editingSession.paste(payload) else {
                 super.paste(sender)
                 return
             }
+            scrollToCaret()
         }
 
         @objc private func toggleStrong() {
@@ -619,6 +621,23 @@
             // `scrollRangeToVisible(_:)` does not scroll this TextKit 2 view, so scroll to the heading's line.
             scrollRectToVisible(caretRect(for: start), animated: false)
             return true
+        }
+
+        /// Shows the end of pasted text, as UIKit does after its own paste.
+        private func scrollToCaret() {
+            guard isScrollEnabled, let position = selectedTextRange?.end else {
+                return
+            }
+            // Laying out makes the content as high as the new text.
+            layoutIfNeeded()
+            let caret = caretRect(for: position)
+            let visible = bounds.inset(by: adjustedContentInset)
+            // `scrollRectToVisible(_:animated:)` does not scroll this view during a paste.
+            if caret.maxY > visible.maxY {
+                contentOffset.y += caret.maxY - visible.maxY
+            } else if caret.minY < visible.minY {
+                contentOffset.y += caret.minY - visible.minY
+            }
         }
 
         /// The action of a link in the text or a table cell that scrolls to a heading of the document, or nil

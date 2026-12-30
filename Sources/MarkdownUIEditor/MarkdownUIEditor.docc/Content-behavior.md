@@ -16,6 +16,8 @@ Activating a link to a heading in the same document, such as `[Greeting](#hello-
 
 Clipboard content carries Markdown and plain text. The editor prefers Markdown when structured Markdown content is available. Pasting bitmap data does not create managed image assets.
 
+Text copied from inside a heading, list item, or quote is copied without that block's kind, so it joins the paragraph it is pasted into. A whole block, or a selection across blocks, keeps its structure. Text copied from inside code or an HTML block is plain text only. A single pasted paragraph goes where typed text would, and keeps the kind of the block it joins. Pasting several blocks never replaces a table, rule, HTML block, or code block beside the selection. Blocks pasted at the start of an HTML block go before it, and at the start of front matter after it, because front matter has to stay first. Whole lines, copied with the line break that ends them, stay apart from the line they are pasted in front of.
+
 ## Raw source
 
 Some files contain syntax that the editor has no special editing for. It shows this syntax as raw source, like HTML, and writes it back unchanged:

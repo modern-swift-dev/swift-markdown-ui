@@ -83,7 +83,7 @@ struct MarkdownTableStoredCell {
             if !paragraphs.isEmpty, paragraphs.count == contents.count {
                 let content = Array(paragraphs.joined(separator: [.softBreak, .softBreak]))
                 let text = projectRichText(content, at: position, defaultTheme: defaultTheme, reusing: nil)
-                let space = Self.missingOuterSpace(of: text.string, in: payload)
+                let space = payload.missingOuterSpace(of: text.string)
                 guard !space.leading.isEmpty || !space.trailing.isEmpty else {
                     return text
                 }
@@ -93,20 +93,6 @@ struct MarkdownTableStoredCell {
                 return nil
             }
             return NSAttributedString(string: MarkdownEditingSession.normalizingSeparators(text), attributes: activeTypingAttributes)
-        }
-
-        /// The white space at the ends of a pasteboard's text that `text`, read from its Markdown, lacks,
-        /// because a Markdown document has none there.
-        private static func missingOuterSpace(of text: String, in payload: MarkdownClipboardPayload) -> (leading: String, trailing: String) {
-            // Markdown source commonly ends with a line break that is not part of its text. UIKit also offers it as plain text.
-            let source = payload.plainText.flatMap { $0 == payload.markdown ? nil : MarkdownEditingSession.normalizingSeparators($0) }
-                ?? payload.markdown?.trimmingCharacters(in: .newlines) ?? ""
-            let start = source.prefix(while: \.isWhitespace)
-            let end = source.dropFirst(start.count).reversed().prefix(while: \.isWhitespace)
-            return (
-                String(start.dropLast(text.prefix(while: \.isWhitespace).count)),
-                String(end.dropLast(text.reversed().prefix(while: \.isWhitespace).count).reversed())
-            )
         }
 
         /// Attributes for text typed at a cell's selection, by the same rule as in the rest of the document.

@@ -98,6 +98,9 @@
         /// Presents the SwiftUI editor's link dialog. ⌘K is handled only while it is set.
         var presentLinkEditor: (() -> Void)?
 
+        /// The pasteboard that the editor copies to and pastes from.
+        var pasteboard = NSPasteboard.general
+
         /// The empty document used before the lazy editing session attaches.
         private let initialDocument = MarkdownDocument()
         /// Prevents installing the session and native delegate more than once.
@@ -545,13 +548,11 @@
         /// Copies the selection to the general pasteboard as Markdown and plain text. Without a selection to
         /// convert, it keeps the standard behavior.
         override public func copy(_ sender: Any?) {
-            guard let payload = editingSession.clipboardPayload(),
-                  let markdown = payload.markdown,
-                  let plainText = payload.plainText else {
+            guard let payload = editingSession.clipboardPayload() else {
                 super.copy(sender)
                 return
             }
-            MarkdownEditorClipboard.write(markdown: markdown, plainText: plainText)
+            MarkdownEditorClipboard.write(payload, to: pasteboard)
         }
 
         /// Pastes from the general pasteboard, preferring its Markdown over its plain text, except in a
@@ -560,7 +561,7 @@
             // The plain-text fallback below must not convert a pasted marker either.
             editingSession.isPasting = true
             defer { editingSession.isPasting = false }
-            guard let payload = MarkdownEditorClipboard.read(), editingSession.paste(payload) else {
+            guard let payload = MarkdownEditorClipboard.read(from: pasteboard), editingSession.paste(payload) else {
                 super.paste(sender)
                 return
             }

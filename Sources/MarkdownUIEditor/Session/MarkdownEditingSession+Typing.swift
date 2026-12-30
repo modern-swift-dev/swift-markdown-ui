@@ -36,6 +36,7 @@ import Foundation
             attributes.removeValue(forKey: .attachment)
             attributes.removeValue(forKey: .markdownEditorNodeID)
             attributes.removeValue(forKey: .markdownEditorObjectKind)
+            attributes.removeValue(forKey: .markdownEditorHardBreak)
             return attributes
         }
     }
