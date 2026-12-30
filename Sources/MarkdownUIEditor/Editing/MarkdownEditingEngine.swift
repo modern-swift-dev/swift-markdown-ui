@@ -680,6 +680,28 @@ extension MarkdownEditingEngine {
         return nested.items.dropLast() + [last]
     }
 
+    /// The items of an item's first nested list, between items with the blocks before and after that list.
+    /// Lists after it stay nested, in its last item when no text comes between.
+    static func splittingAtFirstList(_ item: MarkdownListItem) -> [MarkdownListItem] {
+        for (index, block) in item.blocks.enumerated() {
+            guard case let .list(nested) = block, !nested.items.isEmpty else {
+                continue
+            }
+            var items = nested.items
+            if index > 0 {
+                items.insert(MarkdownListItem(taskState: item.taskState, blocks: Array(item.blocks[..<index])), at: 0)
+            }
+            let rest = Array(item.blocks[(index + 1)...])
+            if case .list? = rest.first {
+                items[items.count - 1].blocks += rest
+            } else if !rest.isEmpty {
+                items.append(MarkdownListItem(taskState: index > 0 ? item.taskState.map { _ in .unchecked } : item.taskState, blocks: rest))
+            }
+            return items
+        }
+        return [item]
+    }
+
     /// Splits a paragraph or heading at Return. A heading keeps its style on the line with its text, and
     /// the other line is a paragraph. Returns nil for other blocks.
     static func split(_ block: MarkdownBlock, before: [MarkdownInline], after: [MarkdownInline]) -> (first: MarkdownBlock, second: MarkdownBlock)? {

@@ -3358,13 +3358,13 @@ import XCTest
             return try XCTUnwrap(MarkdownEditorClipboard.read(from: pasteboard))
         }
 
-        /// Makes a cell's grid copy to and paste from a new pasteboard until the test ends.
+        /// Makes a cell's editor copy to and paste from a new pasteboard until the test ends.
         private func usePrivatePasteboard(for cell: UITextView) throws -> UIPasteboard {
             let pasteboard = UIPasteboard.withUniqueName()
             let name = pasteboard.name
             addTeardownBlock { @MainActor in UIPasteboard.remove(withName: name) }
-            let grid = sequence(first: cell as UIView, next: \.superview).lazy.compactMap { $0 as? UIKitMarkdownTableGridView }.first
-            try XCTUnwrap(grid).pasteboard = pasteboard
+            let editor = sequence(first: cell as UIView, next: \.superview).lazy.compactMap { $0 as? MarkdownTextView }.first
+            try XCTUnwrap(editor).pasteboard = pasteboard
             return pasteboard
         }
 

@@ -319,13 +319,6 @@
             }
         }
 
-        private func nsRange(of range: UITextRange) -> NSRange {
-            NSRange(
-                location: offset(from: beginningOfDocument, to: range.start),
-                length: offset(from: range.start, to: range.end)
-            )
-        }
-
         /// UIKit would insert a placeholder into the text without announcing it, which would become part
         /// of the document. The caret stands in for it until the dictated text is inserted.
         override public var insertDictationResultPlaceholder: Any {
@@ -464,6 +457,22 @@
             MarkdownEditorClipboard.write(payload, to: pasteboard)
         }
 
+        /// Copies the selection as ``copy(_:)`` does and deletes exactly that text. A read-only editor stays unchanged.
+        override public func cut(_ sender: Any?) {
+            guard isEditable, let payload = editingSession.clipboardPayload() else {
+                return
+            }
+            MarkdownEditorClipboard.write(payload, to: pasteboard)
+            // `deleteBackward()` would also delete a space next to a word, which pasting doesn't add again.
+            let selection = selectedRange
+            editingSession.deleteText(in: selection)
+            // Without its line break, a block stays and becomes selected. Pasting next must not replace it.
+            if selectedRange.length > 0, selectedRange != selection {
+                selectedRange = NSRange(location: selection.location, length: 0)
+            }
+            scrollToCaret()
+        }
+
         override public func paste(_ sender: Any?) {
             // The plain-text fallback below must not convert a pasted marker either.
             editingSession.isPasting = true
@@ -473,6 +482,16 @@
                 return
             }
             scrollToCaret()
+        }
+
+        /// Pastes the plain text of the general pasteboard, without its Markdown.
+        override public func pasteAndMatchStyle(_ sender: Any?) {
+            pastePlainText()
+        }
+
+        /// Pastes what a paste button provides, as the paste command does.
+        override public func paste(itemProviders: [NSItemProvider]) {
+            paste(contentsOf: itemProviders)
         }
 
         @objc private func toggleStrong() {
@@ -610,6 +629,26 @@
         }
     }
 
+    extension MarkdownTextView: MarkdownDraggingTextView {
+        var markdownEditor: MarkdownTextView? {
+            self
+        }
+
+        func clipboardPayload(in range: NSRange) -> MarkdownClipboardPayload? {
+            editingSession.clipboardPayload(for: [range])
+        }
+
+        func insert(_ payload: MarkdownClipboardPayload) {
+            attachEditingSessionIfNeeded()
+            editingSession.paste(payload)
+            scrollToCaret()
+        }
+
+        func moveText(in range: NSRange, to offset: Int) {
+            editingSession.moveText(in: [range], to: offset)
+        }
+    }
+
     extension MarkdownTextView {
         /// Scrolls to the heading a same-document link such as `#hello-world` points to.
         /// Returns `false`, without scrolling, for other links and unmatched fragments.
@@ -662,6 +701,8 @@
             }
             super.delegate = coordinator
             linkTextAttributes = MarkdownEditorTheme.linkTextAttributes
+            textDragDelegate = MarkdownTextDragging.shared
+            textDropDelegate = MarkdownTextDragging.shared
             coordinator.observeUndoManager()
             NotificationCenter.default.addObserver(
                 self, selector: #selector(textStorageDidProcessEditing),

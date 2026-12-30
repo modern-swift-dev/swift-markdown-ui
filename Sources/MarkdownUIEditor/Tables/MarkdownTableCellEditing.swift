@@ -123,7 +123,7 @@ struct MarkdownTableStoredCell {
     }
 
     /// The selected ranges of a cell's text, joined, as Markdown and plain text, or nil without a selection.
-    func markdownTableClipboardPayload(for selection: [NSRange], in text: NSAttributedString) -> MarkdownClipboardPayload? {
+    @MainActor func markdownTableClipboardPayload(for selection: [NSRange], in text: NSAttributedString) -> MarkdownClipboardPayload? {
         let selected = NSMutableAttributedString()
         for range in selection where NSMaxRange(range) <= text.length {
             selected.append(text.attributedSubstring(from: range))
@@ -135,7 +135,7 @@ struct MarkdownTableStoredCell {
         let content = MarkdownEditingEngine.trimmingTrailingBreaks(MarkdownAttributedInlineDecoder.decode(selected).map { $0 == .softBreak ? .lineBreak : $0 })
         return MarkdownClipboardPayload(
             markdown: MarkdownDocument(blocks: [.paragraph(content)]).markdown.trimmingCharacters(in: .newlines),
-            plainText: selected.string
+            plainText: MarkdownEditingSession.plainText(of: selected)
         )
     }
 #endif

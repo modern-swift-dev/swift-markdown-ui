@@ -9,25 +9,73 @@ import Foundation
 #if os(iOS) || os(visionOS) || canImport(AppKit)
     /// Converting between the clipboard and blocks.
     extension MarkdownEditingSession {
-        /// Builds Markdown and plain-text clipboard representations for the selection.
+        /// Builds Markdown and plain-text clipboard representations for the selection, or for other text.
         ///
         /// Text from inside one block is copied without the block's kind, and code or HTML source only as
-        /// plain text.
-        func clipboardPayload() -> MarkdownClipboardPayload? {
-            guard let bridge, var range = bridge.markdownSelectedRanges.first,
-                  range.length > 0,
-                  NSMaxRange(range) <= bridge.markdownTextStorage.length else {
+        /// plain text. Several selections become separate paragraphs.
+        func clipboardPayload(for ranges: [NSRange]? = nil) -> MarkdownClipboardPayload? {
+            guard let bridge else {
                 return nil
             }
-            // A selection from the end of a line into the next one contains nothing of the first.
+            let text = bridge.markdownTextStorage
+            let ranges = (ranges ?? bridge.markdownSelectedRanges)
+                .filter { $0.length > 0 && NSMaxRange($0) <= text.length }
+                .map(withoutPrecedingLineEnds)
+            guard !ranges.isEmpty else {
+                return nil
+            }
+            let plainText = ranges.map { Self.plainText(of: text.attributedSubstring(from: $0)) }
+            if ranges.count == 1 {
+                return MarkdownClipboardPayload(markdown: selectedMarkdown(in: ranges[0]), plainText: plainText[0])
+            }
+            let markdown = zip(ranges, plainText).map { range, plainText in
+                let markdown = selectedMarkdown(in: range) ?? MarkdownDocument(blocks: Self.plainTextBlocks(plainText)).markdown
+                return markdown.trimmingCharacters(in: .newlines)
+            }
+            return MarkdownClipboardPayload(markdown: markdown.joined(separator: "\n\n"), plainText: plainText.joined(separator: "\n"))
+        }
+
+        /// A selection without the line ends it starts with, which contain nothing of their lines.
+        func withoutPrecedingLineEnds(_ range: NSRange) -> NSRange {
+            var range = range
             while range.length > 1, let unit = projection.index.unit(atProjectionUTF16Offset: range.location), !unit.kind.isAtomic,
                   unit.projectionRange.length > 1, range.location == unit.projectionRange.upperBound - 1 {
                 range = NSRange(location: range.location + 1, length: range.length - 1)
             }
-            return MarkdownClipboardPayload(
-                markdown: selectedMarkdown(in: range),
-                plainText: (bridge.markdownTextStorage.string as NSString).substring(with: range)
-            )
+            return range
+        }
+
+        /// Projected text with readable text in place of objects: an image's alternative text, or its source
+        /// without one, a table's cells separated by tabs, and `---` for a rule.
+        static func plainText(of text: NSAttributedString) -> String {
+            let result = NSMutableString(string: text.string)
+            text.enumerateAttributes(in: NSRange(location: 0, length: text.length), options: .reverse) { attributes, range, _ in
+                if let replacement = readableText(ofObjectWith: attributes) {
+                    result.replaceCharacters(in: range, with: replacement)
+                }
+            }
+            return result as String
+        }
+
+        /// The text that stands for an object character in plain text, or nil for other text.
+        static func readableText(ofObjectWith attributes: [NSAttributedString.Key: Any]) -> String? {
+            if let image = attributes[.attachment] as? MarkdownImageAttachment {
+                return image.metadata.altText.isEmpty ? image.metadata.source : image.metadata.altText
+            }
+            if let table = attributes[.attachment] as? MarkdownTableAttachment {
+                return plainText(of: table.table)
+            }
+            return attributes[.markdownEditorObjectKind] as? String == MarkdownEditorObjectKind.thematicBreak.rawValue ? "---" : nil
+        }
+
+        private static func plainText(of table: MarkdownTable) -> String {
+            ([table.header] + table.rows).map { row in
+                row.cells.map { cell in
+                    let content = cell.content.map(MarkdownTableCellSourceCodec.editableInline)
+                    let text = plainText(of: MarkdownProjectionBuilder().build(document: MarkdownDocument(blocks: [.paragraph(content)])).attributedString)
+                    return text.dropLast().replacingOccurrences(of: "\n", with: " ")
+                }.joined(separator: "\t")
+            }.joined(separator: "\n")
         }
 
         /// The Markdown of a selection, or nil when it is part of a code or HTML block, or only a line break.
@@ -71,7 +119,13 @@ import Foundation
         /// it looks as it does when the document is opened again.
         ///
         /// A read-only session handles the paste by leaving its document unchanged.
-        @discardableResult func paste(_ payload: MarkdownClipboardPayload) -> Bool {
+        ///
+        /// - Parameters:
+        ///   - payload: The text to insert.
+        ///   - replacedRange: The text to replace, or `nil` for the selection.
+        ///   - asLines: Whether the blocks also stay apart from the text of the line that they are pasted in, and
+        ///     list items join the list around them.
+        @discardableResult func paste(_ payload: MarkdownClipboardPayload, replacing replacedRange: NSRange? = nil, asLines: Bool = false) -> Bool {
             let wasPasting = isPasting
             isPasting = true
             defer { isPasting = wasPasting }
@@ -79,7 +133,7 @@ import Foundation
                 return true
             }
             commitComposition()
-            guard let bridge, var range = bridge.markdownSelectedRanges.first,
+            guard let bridge, var range = replacedRange ?? bridge.markdownSelectedRanges.first,
                   let unit = projection.index.unit(atProjectionUTF16Offset: range.location),
                   let plainText = (payload.plainText ?? payload.markdown).map(Self.normalizingSeparators) else {
                 return false
@@ -90,7 +144,7 @@ import Foundation
                 let blocks = blocks.isEmpty ? Self.plainTextBlocks(plainText) : blocks
                 return blocks.isEmpty || insertBlocks(blocks, before: unit)
             }
-            let staysApart = !blocks.isEmpty && payload.endsWithLineEnd && isWholeLines(range, in: unit)
+            let staysApart = !blocks.isEmpty && (asLines || (payload.endsWithLineEnd && isWholeLines(range, in: unit)))
             // One paragraph joins the text around it, and other blocks don't.
             let areBlocks = !blocks.isEmpty && (staysApart || blocks.count > 1 || !isParagraph(blocks[0]))
             if unit.kind == .htmlBlock, areBlocks, range.length == 0 {
@@ -114,7 +168,7 @@ import Foundation
                 return true
             }
             if areBlocks {
-                return pasteBlocks(blocks, replacing: range, staysApart: staysApart)
+                return pasteBlocks(blocks, replacing: range, staysApart: staysApart, splitsItem: asLines)
             }
             if blocks.isEmpty, let paragraphs = plainTextParagraphs(plainText, replacing: range) {
                 return pasteBlocks(paragraphs.blocks, replacing: range)
@@ -139,7 +193,7 @@ import Foundation
         }
 
         /// Whether a range takes up whole lines, up to where another line starts, or is a caret before a line's text.
-        private func isWholeLines(_ range: NSRange, in unit: ProjectionUnit) -> Bool {
+        func isWholeLines(_ range: NSRange, in unit: ProjectionUnit) -> Bool {
             guard range.location == unit.projectionRange.location else {
                 return false
             }
@@ -153,6 +207,87 @@ import Foundation
                 return false
             }
             return source.separatingFrontMatter.frontMatter != nil
+        }
+
+        /// Moves text to another place of the document as one edit, as cutting and pasting it would, leaving
+        /// the caret after it. Text dropped on itself stays, and whole lines stay blocks of their own.
+        func moveText(in ranges: [NSRange], to location: Int) {
+            commitComposition()
+            guard isEditable, let bridge, !ranges.contains(where: { $0.location <= location && location <= NSMaxRange($0) }) else {
+                return
+            }
+            let ranges = ranges.map(withoutPartsOfHTML).filter { $0.length > 0 }
+            guard let payload = clipboardPayload(for: ranges) else {
+                return
+            }
+            let areLines = ranges.allSatisfy(movesAsLines)
+            let delete = areLines ? deleteLines : deleteText
+            // From the end to the start, so each edit leaves the offsets before it alone.
+            let reversed = ranges.sorted { $0.location > $1.location }
+            performAsOneEdit {
+                guard reversed.filter({ $0.location > location }).allSatisfy(delete),
+                      paste(payload, replacing: NSRange(location: location, length: 0), asLines: areLines) else {
+                    return false
+                }
+                let textAfterCaret = bridge.markdownTextStorage.length - (bridge.markdownSelectedRanges.first?.location ?? 0)
+                guard reversed.filter({ $0.location < location }).allSatisfy(delete) else {
+                    return false
+                }
+                bridge.markdownSelectedRanges = [NSRange(location: bridge.markdownTextStorage.length - textAfterCaret, length: 0)]
+                return true
+            }
+        }
+
+        /// A range over several blocks without the HTML blocks that it covers only partly, which stay whole, or
+        /// a range in one HTML block without the end of that block.
+        private func withoutPartsOfHTML(_ range: NSRange) -> NSRange {
+            let units = selectedUnits(in: range)
+            guard units.count > 1 else {
+                guard let unit = units.first, unit.kind == .htmlBlock, !covers(range, unit) else {
+                    return range
+                }
+                return NSRange(location: range.location, length: min(range.length, unit.projectionRange.upperBound - 1 - range.location))
+            }
+            let parts = units.filter { $0.kind == .htmlBlock && !covers(range, $0) }
+            let start = parts.first { $0.path == units[0].path }?.projectionRange.upperBound ?? range.location
+            let end = parts.last { $0.path == units[units.count - 1].path }?.projectionRange.location ?? NSMaxRange(range)
+            return NSRange(location: start, length: max(0, end - start))
+        }
+
+        /// Whether a range holds all of its lines and copying it keeps their blocks, as it does for a paragraph
+        /// only with its line break.
+        private func movesAsLines(_ range: NSRange) -> Bool {
+            let units = selectedUnits(in: range)
+            guard let first = units.first, let last = units.last, first.projectionRange.location == range.location, covers(range, last) else {
+                return false
+            }
+            return NSMaxRange(range) == last.projectionRange.upperBound
+                || units.contains { $0.kind != .paragraph || $0.path.components.count > 1 }
+        }
+
+        /// Removes the blocks of whole lines.
+        private func deleteLines(in range: NSRange) -> Bool {
+            let removed = selectedUnits(in: range).map { ($0.path, [MarkdownBlock]()) }
+            applyStructuralReplacement(rewritingDocument(Dictionary(uniqueKeysWithValues: removed))) {
+                NSRange(location: range.location, length: 0)
+            }
+            return true
+        }
+
+        /// Deletes exactly this text, as one edit that leaves a caret in its place. Returns whether the text could go.
+        @discardableResult func deleteText(in range: NSRange) -> Bool {
+            bridge?.markdownSelectedRanges = [range]
+            switch resolveEdit(replacing: range, with: "") {
+                case .native:
+                    bridge?.replaceAttributedCharacters(in: range, with: NSAttributedString())
+                    bridge?.markdownSelectedRanges = [NSRange(location: range.location, length: 0)]
+                    storageDidChange()
+                    return true
+                case .handled:
+                    return true
+                case .rejected:
+                    return false
+            }
         }
 
         /// The blocks of a payload's Markdown, with the white space around its text, or none without Markdown.
@@ -188,7 +323,10 @@ import Foundation
         /// Treats every platform line and paragraph separator as a newline, so none reaches the document.
         /// Object replacement characters go, because they stand for objects that plain text can't hold.
         static func normalizingSeparators(_ text: String) -> String {
-            text.normalizingLineEndings.replacingOccurrences(of: "\u{2029}", with: "\n").replacingOccurrences(of: "\u{FFFC}", with: "")
+            text.normalizingLineEndings
+                .replacingOccurrences(of: "\u{2028}", with: "\n")
+                .replacingOccurrences(of: "\u{2029}", with: "\n")
+                .replacingOccurrences(of: "\u{FFFC}", with: "")
         }
 
         /// Paragraphs of plain text separated by blank lines, or nil when the text is
@@ -263,8 +401,8 @@ import Foundation
 
         /// Replaces a range with blocks. The text before and after it joins the first and last of them, unless
         /// those hold no text or the blocks stay apart. Tables, rules, HTML blocks and code that the range doesn't
-        /// cover stay beside them.
-        private func pasteBlocks(_ pasted: [MarkdownBlock], replacing range: NSRange, staysApart: Bool = false) -> Bool {
+        /// cover stay beside them. With `splitsItem`, a list adds its items to the list around it instead of being nested.
+        func pasteBlocks(_ pasted: [MarkdownBlock], replacing range: NSRange, staysApart: Bool = false, splitsItem: Bool = false) -> Bool {
             let units = replacementUnits(in: range)
             guard let bridge, !pasted.isEmpty, let first = units.first, let last = units.last,
                   let firstBlock = leafBlock(at: first.path), let lastBlock = leafBlock(at: last.path),
@@ -276,7 +414,12 @@ import Foundation
             let lastStart = last.projectionRange.location
             let lastEnd = max(lastStart, last.projectionRange.upperBound - 1)
             let beforeEnd = min(max(range.location, firstStart), max(firstStart, first.projectionRange.upperBound - 1))
-            let afterStart = min(max(NSMaxRange(range), lastStart), lastEnd)
+            var afterStart = min(max(NSMaxRange(range), lastStart), lastEnd)
+            // The line break that a line is split at ends the first part.
+            while staysApart, beforeEnd > firstStart, last.kind != .codeBlock, afterStart < lastEnd,
+                  (bridge.markdownTextStorage.string as NSString).character(at: afterStart) == 0x0A {
+                afterStart += 1
+            }
             let before = bridge.markdownTextStorage.attributedSubstring(from: NSRange(location: firstStart, length: beforeEnd - firstStart))
             let after = bridge.markdownTextStorage.attributedSubstring(from: NSRange(location: afterStart, length: lastEnd - afterStart))
             let isReplaced = { [self] (unit: ProjectionUnit) in range.length > 0 && covers(range, unit) }
@@ -286,6 +429,7 @@ import Foundation
             var caret = MarkdownEditingEngine.inlineContent(of: pasted[pasted.count - 1]).map(plainTextLength)
             // Pasting at the start of a line adds lines above it, as Return does.
             let addsLinesAbove = isOneLeaf && before.length == 0 && after.length > 0
+            let splitItem = splitsItem ? itemToSplit(pasting: pasted, in: first, isAtEnd: before.length > 0 && after.length == 0) : nil
             if MarkdownEditingEngine.inlineContent(of: firstBlock) == nil {
                 if !isReplaced(first) {
                     let kept = first.kind == .codeBlock ? replacingRichContent(in: firstBlock, with: before) : firstBlock
@@ -333,7 +477,7 @@ import Foundation
             }
             replacements[first.path] = blocks
             let caretPath = siblingPath(logical, offset: caretIndex)
-            applyStructuralReplacement(rewritingDocument(replacements)) {
+            applyStructuralReplacement(rewritingDocument(replacements, splittingItem: splitItem)) {
                 if staysApart {
                     return NSRange(location: projection.index.projectionUTF16Length - textAfterCaret, length: 0)
                 }
@@ -346,6 +490,17 @@ import Foundation
                 return NSRange(location: end - 1, length: 0)
             }
             return true
+        }
+
+        /// The path of the list item whose list takes in the items of a list pasted in the item's first line.
+        /// Between that line and more blocks of the item, a pasted list is nested instead.
+        private func itemToSplit(pasting blocks: [MarkdownBlock], in unit: ProjectionUnit, isAtEnd: Bool) -> EditorNodePath? {
+            let item = EditorNodePath(unit.path.components.dropLast())
+            guard blocks.count == 1, case .list = blocks[0], unit.path == item.appending(.itemBlock(0)),
+                  !isAtEnd || blockAtPath(item.appending(.itemBlock(1)), in: document) == nil else {
+                return nil
+            }
+            return item
         }
 
         func isParagraph(_ block: MarkdownBlock) -> Bool {

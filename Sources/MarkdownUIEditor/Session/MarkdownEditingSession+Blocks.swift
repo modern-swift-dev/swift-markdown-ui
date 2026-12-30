@@ -388,7 +388,10 @@ import Foundation
 
         /// Applies replacements to original structural paths, pruning only removed containers. An item whose
         /// text is removed before a nested list gives its place to the nested items, so no bullet stays without text.
-        func rewritingDocument(_ replacements: [EditorNodePath: [MarkdownBlock]]) -> MarkdownDocument {
+        ///
+        /// A list that replaces text of `splitItem` adds its items to the list around that item, instead of
+        /// staying nested in it.
+        func rewritingDocument(_ replacements: [EditorNodePath: [MarkdownBlock]], splittingItem splitItem: EditorNodePath? = nil) -> MarkdownDocument {
             func visit(_ block: MarkdownBlock, at path: EditorNodePath) -> [MarkdownBlock] {
                 if let replacement = replacements[path] {
                     return replacement
@@ -404,6 +407,9 @@ import Foundation
                                 return []
                             }
                             let updated = MarkdownListItem(taskState: item.taskState, blocks: Array(blocks.joined()))
+                            if path.appending(.listItem(index)) == splitItem {
+                                return MarkdownEditingEngine.splittingAtFirstList(updated)
+                            }
                             // A list that replaced the item's text, such as a pasted one, stays nested.
                             return firstKept > 0 ? MarkdownEditingEngine.promotingChildren(of: updated) : [updated]
                         }

@@ -139,8 +139,9 @@ internal import MarkdownUICore
         private var needsCompositionFlush = false
         /// The current composition, when the session made room for its text.
         private var structuralComposition: StructuralComposition?
-        /// Whether an edit only makes room for a composition, so it isn't published or undone by itself.
-        private var isStartingComposition = false
+        /// Whether edits are only part of another one, such as making room for a composition, so they aren't
+        /// published or undone by themselves.
+        private var isPartOfEdit = false
         /// Native text was rendered with a previous configuration, so no block of it can be kept.
         private var needsFullProjection = false
         /// Native edit captured before TextKit mutates the attributed storage.
@@ -225,7 +226,7 @@ internal import MarkdownUICore
         ///
         /// Structural edits are intercepted here. Ordinary text edits proceed and
         /// are reconciled from the attributed leaf in `storageDidChange()`.
-        private func resolveEdit(replacing range: NSRange, with replacement: String) -> EditResolution {
+        func resolveEdit(replacing range: NSRange, with replacement: String) -> EditResolution {
             guard !isUpdatingBridge else {
                 return .native
             }
@@ -241,6 +242,10 @@ internal import MarkdownUICore
             // Pasted text brings its own formatting.
             if range.length > 0, !isPasting, replaceLines(in: range, with: replacement) {
                 return handledEdit
+            }
+            // Text with several lines, from a drop or a service for example, is inserted like pasted text.
+            if replacement != "\n", replacement.contains(where: \.isNewline) {
+                return paste(MarkdownClipboardPayload(plainText: replacement), replacing: range) ? handledEdit : .native
             }
             guard let downstreamUnit = projection.index.unit(
                 atProjectionUTF16Offset: min(range.location, projection.index.projectionUTF16Length)
@@ -325,8 +330,8 @@ internal import MarkdownUICore
             }
             let origin = currentSnapshot
             pendingNativeEdit = nil
-            isStartingComposition = true
-            defer { isStartingComposition = false }
+            isPartOfEdit = true
+            defer { isPartOfEdit = false }
             let start: NSRange
             switch resolveEdit(replacing: range, with: "\u{E000}") {
                 case .native:
@@ -1429,7 +1434,7 @@ internal import MarkdownUICore
         ///
         /// - Parameter origin: The state before the edit.
         func publishDocumentChange(from origin: Snapshot) {
-            guard !isStartingComposition else {
+            guard !isPartOfEdit else {
                 return
             }
             onCommandStateChange?()
@@ -1520,6 +1525,26 @@ internal import MarkdownUICore
             registerUndo(from: currentSnapshot, to: previous)
         }
 
+        /// Makes several edits that the owner gets, and undo takes back, as one. When `edits` returns false,
+        /// everything stays as it was.
+        func performAsOneEdit(_ edits: () -> Bool) {
+            let origin = currentSnapshot
+            isPartOfEdit = true
+            let isDone = edits()
+            isPartOfEdit = false
+            guard isDone else {
+                show(origin)
+                return
+            }
+            guard document != origin.document else {
+                return
+            }
+            publishDocumentChange(from: origin)
+            if document != origin.document {
+                registerUndo(from: currentSnapshot, to: origin)
+            }
+        }
+
         /// The open undo step, unless the text view uses another undo manager by now.
         private var joinableUndoStep: OpenUndoStep? {
             openUndoStep.flatMap { $0.undoManager === bridge?.undoManager ? $0 : nil }
@@ -1532,6 +1557,9 @@ internal import MarkdownUICore
 
         /// Records replaced text as an undo step, or as part of the open one when it continues its run.
         private func recordTextReplacement(from previous: Snapshot, to current: Snapshot, replacing range: NSRange, withLength length: Int) {
+            guard !isPartOfEdit else {
+                return
+            }
             var run: UndoRun?
             var joinedStep: OpenUndoStep?
             if length == 0 {
@@ -1588,7 +1616,7 @@ internal import MarkdownUICore
         /// Registers an undo step that restores `previous`, with a redo step back to
         /// the state `current` returns when the undo runs. Ends the open undo step.
         func registerUndo(to previous: Snapshot, using undoManager: UndoManager? = nil, from current: @escaping @MainActor () -> Snapshot) {
-            guard !isStartingComposition else {
+            guard !isPartOfEdit else {
                 return
             }
             openUndoStep = nil

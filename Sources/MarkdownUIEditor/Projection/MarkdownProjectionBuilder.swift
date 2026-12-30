@@ -7,8 +7,16 @@ import Foundation
 #endif
 
 #if os(iOS) || os(visionOS) || canImport(AppKit)
+    /// What an object character in projected text stands for.
+    enum MarkdownEditorObjectKind: String {
+        case image
+        case table
+        case thematicBreak
+    }
+
     extension NSAttributedString.Key {
         static let markdownEditorNodeID = NSAttributedString.Key("MarkdownUIEditor.NodeID")
+        /// The raw value of a ``MarkdownEditorObjectKind``.
         static let markdownEditorObjectKind = NSAttributedString.Key("MarkdownUIEditor.ObjectKind")
         static let markdownEditorTaskChecked = NSAttributedString.Key("MarkdownUIEditor.TaskChecked")
         /// The marker of a list item, set on its first leaf, whose first line shows it. It includes the markers of the
@@ -664,7 +672,7 @@ import Foundation
                     renderLeaf(path: path, kind: .table, presentation: presentation) {
                         let markdown = Self.tableMarkdown(table, prefix: firstPrefix)
                         guard output == .nativeText else {
-                            appendObjectPlaceholder(source: markdown, kind: "table")
+                            appendObjectPlaceholder(source: markdown, kind: .table)
                             return
                         }
                         let attachment = reusableAttachments?.take(table, at: path) ?? MarkdownTableAttachment(table: table)
@@ -685,11 +693,11 @@ import Foundation
                                 onTableSelectionChange(reference.path, selection)
                             }
                         }
-                        appendAttachment(attachment, source: markdown, kind: "table")
+                        appendAttachment(attachment, source: markdown, kind: .table)
                     }
                 case .thematicBreak:
                     renderLeaf(path: path, kind: .thematicBreak, presentation: presentation) {
-                        appendObjectPlaceholder(source: firstPrefix + "---", kind: "thematicBreak")
+                        appendObjectPlaceholder(source: firstPrefix + "---", kind: .thematicBreak)
                     }
             }
         }
@@ -1010,7 +1018,7 @@ import Foundation
                     guard output == .nativeText else {
                         appendObjectPlaceholder(
                             source: "![" + alt + "](" + Self.linkDestination(source) + Self.titleSuffix(title) + ")",
-                            kind: "image"
+                            kind: .image
                         )
                         return
                     }
@@ -1032,7 +1040,7 @@ import Foundation
                     appendAttachment(
                         attachment,
                         source: "![" + alt + "](" + Self.linkDestination(source) + Self.titleSuffix(title) + ")",
-                        kind: "image",
+                        kind: .image,
                         attributes: attributes(for: style)
                     )
             }
@@ -1143,7 +1151,7 @@ import Foundation
         private func appendAttachment(
             _ attachment: NSTextAttachment,
             source sourceValue: String,
-            kind: String,
+            kind: MarkdownEditorObjectKind,
             attributes: [NSAttributedString.Key: Any] = [:]
         ) {
             let sourceStart = self.sourceLength
@@ -1153,7 +1161,7 @@ import Foundation
             attributedString.addAttributes(
                 theme.objectPlaceholderAttributes
                     .merging(attributes) { _, rhs in rhs }
-                    .merging([.markdownEditorObjectKind: kind]) { _, rhs in rhs },
+                    .merging([.markdownEditorObjectKind: kind.rawValue]) { _, rhs in rhs },
                 range: NSRange(location: 0, length: attributedString.length)
             )
             projection.append(attributedString)
@@ -1168,7 +1176,7 @@ import Foundation
             )
         }
 
-        private func appendObjectPlaceholder(source sourceValue: String, kind: String) {
+        private func appendObjectPlaceholder(source sourceValue: String, kind: MarkdownEditorObjectKind) {
             let sourceStart = self.sourceLength
             let projectionStart = projectionLength
             sourceLength += sourceValue.utf16.count
@@ -1176,7 +1184,7 @@ import Foundation
                 projection.append(
                     NSAttributedString(
                         string: "\u{fffc}",
-                        attributes: theme.objectPlaceholderAttributes.merging([.markdownEditorObjectKind: kind]) { _, rhs in rhs }
+                        attributes: theme.objectPlaceholderAttributes.merging([.markdownEditorObjectKind: kind.rawValue]) { _, rhs in rhs }
                     )
                 )
             }

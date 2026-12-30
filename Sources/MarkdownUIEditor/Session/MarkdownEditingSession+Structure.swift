@@ -301,7 +301,12 @@ import Foundation
         /// Text in several blocks is replaced line by line when it has as many lines as before, so each
         /// block stays. A change of case, such as Edit > Transformations > Make Upper Case, also keeps
         /// inline styles and the selection. Returns false when the replacement is neither.
-        func replaceLines(in range: NSRange, with replacement: String) -> Bool {
+        ///
+        /// - Parameters:
+        ///   - range: The selected text.
+        ///   - replacement: The changed text.
+        ///   - objects: Where the images, tables and rules that the replacement has object characters for are now.
+        func replaceLines(in range: NSRange, with replacement: String, objects: [Int] = []) -> Bool {
             guard let bridge, replacement != "\n", NSMaxRange(range) <= bridge.markdownTextStorage.length else {
                 return false
             }
@@ -315,7 +320,7 @@ import Foundation
             }
             let changedCase = selected.changingCase(to: replacement)
             // TextKit replaces text of one line and style by itself, such as a letter typed over another one.
-            guard units.count > 1 || changedCase != nil && (oldLines.count > 1 || first.kind.isAtomic || !selected.isTextInOneStyle) else {
+            guard units.count > 1 || !objects.isEmpty || changedCase != nil && (oldLines.count > 1 || first.kind.isAtomic || !selected.isTextInOneStyle) else {
                 return false
             }
             let insertion = NSMutableAttributedString()
@@ -332,6 +337,8 @@ import Foundation
                     location += oldLines[index].utf16.count + 1
                 }
             }
+            restoreObjects(at: objects, in: insertion)
+            let movesObjects = objects != objects.sorted()
             let start = first.projectionRange.location
             let edited = NSMutableAttributedString(attributedString: storage.attributedSubstring(
                 from: NSRange(location: start, length: last.projectionRange.upperBound - start)
@@ -350,10 +357,12 @@ import Foundation
                 }
                 let content = edited.attributedSubstring(from: NSRange(location: location, length: end - location - 1))
                 location = end
-                guard content.string != old.dropLast() else {
+                guard content.string != old.dropLast() || (movesObjects && !unit.kind.isAtomic) else {
                     continue
                 }
-                guard let block = leafBlock(at: unit.path), let changed = replacingRichContent(in: block, with: content) else {
+                // Code and HTML hold only text.
+                guard unit.kind != .codeBlock && unit.kind != .htmlBlock || !content.string.contains("\u{FFFC}"),
+                      let block = leafBlock(at: unit.path), let changed = replacingRichContent(in: block, with: content) else {
                     return false
                 }
                 replacements[unit.path] = [changed]
@@ -371,6 +380,22 @@ import Foundation
                     : selection.afterReplacing(range, withLength: insertion.length)
             }
             return true
+        }
+
+        /// Puts the objects of the projected text at some locations in place of the object characters in other text.
+        func restoreObjects(at locations: [Int], in text: NSMutableAttributedString) {
+            guard let bridge else {
+                return
+            }
+            var rest = NSRange(location: 0, length: text.length)
+            for location in locations {
+                let character = (text.string as NSString).range(of: "\u{FFFC}", range: rest)
+                guard character.location != NSNotFound else {
+                    return
+                }
+                text.replaceCharacters(in: character, with: bridge.markdownTextStorage.attributedSubstring(from: NSRange(location: location, length: 1)))
+                rest = NSRange(location: NSMaxRange(character), length: text.length - NSMaxRange(character))
+            }
         }
 
         /// Whether a range includes all of a leaf's content, so an edit replaces the leaf as a whole.

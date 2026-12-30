@@ -1,6 +1,7 @@
 #if os(macOS) && canImport(AppKit)
     import AppKit
     internal import MarkdownUICore
+    import UniformTypeIdentifiers
 
     /// Receives document changes made through a ``MarkdownTextView``.
     @MainActor public protocol MarkdownTextViewDelegate: AnyObject {
@@ -100,6 +101,9 @@
 
         /// The pasteboard that the editor copies to and pastes from.
         var pasteboard = NSPasteboard.general
+
+        /// Whether the text being dragged was already moved inside this view, which AppKit would do at the end.
+        private var movedDraggedText = false
 
         /// The empty document used before the lazy editing session attaches.
         private let initialDocument = MarkdownDocument()
@@ -485,6 +489,14 @@
             return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
         }
 
+        /// Inserts a hard line break for Control-Return in a paragraph. In other text it acts like Return.
+        override public func insertLineBreak(_ sender: Any?) {
+            attachEditingSessionIfNeeded()
+            if !editingSession.insertHardLineBreak() {
+                insertNewline(sender)
+            }
+        }
+
         /// Makes the next typed text its own undo step. Call it when you save the document, so typing
         /// afterwards marks the document as edited again.
         override public func breakUndoCoalescing() {
@@ -546,7 +558,7 @@
         }
 
         /// Copies the selection to the general pasteboard as Markdown and plain text. Without a selection to
-        /// convert, it keeps the standard behavior.
+        /// convert, it keeps the standard behavior. Cutting copies the same way.
         override public func copy(_ sender: Any?) {
             guard let payload = editingSession.clipboardPayload() else {
                 super.copy(sender)
@@ -555,17 +567,104 @@
             MarkdownEditorClipboard.write(payload, to: pasteboard)
         }
 
+        /// Copies the selection as ``copy(_:)`` does and deletes it.
+        override public func cut(_ sender: Any?) {
+            let selection = selectedRange()
+            super.cut(sender)
+            // Without its line break, a block stays and becomes selected. Pasting next must not replace it.
+            if selectedRange().length > 0, selectedRange() != selection {
+                setSelectedRange(NSRange(location: selection.location, length: 0))
+            }
+        }
+
         /// Pastes from the general pasteboard, preferring its Markdown over its plain text, except in a
         /// code block, which takes the plain text. A read-only editor stays unchanged.
         override public func paste(_ sender: Any?) {
-            // The plain-text fallback below must not convert a pasted marker either.
-            editingSession.isPasting = true
-            defer { editingSession.isPasting = false }
-            guard let payload = MarkdownEditorClipboard.read(from: pasteboard), editingSession.paste(payload) else {
-                super.paste(sender)
-                return
+            if pasteContents(of: pasteboard) {
+                scrollToCaret()
             }
-            scrollToCaret()
+        }
+
+        /// Markdown and plain text, which dragging the selection and Services offer, as copying does.
+        override public var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+            [NSPasteboard.PasteboardType(UTType.markdown.identifier), .string]
+        }
+
+        /// Writes the selection as Markdown or plain text.
+        override public func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+            let payload = editingSession.clipboardPayload()
+            guard let text = type == .string ? payload?.plainText : payload?.markdown else {
+                return false
+            }
+            return pasteboard.setString(text, forType: type)
+        }
+
+        /// What pasting, dropping and Services read. Only the text of rich text is used, and the address of a URL.
+        override public var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+            writablePasteboardTypes + [.rtfd, .rtf, .URL, .fileURL]
+        }
+
+        /// What can be dropped, which is what pasting reads.
+        override public var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+            readablePasteboardTypes
+        }
+
+        /// Replaces the selection with the contents of a pasteboard, as pasting does. Reading a plain string
+        /// leaves out the pasteboard's Markdown.
+        override public func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+            pasteContents(of: pasteboard, onlyPlainText: type == .string)
+        }
+
+        /// Replaces the selection with what a service made of it. Plain text with as many lines as the selection
+        /// keeps the blocks and, when only its case changed, the formatting. Anything else is pasted. Images,
+        /// tables and rules stay, also when the service changed the text that stands for them.
+        override public func readSelection(from pasteboard: NSPasteboard) -> Bool {
+            attachEditingSessionIfNeeded()
+            if isEditable, let payload = MarkdownEditorClipboard.read(from: pasteboard), payload.markdown == nil, let text = payload.plainText {
+                editingSession.commitComposition()
+                if editingSession.replaceSelection(withServiceText: text) {
+                    return true
+                }
+            }
+            return pasteContents(of: pasteboard)
+        }
+
+        private func pasteContents(of pasteboard: NSPasteboard, onlyPlainText: Bool = false) -> Bool {
+            attachEditingSessionIfNeeded()
+            guard isEditable, var payload = MarkdownEditorClipboard.read(from: pasteboard) ?? readRichTextOrURL(from: pasteboard) else {
+                return false
+            }
+            if onlyPlainText, payload.plainText != nil {
+                payload.markdown = nil
+            }
+            return editingSession.paste(payload)
+        }
+
+        private func readRichTextOrURL(from pasteboard: NSPasteboard) -> MarkdownClipboardPayload? {
+            let richText = pasteboard.data(forType: .rtfd).flatMap { NSAttributedString(rtfd: $0, documentAttributes: nil) }
+                ?? pasteboard.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
+            let url = NSURL(from: pasteboard).map { ($0 as URL).pastedText }
+            return (richText?.string ?? url).map { MarkdownClipboardPayload(plainText: $0) }
+        }
+
+        /// Moves the selection when it is dropped inside this view, and inserts anything else that is dropped.
+        override public func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            guard isEditable, sender.draggingSource as? NSTextView === self,
+                  !sender.draggingSourceOperationMask.isDisjoint(with: [.move, .generic]) else {
+                return super.performDragOperation(sender)
+            }
+            movedDraggedText = true
+            editingSession.moveText(
+                in: markdownSelectedRanges.filter { $0.length > 0 },
+                to: characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+            )
+            return true
+        }
+
+        /// Ends a drag. Text that ``performDragOperation(_:)`` moved is not deleted once more.
+        override public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            super.draggingSession(session, endedAt: screenPoint, operation: movedDraggedText ? .copy : operation)
+            movedDraggedText = false
         }
     }
 

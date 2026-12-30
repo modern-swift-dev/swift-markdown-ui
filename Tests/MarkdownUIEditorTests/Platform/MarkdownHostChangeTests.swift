@@ -43,6 +43,29 @@
             }
         }
 
+        func testMovedTextReachesTheHostOnceAndIsKeptOrTakenBackAsAWhole() throws {
+            // Moving "one " behind "two " fits, although the text is too long while it is in both places.
+            let store = SourceStore("ne two three fours")
+            store.filter = { $0.count > 21 ? nil : $0 }
+            let editor = try show(store)
+            editor.selectedRange = NSRange(location: 0, length: 0)
+            editor.type("o") // stored, so the binding is known to store right away
+            editor.editingSession.moveText(in: [NSRange(location: 0, length: 4)], to: 8)
+            XCTAssertEqual(store.received, ["one two three fours\n", "two one three fours\n"])
+            XCTAssertEqual(store.text, "two one three fours\n")
+            XCTAssertEqual(editor.projectedText, "two one three fours\n")
+
+            // A host that takes the move back.
+            store.filter = { _ in nil }
+            let selection = NSRange(location: 4, length: 4)
+            editor.selectedRange = selection
+            editor.editingSession.moveText(in: [selection], to: 0)
+            XCTAssertEqual(store.received.suffix(1), ["one two three fours\n"])
+            XCTAssertEqual(store.text, "two one three fours\n")
+            XCTAssertEqual(editor.projectedText, "two one three fours\n")
+            XCTAssertEqual(editor.selectedRange, selection)
+        }
+
         func testABindingThatNeverStoredAnEditKeepsShowingTheText() async throws {
             let store = SourceStore("hello")
             store.filter = { _ in nil }

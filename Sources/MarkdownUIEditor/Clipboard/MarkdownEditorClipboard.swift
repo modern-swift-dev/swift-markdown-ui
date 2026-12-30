@@ -36,6 +36,13 @@ public struct MarkdownClipboardPayload: Hashable, Sendable {
     }
 }
 
+extension URL {
+    /// What pasting or dropping a URL adds: the path of a file, or the whole address.
+    var pastedText: String {
+        isFileURL ? path : absoluteString
+    }
+}
+
 #if os(iOS) || os(visionOS) || canImport(AppKit)
     @MainActor
     extension MarkdownClipboardPayload {

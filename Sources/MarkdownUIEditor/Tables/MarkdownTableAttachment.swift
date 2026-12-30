@@ -1274,8 +1274,6 @@ enum MarkdownTableCellSourceCodec {
         private var cellLayout = MarkdownTableCellLayoutCache(positions: [], columnCount: 0)
         private var cellHeights: [MarkdownTableCellPosition: CGFloat] = [:]
         private var rowHeights: [MarkdownTableCellPosition.Section: CGFloat] = [:]
-        /// The pasteboard that cells copy to and paste from.
-        var pasteboard = UIPasteboard.general
         /// Projects cell text at this grid's text size when the table has no editor theme.
         /// An editor's theme comes already scaled to the editor's text size.
         private lazy var cellTheme = MarkdownEditorTheme.basic.scaled(to: traitCollection.preferredContentSizeCategory)
@@ -1732,7 +1730,7 @@ enum MarkdownTableCellSourceCodec {
         }
     }
 
-    @MainActor private final class MarkdownTableCellTextView: UITextView {
+    @MainActor private final class MarkdownTableCellTextView: UITextView, MarkdownDraggingTextView {
         var position: MarkdownTableCellPosition
         var onTab: ((Bool) -> Void)?
         weak var grid: UIKitMarkdownTableGridView?
@@ -1745,6 +1743,8 @@ enum MarkdownTableCellSourceCodec {
         init(position: MarkdownTableCellPosition) {
             self.position = position
             super.init(frame: .zero, textContainer: nil)
+            textDragDelegate = MarkdownTextDragging.shared
+            textDropDelegate = MarkdownTextDragging.shared
             registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (field: MarkdownTableCellTextView, _) in
                 field.updateBorderColor()
             }
@@ -1847,11 +1847,12 @@ enum MarkdownTableCellSourceCodec {
 
         /// Copies the selection as Markdown and plain text, as the editor does.
         override func copy(_ sender: Any?) {
-            guard let grid, let payload = markdownTableClipboardPayload(for: [selectedRange], in: textStorage),
+            guard let pasteboard = markdownEditor?.pasteboard,
+                  let payload = markdownTableClipboardPayload(for: [selectedRange], in: textStorage),
                   let markdown = payload.markdown, let plainText = payload.plainText else {
                 return
             }
-            MarkdownEditorClipboard.write(markdown: markdown, plainText: plainText, to: grid.pasteboard)
+            MarkdownEditorClipboard.write(markdown: markdown, plainText: plainText, to: pasteboard)
         }
 
         override func cut(_ sender: Any?) {
@@ -1863,11 +1864,40 @@ enum MarkdownTableCellSourceCodec {
         }
 
         override func paste(_ sender: Any?) {
-            guard isEditable, let grid, let payload = MarkdownEditorClipboard.read(from: grid.pasteboard),
-                  let insertion = grid.beginPaste(of: payload, at: position) else {
+            if let pasteboard = markdownEditor?.pasteboard, let payload = MarkdownEditorClipboard.read(from: pasteboard) {
+                insert(payload)
+            }
+        }
+
+        override func pasteAndMatchStyle(_ sender: Any?) {
+            pastePlainText()
+        }
+
+        override func paste(itemProviders: [NSItemProvider]) {
+            paste(contentsOf: itemProviders)
+        }
+
+        func clipboardPayload(in range: NSRange) -> MarkdownClipboardPayload? {
+            markdownTableClipboardPayload(for: [range], in: textStorage)
+        }
+
+        func insert(_ payload: MarkdownClipboardPayload) {
+            if isEditable, let insertion = grid?.beginPaste(of: payload, at: position) {
+                replaceSelection(with: insertion)
+            }
+        }
+
+        func moveText(in range: NSRange, to offset: Int) {
+            guard isEditable, offset < range.location || offset > NSMaxRange(range) else {
                 return
             }
-            replaceSelection(with: insertion)
+            unmarkText()
+            let text = textStorage.attributedSubstring(from: range)
+            textStorage.replaceCharacters(in: range, with: "")
+            let start = offset < range.location ? offset : offset - range.length
+            textStorage.insert(text, at: start)
+            selectedRange = NSRange(location: start + range.length, length: 0)
+            delegate?.textViewDidChange?(self)
         }
 
         private func replaceSelection(with text: NSAttributedString) {
@@ -2524,6 +2554,8 @@ enum MarkdownTableCellSourceCodec {
         private var isUnmarkingText = false
         /// Whether text is pasted or dropped, which brings its own formatting.
         private var isPasting = false
+        /// Whether the text that AppKit is dragging was already moved, so AppKit doesn't delete it.
+        private var movedDraggedText = false
         private var settingObservations: [NSKeyValueObservation] = []
         /// The text that the table stores for this cell.
         var stored = MarkdownTableStoredCell(text: "", selection: NSRange())
@@ -2623,6 +2655,20 @@ enum MarkdownTableCellSourceCodec {
             super.viewWillMove(toWindow: newWindow)
         }
 
+        /// Copies the selection as Markdown and plain text, as the editor does. Cutting copies the same way.
+        override func copy(_ sender: Any?) {
+            if let pasteboard = markdownEditor?.pasteboard,
+               let payload = markdownTableClipboardPayload(for: selectedRanges.map(\.rangeValue), in: attributedString()) {
+                MarkdownEditorClipboard.write(payload, to: pasteboard)
+            }
+        }
+
+        override func paste(_ sender: Any?) {
+            if let pasteboard = markdownEditor?.pasteboard, readSelection(from: pasteboard) {
+                scrollRangeToVisible(selectedRange())
+            }
+        }
+
         /// Copying and dragging offer Markdown and plain text, as the editor's text does.
         override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
             [NSPasteboard.PasteboardType(UTType.markdown.identifier), .string]
@@ -2641,8 +2687,12 @@ enum MarkdownTableCellSourceCodec {
             writablePasteboardTypes + [.URL]
         }
 
+        override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+            readablePasteboardTypes
+        }
+
         override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-            let url = NSURL(from: pasteboard).map { $0.isFileURL ? $0.path : $0.absoluteString }
+            let url = NSURL(from: pasteboard).map { ($0 as URL).pastedText }
             guard isEditable, var payload = MarkdownEditorClipboard.read(from: pasteboard) ?? url.map({ MarkdownClipboardPayload(plainText: $0) }) else {
                 return false
             }
@@ -2672,6 +2722,41 @@ enum MarkdownTableCellSourceCodec {
             return true
         }
 
+        /// Moves the selection when it is dropped inside this cell, as one edit. AppKit would make two, and the
+        /// document would hold the text twice between them.
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            guard isEditable, sender.draggingSource as? NSTextView === self, selectedRanges.count == 1,
+                  !sender.draggingSourceOperationMask.isDisjoint(with: [.move, .generic]), let textStorage else {
+                return super.performDragOperation(sender)
+            }
+            movedDraggedText = true
+            let range = selectedRange()
+            let offset = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+            let changed = NSUnionRange(range, NSRange(location: offset, length: 0))
+            let text = NSMutableAttributedString(attributedString: textStorage.attributedSubstring(from: changed))
+            text.deleteCharacters(in: NSRange(location: range.location - changed.location, length: range.length))
+            let start = offset < range.location ? offset : offset - range.length
+            guard changed != range, !hasMarkedText() else {
+                return true
+            }
+            text.insert(textStorage.attributedSubstring(from: range), at: start - changed.location)
+            isPasting = true
+            defer { isPasting = false }
+            guard shouldChangeText(in: changed, replacementString: text.string) else {
+                return false
+            }
+            textStorage.replaceCharacters(in: changed, with: text)
+            setSelectedRange(NSRange(location: start + range.length, length: 0))
+            didChangeText()
+            return true
+        }
+
+        /// Ends a drag. Text that `performDragOperation(_:)` moved is not deleted once more.
+        override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            super.draggingSession(session, endedAt: screenPoint, operation: movedDraggedText ? .copy : operation)
+            movedDraggedText = false
+        }
+
         /// Makes an edit that only changes the case of text in several styles, such as Edit > Transformations >
         /// Make Upper Case, for which TextKit would use the first style for all of the text. Returns false for other edits.
         func changeCase(in range: NSRange, to replacement: String) -> Bool {
@@ -2687,6 +2772,11 @@ enum MarkdownTableCellSourceCodec {
             setSelectedRange(selection)
             didChangeText()
             return true
+        }
+
+        /// Control-Return adds a line like Return, because AppKit's line separator isn't Markdown.
+        override func insertLineBreak(_ sender: Any?) {
+            insertNewline(sender)
         }
 
         override func moveLeft(_ sender: Any?) {
