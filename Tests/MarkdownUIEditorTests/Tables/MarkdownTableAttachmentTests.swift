@@ -2047,14 +2047,14 @@ import XCTest
             let window = show(editor)
             defer { hide(window) }
             layout(editor)
-            let cell = try XCTUnwrap(cellView("Table header, column 1", in: editor) as? NSTextView)
+            let cell = try XCTUnwrap(cellView("Table header, column 1", in: editor))
             focus(cell, selecting: NSRange(location: 0, length: 0))
 
             // What the commands of Edit > Substitutions and Edit > Spelling and Grammar change.
             textSettings.forEach { cell[keyPath: $0] = false }
 
             XCTAssertEqual(textSettings.map { editor[keyPath: $0] }, textSettings.map { _ in false })
-            let other = try XCTUnwrap(cellView("Table row 1, column 1", in: editor) as? NSTextView)
+            let other = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
             focus(other, selecting: NSRange(location: 0, length: 0))
             XCTAssertEqual(textSettings.map { other[keyPath: $0] }, textSettings.map { _ in false })
         }
@@ -2151,7 +2151,7 @@ import XCTest
                 let window = show(editor)
                 defer { hide(window) }
                 layout(editor)
-                let cell = try XCTUnwrap(cellView("Table header, column 1", in: editor) as? NSTextView)
+                let cell = try XCTUnwrap(cellView("Table header, column 1", in: editor))
                 focus(cell, selecting: NSRange(location: 0, length: 0))
                 XCTAssertEqual(textSettings.map { cell[keyPath: $0] }, textSettings.map { _ in isEnabled })
 

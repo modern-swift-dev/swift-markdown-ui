@@ -42,10 +42,10 @@ final class ParseCancellationTests: XCTestCase {
         XCTAssertEqual(checkpoints, [.parsed, .beforeBlock(0), .beforeImageScan])
     }
 
-    func testParseWithoutCancellationEqualsTheSynchronousParse() throws {
+    func testParseWithoutCancellationEqualsTheSynchronousParse() {
         var checkpoints: [ParseCheckpoint] = []
 
-        let content = try MarkdownContent(self.markdown, checkpoint: { checkpoints.append($0) })
+        let content = MarkdownContent(self.markdown, checkpoint: { checkpoints.append($0) })
 
         XCTAssertEqual(content, MarkdownContent(self.markdown))
         XCTAssertEqual(content.colorSchemeImageBlockIndices, MarkdownContent(self.markdown).colorSchemeImageBlockIndices)

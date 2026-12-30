@@ -2910,7 +2910,9 @@ enum MarkdownTableCellSourceCodec {
             to destination: NSTextView,
             options: NSKeyValueObservingOptions = []
         ) -> NSKeyValueObservation {
-            source.observe(setting, options: options) { [weak destination] source, _ in
+            // A key path never changes, but one to a property of the main actor isn't Sendable.
+            nonisolated(unsafe) let setting = setting
+            return source.observe(setting, options: options) { [weak destination] source, _ in
                 if let destination, destination[keyPath: setting] != source[keyPath: setting] {
                     destination[keyPath: setting] = source[keyPath: setting]
                 }
