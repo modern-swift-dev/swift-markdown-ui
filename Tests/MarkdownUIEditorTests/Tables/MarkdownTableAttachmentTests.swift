@@ -699,6 +699,103 @@ import XCTest
         XCTAssertFalse(undoManager.canUndo)
     }
 
+    func testUndoingAndRedoingATextEditFromACellMovesTheKeyboardToTheText() throws {
+        // The table is redrawn after an edit right above it, but not after one further away.
+        for (name, markdown) in [
+            ("right above", "text\n\n| A |\n| - |\n| a |"),
+            ("further above", "text\n\nbetween\n\nmore\n\n| A |\n| - |\n| a |"),
+            ("below", "| A |\n| - |\n| a |\n\ntext")
+        ] {
+            let editor = MarkdownTextView(usingTextLayoutManager: true)
+            editor.document = MarkdownDocument(markdown: markdown)
+            let original = editor.document
+            let window = show(editor)
+            defer { hide(window) }
+            layout(editor)
+            let undoManager = try XCTUnwrap(editor.undoManager)
+            makeFirstResponder(editor)
+            #if os(macOS)
+                let text = editor.string as NSString
+            #else
+                let text = editor.text as NSString
+            #endif
+            let end = NSMaxRange(text.range(of: "text"))
+            editor.selectedRange = NSRange(location: end, length: 0)
+            editor.type("x")
+            RunLoop.current.run(until: Date())
+            let typed = editor.document
+
+            for (step, act, expected, caret) in [
+                ("undo", { undoManager.undo() }, original, end),
+                ("redo", { undoManager.redo() }, typed, end + 1)
+            ] as [(String, () -> Void, MarkdownDocument, Int)] {
+                let message = "\(name), \(step)"
+                let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+                focus(cell, selecting: NSRange(location: 1, length: 0))
+                XCTAssertTrue(editor.canPerform(.insertTableRow), message)
+
+                act()
+                layout(editor)
+                RunLoop.current.run(until: Date())
+
+                XCTAssertEqual(editor.document, expected, message)
+                XCTAssertTrue(isFirstResponder(editor), message)
+                XCTAssertEqual(editor.selectedRange, NSRange(location: caret, length: 0), message)
+                XCTAssertFalse(editor.canPerform(.insertTableRow), message)
+            }
+            editor.type("y")
+            XCTAssertTrue(editor.document.blocks.contains(.paragraph([.text("textxy")])), name)
+        }
+    }
+
+    #if os(macOS)
+        func testUndoingATextEditWhileACellHasFocusKeepsTheKeyboardInTheEditor() throws {
+            let editor = MarkdownTextView(usingTextLayoutManager: true)
+            editor.document = MarkdownDocument(markdown: "text\n\n| A |\n| - |\n| a |")
+            let original = editor.document
+            let window = show(editor)
+            defer { hide(window) }
+            layout(editor)
+            makeFirstResponder(editor)
+            editor.selectedRange = NSRange(location: 4, length: 0)
+            editor.insertText("x", replacementRange: editor.selectedRange)
+            RunLoop.current.run(until: Date())
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 1, length: 0))
+            XCTAssertTrue(editor.canPerform(.insertTableRow))
+
+            try XCTUnwrap(editor.undoManager).undo()
+            layout(editor)
+
+            XCTAssertEqual(editor.document, original)
+            let responder = try XCTUnwrap(window.firstResponder as? NSTextView, "\(String(describing: window.firstResponder))")
+            responder.insertText("y", replacementRange: NSRange(location: NSNotFound, length: 0))
+            XCTAssertNotEqual(editor.document, original)
+        }
+    #endif
+
+    func testUndoingATableFromItsCellMovesTheKeyboardToTheText() throws {
+        let editor = MarkdownTextView(usingTextLayoutManager: true)
+        editor.document = MarkdownDocument(markdown: "text")
+        let original = editor.document
+        let window = show(editor)
+        defer { hide(window) }
+        makeFirstResponder(editor)
+        editor.selectedRange = NSRange(location: 4, length: 0)
+        editor.perform(.insertTable(columns: 1, bodyRows: 1))
+        layout(editor)
+        RunLoop.current.run(until: Date())
+        XCTAssertTrue(isFirstResponder(try XCTUnwrap(cellView("Table header, column 1", in: editor))))
+
+        try XCTUnwrap(editor.undoManager).undo()
+        layout(editor)
+
+        XCTAssertEqual(editor.document, original)
+        XCTAssertTrue(isFirstResponder(editor))
+        editor.type("x")
+        XCTAssertEqual(editor.document, MarkdownDocument(markdown: "textx"))
+    }
+
     func testTypingInACellAfterAnExternalChangeIsItsOwnUndoStep() throws {
         let editor = MarkdownTextView(usingTextLayoutManager: true)
         editor.document = MarkdownDocument(markdown: "| A | B |\n| - | - |\n| a | b |")

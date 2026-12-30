@@ -216,9 +216,7 @@
                 return
             }
             if !editingSession.hasActiveTableSelection, !isFirstResponder {
-                let range = selectedRange
-                _ = becomeFirstResponder()
-                selectedRange = range
+                takeKeyboardFocus()
             }
             editingSession.perform(command)
         }
@@ -589,6 +587,12 @@
 
         var markdownIsFirstResponder: Bool {
             isFirstResponder
+        }
+
+        func takeKeyboardFocus() {
+            let range = selectedRange
+            _ = becomeFirstResponder()
+            selectedRange = range
         }
 
         /// Whether UIKit currently owns a marked-text composition.

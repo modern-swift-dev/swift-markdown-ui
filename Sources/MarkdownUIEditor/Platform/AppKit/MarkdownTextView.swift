@@ -202,9 +202,7 @@
                 return
             }
             if !editingSession.hasActiveTableSelection, window?.firstResponder !== self {
-                let ranges = selectedRanges
-                window?.makeFirstResponder(self)
-                selectedRanges = ranges
+                takeKeyboardFocus()
             }
             editingSession.perform(command)
             if editingSession.hasActiveTableSelection, let cell = window?.firstResponder as? NSTextView, cell.isDescendant(of: self) {
@@ -914,6 +912,12 @@
 
         var markdownIsFirstResponder: Bool {
             window?.firstResponder === self
+        }
+
+        func takeKeyboardFocus() {
+            let ranges = selectedRanges
+            window?.makeFirstResponder(self)
+            selectedRanges = ranges
         }
 
         /// Whether AppKit currently owns a marked-text composition.

@@ -580,13 +580,18 @@ internal import MarkdownUICore
             onCommandStateChange?()
         }
 
-        /// Shows the document, selection and typing attributes of another state.
+        /// Shows the document, selection and typing attributes of another state. The keyboard moves from
+        /// a table cell to the text when that has the selection.
         private func show(_ snapshot: Snapshot) {
+            let wasInCell = activeTableSelection != nil
             document = snapshot.document
             caretLink = snapshot.caretLink
             activeTableSelection = validated(snapshot.tableSelection, in: snapshot.document)
             pendingNativeEdit = nil
             refreshProjection(selectedRanges: snapshot.selectedRanges)
+            if wasInCell, activeTableSelection == nil {
+                bridge?.takeKeyboardFocus()
+            }
             // After a theme change, the caret keeps the attributes of the text around it.
             if snapshot.theme === theme {
                 bridge?.markdownTypingAttributes = snapshot.typingAttributes

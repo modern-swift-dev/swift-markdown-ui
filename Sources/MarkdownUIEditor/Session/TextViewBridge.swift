@@ -28,6 +28,8 @@ import Foundation
         /// Native undo manager used to group document changes.
         var undoManager: UndoManager? { get }
 
+        /// Gives the outer editor keyboard focus, keeping its selection.
+        func takeKeyboardFocus()
         /// Commits marked text as it is.
         func unmarkText()
         /// Replaces projection text while the session restores its own state.
@@ -46,6 +48,8 @@ import Foundation
         var textLayoutManager: NSTextLayoutManager? {
             nil
         }
+
+        func takeKeyboardFocus() {}
 
         /// Makes TextKit know every paragraph in a range that is about to be replaced. Call it before each
         /// replacement, including those that the platform makes itself.
