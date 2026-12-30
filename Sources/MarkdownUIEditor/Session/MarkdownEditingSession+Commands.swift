@@ -213,7 +213,7 @@ import Foundation
         }
 
         func performAcrossBlocks(_ command: MarkdownEditorCommand, selection: NSRange) -> Bool {
-            guard command.spansBlocks, let bridge, let selections = selectionsAcrossBlocks(in: selection) else {
+            guard command.spansBlocks, let selections = selectionsAcrossBlocks(in: selection) else {
                 return false
             }
             if case let .convertBlock(.code(info)) = command {
