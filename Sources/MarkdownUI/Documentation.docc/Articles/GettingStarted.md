@@ -4,11 +4,11 @@ Learn how to display and style Markdown text in SwiftUI.
 
 ## Creating a Markdown view
 
-A `Markdown` view displays rich structured text using the Markdown syntax. It can display images,
+A `MarkdownView` displays rich structured text using the Markdown syntax. It can display images,
 headings, lists (including task lists), blockquotes, code blocks, tables, and thematic breaks,
 besides styled text and links.
 
-The simplest way of creating a `Markdown` view is to pass a Markdown string to the
+The simplest way of creating a `MarkdownView` is to pass a Markdown string to the
 ``MarkdownView/init(_:baseURL:imageBaseURL:)-(String,_,_)`` initializer.
 
 ```swift
@@ -27,7 +27,7 @@ var body: some View {
 
 ![](MarkdownString)
 
-A more convenient way to create a `Markdown` view is by using the
+A more convenient way to create a `MarkdownView` is by using the
 ``MarkdownView/init(baseURL:imageBaseURL:content:)`` initializer, which takes a Markdown content
 builder in which you can compose the view content, either by providing Markdown strings or by
 using an expressive domain-specific language.
@@ -59,8 +59,8 @@ var body: some View {
 
 ![](MarkdownContentBuilder)
 
-You can also create a ``MarkdownContent`` value in your model layer and later create a `Markdown`
-view by passing the content value to the ``MarkdownView/init(_:baseURL:imageBaseURL:)-(MarkdownContent,_,_)``
+You can also create a ``MarkdownContent`` value in your model layer and later create a `MarkdownView`
+by passing the content value to the ``MarkdownView/init(_:baseURL:imageBaseURL:)-(MarkdownContent,_,_)``
 initializer. The ``MarkdownContent`` value pre-parses the Markdown string preventing the view from
 doing this step.
 
@@ -74,7 +74,7 @@ var body: some View {
 }
 ```
 
-A `Markdown` view parses its string while it renders, which can block the user interface for a
+A `MarkdownView` parses its string while it renders, which can block the user interface for a
 large document. To parse in a background task instead, pass ``MarkdownView/ParsingMode/background`` to the
 ``MarkdownView/init(_:parsing:baseURL:imageBaseURL:)`` initializer. The view keeps showing the
 previous content until the new string is parsed.

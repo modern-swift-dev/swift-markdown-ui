@@ -25,7 +25,7 @@ struct LazyLoadingView: View {
     }
 
     private let about = """
-    This screen demonstrates how you can use the `Markdown` view inside a `LazyVStack` and
+    This screen demonstrates how you can use the `MarkdownView` inside a `LazyVStack` and
     avoid re-layouts when scrolling up content. By using a custom `ImageProvider` that
     shows a placeholder while the image is loading and fixing the height of the images,
     you can avoid jumps and other weird effects caused by re-layouts when scrolling up.

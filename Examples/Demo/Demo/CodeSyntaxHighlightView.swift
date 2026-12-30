@@ -41,7 +41,7 @@ struct CodeSyntaxHighlightView: View {
     }
     ```
 
-    Then we configure the `Markdown` view to use the `SplashCodeSyntaxHighlighter`
+    Then we configure the `MarkdownView` to use the `SplashCodeSyntaxHighlighter`
     that we just created.
 
     ```swift

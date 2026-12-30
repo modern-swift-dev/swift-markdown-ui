@@ -44,7 +44,7 @@ import Foundation
 /// var body: some View {
 ///   MarkdownView {
 ///     TextTable {
-///       TextTableColumn(title: "Month", value: \.month)
+///       TextTableColumn<Savings>(title: "Month", value: \.month)
 ///       TextTableColumn(alignment: .trailing, title: "Savings") { row in
 ///         row.amount.formatted(.currency(code: "USD"))
 ///       }

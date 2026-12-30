@@ -44,11 +44,11 @@ You can use MarkdownUI on the following platforms:
 
 ### Creating a Markdown view
 
-A `Markdown` view displays rich structured text using the Markdown syntax. It can display images,
+A `MarkdownView` displays rich structured text using the Markdown syntax. It can display images,
 headings, lists (including task lists), blockquotes, code blocks, tables, and thematic breaks,
 besides styled text and links.
 
-The simplest way of creating a `Markdown` view is to pass a Markdown string to the
+The simplest way of creating a `MarkdownView` is to pass a Markdown string to the
 `init(_:baseURL:imageBaseURL:)` initializer.
 
 ```swift
@@ -68,7 +68,7 @@ var body: some View {
 ![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownString@2x.png#gh-light-mode-only)
 ![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownString~dark@2x.png#gh-dark-mode-only)
 
-A more convenient way to create a `Markdown` view is by using the
+A more convenient way to create a `MarkdownView` is by using the
 `init(baseURL:imageBaseURL:content:)` initializer, which takes a Markdown content
 builder in which you can compose the view content, either by providing Markdown strings or by
 using an expressive domain-specific language.
@@ -101,8 +101,8 @@ var body: some View {
 ![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownContentBuilder@2x.png#gh-light-mode-only)
 ![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownContentBuilder~dark@2x.png#gh-dark-mode-only)
 
-You can also create a `MarkdownContent` value in your model layer and later create a `Markdown`
-view by passing the content value to the `init(_:baseURL:imageBaseURL:)` initializer. The
+You can also create a `MarkdownContent` value in your model layer and later create a `MarkdownView`
+by passing the content value to the `init(_:baseURL:imageBaseURL:)` initializer. The
 `MarkdownContent` value pre-parses the Markdown string preventing the view from doing this step.
 
 ```swift
@@ -249,7 +249,7 @@ or browse the [API documentation](https://modern-swift-dev.github.io/docs/swift-
 
 ### Editing Markdown
 
-For native editing on iOS 17+, macOS 15+, and Mac Catalyst 17+, link the
+For native editing on iOS 17+, macOS 15+, Mac Catalyst 17+, and visionOS 2+, link the
 `MarkdownUIEditor` product from this package to your app target:
 
 ```swift

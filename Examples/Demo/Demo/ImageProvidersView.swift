@@ -4,7 +4,7 @@ import SwiftUI
 
 struct ImageProvidersView: View {
     private let content = """
-    You can tell a `Markdown` view to load images using a 3rd party library
+    You can tell a `MarkdownView` to load images using a 3rd party library
     by configuring an `ImageProvider`. This example uses
     [**SDWebImage/SDWebImageSwiftUI**](https://github.com/SDWebImage/SDWebImageSwiftUI)
     to enable animated GIF rendering.

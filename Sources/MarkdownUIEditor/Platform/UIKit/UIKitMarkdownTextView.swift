@@ -8,7 +8,7 @@
         func markdownTextView(_ textView: MarkdownTextView, didChange document: MarkdownDocument)
     }
 
-    /// A native TextKit 2 markdown editor for iOS and Mac Catalyst.
+    /// A native TextKit 2 markdown editor for iOS, Mac Catalyst, and visionOS.
     ///
     /// Construct this view with `MarkdownTextView(usingTextLayoutManager: true)`.
     @MainActor public final class MarkdownTextView: UITextView {

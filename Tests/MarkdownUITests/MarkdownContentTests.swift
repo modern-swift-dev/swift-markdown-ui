@@ -272,6 +272,52 @@ final class MarkdownContentTests: XCTestCase {
         XCTAssertEqual(markdown, content.renderMarkdown())
     }
 
+    func testStaticRowsTableExample() {
+        struct Savings {
+            let month: String
+            let amount: Decimal
+        }
+
+        let content = MarkdownContent {
+            TextTable {
+                TextTableColumn<Savings>(title: "Month", value: \.month)
+                TextTableColumn(alignment: .trailing, title: "Savings") { row in
+                    row.amount.formatted(.currency(code: "USD"))
+                }
+            } rows: {
+                TextTableRow(Savings(month: "January", amount: 100))
+                TextTableRow(Savings(month: "February", amount: 80))
+            }
+        }
+
+        XCTAssertTrue(content.renderPlainText().contains("February"), content.renderPlainText())
+    }
+
+    func testBlockquoteExample() {
+        let content = MarkdownContent {
+            Blockquote {
+                Paragraph {
+                    "Outside of a dog, a book is man's best friend. "
+                    "Inside of a dog, it's too dark to read."
+                }
+            }
+            Paragraph {
+                "– Groucho Marx"
+            }
+        }
+
+        XCTAssertTrue(content.renderPlainText().contains("friend. Inside"), content.renderPlainText())
+    }
+
+    func testListItemsCanBeStoredInStaticProperties() {
+        enum Stored {
+            static let items: [ListItem] = [ListItem { "a" }]
+            static let tasks: [TaskListItem] = [TaskListItem { "b" }]
+        }
+
+        XCTAssertEqual(Stored.items.count + Stored.tasks.count, 2)
+    }
+
     func testThematicBreak() {
         // given
         let markdown = """

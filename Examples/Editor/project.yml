@@ -25,6 +25,12 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.modernswiftdev.MarkdownUIEditorExample.iOS
         TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: >-
+          UIInterfaceOrientationPortrait
+          UIInterfaceOrientationPortraitUpsideDown
+          UIInterfaceOrientationLandscapeLeft
+          UIInterfaceOrientationLandscapeRight
     dependencies:
       - package: MarkdownUI
         product: MarkdownUIEditor

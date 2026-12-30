@@ -4,9 +4,8 @@ import SwiftUI
 struct RepositoryReadmeView: View {
     private let about = """
     This screen demonstrates how **MarkdownUI** renders a GitHub repository's
-    `README.md` file and how to implement a custom `OpenURLAction` that
-    scrolls to the corresponding heading when the user taps on an anchor
-    link.
+    `README.md` file. In a scroll view, tapping a link to one of its headings
+    scrolls to that heading, and other links open in the browser.
 
     Additionally, it shows how to use an `ImageRenderer` to render the `README.md`
     file into a PDF.
@@ -60,11 +59,8 @@ private struct ReadmeView: View {
             if self.isLoading {
                 ProgressView()
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        content
-                            .scrollToMarkdownHeadings(using: proxy)
-                    }
+                ScrollView {
+                    content
                 }
             }
         }
@@ -117,25 +113,6 @@ private struct ReadmeView: View {
         }
 
         return url
-    }
-}
-
-// MARK: - Heading anchor scrolling
-
-extension View {
-    func scrollToMarkdownHeadings(using scrollViewProxy: ScrollViewProxy) -> some View {
-        self.environment(
-            \.openURL,
-            OpenURLAction { url in
-                guard let fragment = url.fragment?.lowercased() else {
-                    return .systemAction
-                }
-                withAnimation {
-                    scrollViewProxy.scrollTo(fragment, anchor: .top)
-                }
-                return .handled
-            }
-        )
     }
 }
 
