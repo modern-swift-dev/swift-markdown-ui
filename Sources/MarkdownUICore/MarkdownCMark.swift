@@ -44,7 +44,9 @@ package enum MarkdownCMark {
             }
         }
 
-        cmark_parser_feed(parser, markdown, markdown.utf8.count)
+        let hasCaretBrackets = markdown.containsBytes(of: CaretBrackets.syntax)
+        let source = hasCaretBrackets ? CaretBrackets.separating(markdown) : markdown
+        cmark_parser_feed(parser, source, source.utf8.count)
         guard let document = cmark_parser_finish(parser) else {
             return nil
         }
@@ -52,7 +54,10 @@ package enum MarkdownCMark {
         if escapedAtSignExtension != nil {
             EscapedAtSignExtension.restoreEscapedAtSigns(in: document)
         }
-        limitNesting(in: document)
+        if hasCaretBrackets {
+            document.replaceStrings(containing: CaretBrackets.separated, with: CaretBrackets.joining)
+        }
+        limitNodes(in: document)
         return try body(document)
     }
 
@@ -62,14 +67,15 @@ package enum MarkdownCMark {
     /// lists, so a few hundred `>` characters could overflow a background thread's 512 KB stack.
     package static let maximumNestingDepth = 100
 
-    /// Replaces containers nested deeper than ``maximumNestingDepth`` with their contents.
-    private static func limitNesting(in document: UnsafeMutablePointer<cmark_node>) {
+    /// Replaces containers nested deeper than ``maximumNestingDepth``, and nodes that the libraries have
+    /// no model for, with their contents.
+    private static func limitNodes(in document: UnsafeMutablePointer<cmark_node>) {
         var depth = 1
         var next = cmark_node_first_child(document)
         while let node = next {
             var ancestor = cmark_node_parent(node)
             // Resolving the extension types parses a shallow sample, so only look them up once this deep.
-            if depth > maximumNestingDepth, isNestingContainer(node) {
+            if hasNoModel(node) || (depth > maximumNestingDepth && isNestingContainer(node)) {
                 next = replaceWithContents(node)
             } else if let child = cmark_node_first_child(node) {
                 depth += 1
@@ -106,6 +112,20 @@ package enum MarkdownCMark {
         return first ?? following
     }
 
+    /// Whether this is a node of a type that the parser isn't set up to produce.
+    private static func hasNoModel(_ node: UnsafeMutablePointer<cmark_node>) -> Bool {
+        switch cmark_node_get_type(node) {
+            case CMARK_NODE_CUSTOM_BLOCK,
+                 CMARK_NODE_FOOTNOTE_DEFINITION,
+                 CMARK_NODE_CUSTOM_INLINE,
+                 CMARK_NODE_FOOTNOTE_REFERENCE,
+                 CMARK_NODE_ATTRIBUTE:
+                true
+            default:
+                false
+        }
+    }
+
     private static func isNestingContainer(_ node: UnsafeMutablePointer<cmark_node>) -> Bool {
         switch cmark_node_get_type(node) {
             case CMARK_NODE_BLOCK_QUOTE,
@@ -119,6 +139,43 @@ package enum MarkdownCMark {
             default:
                 false
         }
+    }
+}
+
+/// Keeps a caret before a bracket as text, like in `^[text](url)`, where GitHub shows a caret and a link.
+///
+/// cmark has its own syntax for attributed text there, which no option turns off. So it gets the source
+/// with a separator between the two.
+private enum CaretBrackets {
+    static let syntax = "^["
+    static let separated = "^\(separator)"
+    /// A character from a private use area, because cmark doesn't allow control characters in addresses.
+    private static let separator: Unicode.Scalar = "\u{10FFF4}"
+
+    static func separating(_ markdown: String) -> String {
+        let separator = Array(String(separator).utf8)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(markdown.utf8.count + 64)
+        for byte in markdown.utf8 {
+            // A separator that the source has itself gets another one, so that joining keeps it.
+            if bytes.last == UInt8(ascii: "^"), byte == UInt8(ascii: "[") || byte == separator[0] {
+                bytes += separator
+            }
+            bytes.append(byte)
+        }
+        return String(bytes: bytes, encoding: .utf8) ?? markdown
+    }
+
+    static func joining(_ text: String) -> String {
+        var joined = String.UnicodeScalarView()
+        var previous: Unicode.Scalar?
+        for scalar in text.unicodeScalars {
+            if scalar != separator || previous != "^" {
+                joined.append(scalar)
+            }
+            previous = scalar
+        }
+        return String(joined)
     }
 }
 

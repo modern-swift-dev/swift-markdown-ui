@@ -508,4 +508,61 @@ final class MarkdownContentTests: XCTestCase {
         )
         XCTAssertEqual(markdown, content.renderMarkdown())
     }
+
+    func testCaretBeforeBracketsIsText() {
+        for (source, expected) in [
+            ("a^[1](https://a.co) b", "a^<a href=\"https://a.co\">1</a> b"),
+            ("^[1][ref]\n\n[ref]: https://a.co", "^<a href=\"https://a.co\">1</a>"),
+            ("^[1]\n\n[1]: https://a.co", "^<a href=\"https://a.co\">1</a>"),
+            ("***a*^[1](https://a.co)** b", "<strong><em>a</em>^<a href=\"https://a.co\">1</a></strong> b"),
+            ("[a ^[b](c)](d)", "[a ^<a href=\"c\">b</a>](d)"),
+            ("^[*b*](color: red, b)", "^[<em>b</em>](color: red, b)"),
+            ("^[a][r]\n^[r]: q", "^[a][r]\n^[r]: q"),
+            ("\\^[a](b) \\\\^[a](b)", "^<a href=\"b\">a</a> \\^<a href=\"b\">a</a>"),
+            ("^[", "^["),
+            ("^[ ^\u{10FFF4}\u{10FFF4}[ \u{10FFF4}", "^[ ^\u{10FFF4}\u{10FFF4}[ \u{10FFF4}"),
+            ("^[\u{301}a](b)", "^<a href=\"b\">\u{301}a</a>"),
+            ("`^[a](b)`", "<code>^[a](b)</code>"),
+            ("[a](/x^[b] \"^[c]\")", "<a href=\"/x%5E%5Bb%5D\" title=\"^[c]\">a</a>"),
+            ("<https://a.co/^[b>", "<a href=\"https://a.co/%5E%5Bb\">https://a.co/^[b</a>"),
+            ("https://a.co/^\u{10FFF4}b ^[", "<a href=\"https://a.co/%5E%F4%8F%BF%B4b\">https://a.co/^\u{10FFF4}b</a> ^[")
+        ] {
+            let content = MarkdownContent(source)
+            XCTAssertEqual(content.renderHTML(), "<p>\(expected)</p>\n", source)
+            XCTAssertEqual(MarkdownContent(content.renderMarkdown()).renderHTML(), content.renderHTML(), source)
+        }
+    }
+
+    func testCaretBeforeBracketsIsKeptInEveryBlock() {
+        let source = """
+        # A^[1](https://a.co)
+
+        > - B^[2](https://a.co)
+
+        | C^[3](https://a.co) |
+        | --- |
+        | ~~D^[4](https://a.co)~~ |
+
+        ``` ^[5]
+        ^[6](x)
+        ```
+
+        <div title="^[7](x)">
+        """
+        let content = MarkdownContent(source)
+        XCTAssertEqual(content.renderPlainText(), "A^1\n\n  - B^2\n\nC^3\nD^4\n\n^[6](x)")
+        XCTAssertTrue(content.renderMarkdown().contains("``` ^[5]\n^[6](x)\n```\n\n<div title=\"^[7](x)\">"), content.renderMarkdown())
+        XCTAssertEqual(MarkdownContent(content.renderMarkdown()), content)
+    }
+
+    func testBuiltCaretBeforeALinkIsKept() throws {
+        let url = try XCTUnwrap(URL(string: "https://a.co"))
+        let content = MarkdownContent {
+            Paragraph {
+                "a^"
+                InlineLink("1", destination: url)
+            }
+        }
+        XCTAssertEqual(MarkdownContent(content.renderMarkdown()).renderHTML(), "<p>a^<a href=\"https://a.co\">1</a></p>\n")
+    }
 }

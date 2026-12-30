@@ -241,7 +241,7 @@ private extension BlockNode {
             case .thematicBreak:
                 self = .thematicBreak
             default:
-                assertionFailure("Unhandled node type '\(unsafeNode.nodeType)' in BlockNode.")
+                // `MarkdownCMark` replaces nodes of other types with their contents.
                 return nil
         }
     }
@@ -325,7 +325,7 @@ private extension InlineNode {
                     children: unsafeNode.children.compactMap(InlineNode.init(unsafeNode:))
                 )
             default:
-                assertionFailure("Unhandled node type '\(unsafeNode.nodeType)' in InlineNode.")
+                // `MarkdownCMark` replaces nodes of other types with their contents.
                 return nil
         }
     }

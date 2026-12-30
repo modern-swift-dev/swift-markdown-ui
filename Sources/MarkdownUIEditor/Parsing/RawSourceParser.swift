@@ -388,18 +388,7 @@ private extension RawSourceParser {
             }
             cmark_node_free(node)
         }
-        for node in document.descendants {
-            for (get, set) in [
-                (cmark_node_get_literal, cmark_node_set_literal),
-                (cmark_node_get_url, cmark_node_set_url),
-                (cmark_node_get_title, cmark_node_set_title),
-                (cmark_node_get_fence_info, cmark_node_set_fence_info)
-            ] {
-                if let value = get(node), Optional(value).hasPlaceholder {
-                    _ = set(node, references.restoring(String(cString: value)))
-                }
-            }
-        }
+        document.replaceStrings(containing: FootnoteReferences.placeholderMark, with: references.restoring)
     }
 }
 

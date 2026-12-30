@@ -58,6 +58,60 @@ final class MarkdownDocumentParsingTests: XCTestCase {
         XCTAssertEqual(MarkdownDocument(markdown: source).markdown, source)
     }
 
+    /// Both libraries convert the nodes of these types, and no others.
+    func testParserOnlyProducesNodesThatTheModelsHave() {
+        let types = CMarkExtensionNodeTypes.shared
+        let convertedTypes = Set([
+            CMARK_NODE_BLOCK_QUOTE, CMARK_NODE_LIST, CMARK_NODE_ITEM, CMARK_NODE_CODE_BLOCK, CMARK_NODE_HTML_BLOCK, CMARK_NODE_PARAGRAPH,
+            CMARK_NODE_HEADING, CMARK_NODE_THEMATIC_BREAK, CMARK_NODE_TEXT, CMARK_NODE_SOFTBREAK, CMARK_NODE_LINEBREAK, CMARK_NODE_CODE,
+            CMARK_NODE_HTML_INLINE, CMARK_NODE_EMPH, CMARK_NODE_STRONG, CMARK_NODE_LINK, CMARK_NODE_IMAGE,
+            types.table, types.tableRow, types.tableCell, types.strikethrough
+        ].map(\.rawValue))
+        var producedTypes: Set<cmark_node_type.RawValue> = []
+        func collectTypes(below node: CMarkNode) {
+            for child in node.childNodes {
+                producedTypes.insert(cmark_node_get_type(child).rawValue)
+                collectTypes(below: child)
+            }
+        }
+        let pieces = [
+            "a", " ", "\n", "\n\n", "# ", "> ", "- ", "- [x] ", "1. ", "    ", "```", "***", "<div>", "<b>", "`", "*", "**", "_", "~~", "~", "^", "^[", "[",
+            "![", "[^1]", "[^1]: ", "]", "](u)", "][r]", "\n[r]: /u\n", "\n^[r]: q\n", "|", "\n|a|\n|-|\n", "\\", "\\\n", "https://a.co", "a@b.co", "&amp;"
+        ]
+        for _ in 0 ..< 5000 {
+            let source = (0 ..< 24).map { _ in pieces.randomElement() ?? "" }.joined()
+            MarkdownCMark.withDocument(source, body: collectTypes)
+            guard producedTypes.isSubset(of: convertedTypes) else {
+                return XCTFail(source.debugDescription)
+            }
+        }
+        XCTAssertEqual(producedTypes, convertedTypes)
+    }
+
+    func testNodesWithoutAModelAreReplacedWithTheirContent() throws {
+        let syntaxExtension = try XCTUnwrap(cmark_syntax_extension_new("custom-nodes"))
+        defer { cmark_syntax_extension_free(cmark_get_default_mem_allocator(), syntaxExtension) }
+        cmark_syntax_extension_set_postprocess_func(syntaxExtension) { _, _, document in
+            guard let quote = cmark_node_first_child(document), let paragraph = cmark_node_first_child(quote),
+                  let block = cmark_node_new(CMARK_NODE_CUSTOM_BLOCK), let inline = cmark_node_new(CMARK_NODE_ATTRIBUTE),
+                  let text = cmark_node_first_child(paragraph) else {
+                return nil
+            }
+            cmark_node_append_child(inline, text)
+            cmark_node_prepend_child(paragraph, inline)
+            cmark_node_append_child(block, paragraph)
+            cmark_node_append_child(quote, block)
+            return nil
+        }
+        let html = MarkdownCMark.withDocument("> a *b*", blockExtension: syntaxExtension) { document in
+            cmark_render_html(document, CMARK_OPT_DEFAULT, nil).map { buffer in
+                defer { free(buffer) }
+                return String(cString: buffer)
+            }
+        }
+        XCTAssertEqual(html, "<blockquote>\n<p>a <em>b</em></p>\n</blockquote>\n")
+    }
+
     func testTaskMarkersUseItemOffsetAndOnlyTheirOwnCompletionMarker() {
         let samples: [(String, [MarkdownTaskState?])] = [
             ("1. [ ] todo contains [x] text", [.unchecked]),

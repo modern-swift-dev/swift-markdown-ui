@@ -120,6 +120,24 @@ final class MarkdownWriterTests: XCTestCase {
         }
     }
 
+    func testCaretBeforeBracketsIsKept() {
+        let link = MarkdownInline.link(destination: "https://a.co", title: nil, children: [.text("1")])
+        for source in ["a^[1](https://a.co)\n", "a^[1][ref]\n\n[ref]: https://a.co\n", "a^[1]\n\n[1]: https://a.co\n"] {
+            let document = MarkdownDocument(markdown: source)
+            XCTAssertEqual(document.blocks, [.paragraph([.text("a^"), link])], source)
+            XCTAssertEqual(document.markdown, "a\\^[1](https://a.co)\n", source)
+            XCTAssertEqual(MarkdownDocument(markdown: document.markdown).markdown, document.markdown, source)
+        }
+        for source in [
+            "# a^[1](/u)\n", "| a^[1](/u) |\n| --- |\n| **b^[*2*](/u)** |\n", "> - ^[a][r]\n>\n>   ^[r]: q\n", "^[r]: q\n", "a^[b](color: red, b)\n",
+            "`^[a](b)`\n\n``` ^[a]\n^[a](b)\n```\n\n<p title='^[a](b)'>\n", "[a](/x^[b] \"^[c]\")\n"
+        ] {
+            assertKeepsHTML(source, saves: 3)
+        }
+        assertKeepsHTML("a^[1](/u)[^1] ^[^1]\n\n[^1]: ^[a](b)\n\n[^[]: /v\n\n> [!NOTE]\n> ^[a](b)\n")
+        assertRoundTrips([.paragraph([.text("a^"), link])])
+    }
+
     func testLiteralTextThatLooksLikeMarkdownStaysText() {
         assertKeepsHTML("\\| a \\| b \\|\n\\| - \\| - \\|\n")
         assertKeepsHTML("> a||\n|-|-\n")

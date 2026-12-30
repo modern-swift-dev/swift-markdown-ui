@@ -46,6 +46,32 @@ package extension CMarkNode {
     }
 }
 
+package extension CMarkNode {
+    /// Transforms the text, addresses, titles and code languages in this tree that contain `pattern`, byte for byte.
+    func replaceStrings(containing pattern: String, with transform: (String) -> String) {
+        guard let iterator = cmark_iter_new(self) else {
+            return
+        }
+        defer { cmark_iter_free(iterator) }
+        while case let event = cmark_iter_next(iterator), event != CMARK_EVENT_DONE {
+            // A node with contents has a second event, when the iterator leaves it.
+            guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iterator) else {
+                continue
+            }
+            for (get, set) in [
+                (cmark_node_get_literal, cmark_node_set_literal),
+                (cmark_node_get_url, cmark_node_set_url),
+                (cmark_node_get_title, cmark_node_set_title),
+                (cmark_node_get_fence_info, cmark_node_set_fence_info)
+            ] {
+                if let value = get(node), strstr(value, pattern) != nil {
+                    _ = set(node, transform(String(cString: value)))
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Inline content
 
 extension CMarkNode {
