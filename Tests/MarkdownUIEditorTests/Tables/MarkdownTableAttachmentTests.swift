@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownUICore
 @testable import MarkdownUIEditor
 import UniformTypeIdentifiers
 import XCTest
@@ -156,6 +157,7 @@ import XCTest
         for position in invalid {
             XCTAssertEqual(controller.moveForward(from: position), positions.first)
             XCTAssertNil(controller.moveBackward(from: position))
+            XCTAssertNil(controller.moveDown(from: position))
         }
         XCTAssertEqual(controller.table, table)
         XCTAssertEqual(changes, 0)
@@ -215,6 +217,24 @@ import XCTest
         XCTAssertEqual(controller.table, single, "A table keeps its last column, as table commands do")
         XCTAssertEqual(changes, 1)
         XCTAssertEqual(MarkdownDocument(markdown: MarkdownDocument(blocks: [.table(controller.table)]).markdown).blocks, [.table(single)])
+    }
+
+    func testPositionsOutsideWhatATableSupportsLeaveItUnchanged() {
+        let table = makeTable()
+        let controller = MarkdownTableController(table: table)
+        controller.updateCell(at: .init(section: .header, column: .max), source: "x")
+        controller.updateCell(at: .init(section: .header, column: 65534), source: "x")
+        controller.updateCell(at: .init(section: .body(row: .max), column: 0), source: "x")
+        XCTAssertNil(controller.source(at: .init(section: .body(row: .max), column: 0)))
+        XCTAssertNil(controller.source(at: .init(section: .header, column: .max)))
+        XCTAssertEqual(controller.table, table)
+    }
+
+    func testAColumnIsNotAddedToTheWidestSupportedTable() {
+        let cells = [MarkdownTableCell](repeating: MarkdownTableCell(content: []), count: 65534)
+        let controller = MarkdownTableController(table: MarkdownTable(alignments: [], header: MarkdownTableRow(cells: cells), rows: []))
+        controller.insertColumn(at: 0)
+        XCTAssertEqual(controller.columnCount, 65534)
     }
 
     func testCellNewlinesRoundTripAsCanonicalHTMLBreaks() {
@@ -878,6 +898,37 @@ import XCTest
         typeText("c", into: cell)
         typeText("d", into: cell)
         XCTAssertEqual(editor.document, MarkdownDocument(markdown: "| z |\n| - |\n| x[cd](/u)y |"))
+    }
+
+    func testStylesThatNestTooDeeplyAreLeftOutOfACell() throws {
+        let limit = MarkdownCMark.maximumNestingDepth / MarkdownCMark.quoteNestingLevels
+        for (quotes, expected) in [(limit - 1, "**z** [l](https://example.invalid/a)"), (limit, "z l")] {
+            let prefix = String(repeating: ">", count: quotes) + " "
+            func table(_ cell: String) -> MarkdownDocument {
+                MarkdownDocument(markdown: ["| a |", "| - |", "| \(cell) |"].map { prefix + $0 }.joined(separator: "\n"))
+            }
+            let editor = MarkdownTextView(usingTextLayoutManager: true)
+            editor.document = table("b")
+            let window = show(editor)
+            defer { hide(window) }
+            layout(editor)
+            let controller = try XCTUnwrap(editor.editingSession.projection.index.units.first.flatMap(editor.editingSession.tableController))
+            let position = MarkdownTableCellPosition(section: .body(row: 0), column: 0)
+            controller.updateCell(at: position, source: "**z** [l](https://example.invalid/a)")
+            XCTAssertEqual(controller.source(at: position), expected)
+            XCTAssertEqual(editor.document, table(expected))
+            XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown), editor.document)
+
+            layout(editor)
+            let cell = try XCTUnwrap(cellView("Table row 1, column 1", in: editor))
+            focus(cell, selecting: NSRange(location: 3, length: 0))
+            editor.perform(.setLink(destination: "https://example.invalid/b", title: nil))
+            typeText("c", into: cell)
+            XCTAssertEqual(editor.document.markdown.contains("[c](https://example.invalid/b)"), quotes < limit)
+            XCTAssertEqual(editor.document.markdown, MarkdownDocument(markdown: editor.document.markdown).markdown)
+            let link = cellText("Table row 1, column 1", in: editor).flatMap { MarkdownEditorLink($0.attributes(at: 3, effectiveRange: nil)) }
+            XCTAssertEqual(link?.destination, quotes < limit ? "https://example.invalid/b" : nil)
+        }
     }
 
     func testLinkSetAtTheCaretInACellCoversEverythingTypedNext() throws {

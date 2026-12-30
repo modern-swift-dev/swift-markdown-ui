@@ -30,7 +30,7 @@ import Foundation
 /// ```
 public struct InlineLink: InlineContentProtocol {
     public var _inlineContent: InlineContent {
-        .init(inlines: [.link(destination: self.destination, children: self.content.inlines)])
+        .init(limitingNestingOf: .link(destination: self.destination, children: self.content.inlines))
     }
 
     private let destination: String

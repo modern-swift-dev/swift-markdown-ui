@@ -1,4 +1,5 @@
 import Foundation
+internal import MarkdownUICore
 
 #if os(iOS) || os(visionOS)
     import UIKit
@@ -42,6 +43,13 @@ import Foundation
                 options: [.regularExpression, .anchored],
                 range: line
             ).location != NSNotFound
+        }
+    }
+
+    /// A list whose numbers repeat once they reach the maximum of Markdown, like in the saved text.
+    final class LimitedNumberTextList: NSTextList, @unchecked Sendable {
+        override func marker(forItemNumber number: Int) -> String {
+            super.marker(forItemNumber: min(number, MarkdownWriter.maximumListNumber))
         }
     }
 

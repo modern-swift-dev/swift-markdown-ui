@@ -187,10 +187,7 @@ import Foundation
                         }
                         components = components.dropFirst()
                         let item = list.items[itemIndex]
-                        let marker = switch list.kind {
-                            case .unordered: "- "
-                            case let .ordered(start): "\(start + itemIndex). "
-                        }
+                        let marker = list.kind.marker(ofItem: itemIndex)
                         let taskMarker = switch item.taskState {
                             case .checked?: "[x] "
                             case .unchecked?: "[ ] "
@@ -679,6 +676,7 @@ import Foundation
                         let reference = attachment.pathReference ?? EditorPathReference(path)
                         reference.path = path
                         attachment.pathReference = reference
+                        attachment.controller.remainingNestingLevels = path.remainingNestingLevels
                         attachment.controller.configureCells(.init(
                             theme: theme,
                             baseURL: baseURL,
@@ -716,10 +714,7 @@ import Foundation
             let markerLevels = markers.map { widestMarkerLevels(of: $0, items: list.items) } ?? 1
             for (itemIndex, item) in list.items.enumerated() {
                 let firstLine = styledLineCount
-                let marker = switch list.kind {
-                    case .unordered: "- "
-                    case let .ordered(start): "\(start + itemIndex). "
-                }
+                let marker = list.kind.marker(ofItem: itemIndex)
                 let taskMarker = switch item.taskState {
                     case .checked?: "[x] "
                     case .unchecked?: "[ ] "
@@ -936,9 +931,9 @@ import Foundation
                 case .unordered: .disc
                 case .ordered: NSTextList.MarkerFormat(rawValue: NSTextList.MarkerFormat.decimal.rawValue + ".")
             }
-            let textList = NSTextList(markerFormat: markerFormat, options: 0)
-            if case let .ordered(start) = kind {
-                textList.startingItemNumber = start + firstItem
+            let textList = LimitedNumberTextList(markerFormat: markerFormat, options: 0)
+            if case let .ordered(start) = kind.starting(atItem: firstItem) {
+                textList.startingItemNumber = start
             }
             return textList
         }

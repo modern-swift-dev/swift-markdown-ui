@@ -33,9 +33,16 @@ extension Sequence<InlineNode> {
         return images
     }
 
+    /// The images that a text with these inlines shows once they are loaded.
     func inlineImageDataSet() -> Set<RawImageData> {
         var images: Set<RawImageData> = []
-        self.forEachInlineImage { images.insert($0) }
+        var count = 0
+        self.forEachInlineImage { image in
+            count += 1
+            if count <= TextInlineRenderer.maximumImageCount {
+                images.insert(image)
+            }
+        }
         return images
     }
 

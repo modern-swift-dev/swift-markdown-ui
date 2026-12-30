@@ -15,7 +15,7 @@ public extension MarkdownDocument {
 
     /// Serializes the document as normalized GitHub Flavored Markdown.
     var markdown: String {
-        CMarkDocument.render(self) ?? ""
+        CMarkDocument.render(limitingNesting()) ?? ""
     }
 }
 
@@ -311,15 +311,17 @@ private extension CMarkNode {
 
     static func make(_ table: MarkdownTable) -> CMarkNode? {
         // Markdown drops the cells beyond the header's, so every row gets as many as the longest.
-        let columnCount = ([table.alignments.count, table.header.cells.count] + table.rows.map(\.cells.count)).max() ?? 0
+        // The parser wouldn't take a table with more columns than the maximum for one.
+        let longest = ([table.alignments.count, table.header.cells.count] + table.rows.map(\.cells.count)).max() ?? 0
+        let columnCount = min(longest, MarkdownWriter.maximumTableColumnCount)
         guard columnCount > 0, let tableExtension = cmark_find_syntax_extension("table"),
               let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.table, tableExtension) else {
             return nil
         }
-        cmark_gfm_extensions_set_table_columns(node, UInt16(clamping: columnCount))
-        var alignments = table.alignments.map { $0.rawValue.asciiValue ?? 0 }
+        cmark_gfm_extensions_set_table_columns(node, UInt16(columnCount))
+        var alignments = table.alignments.prefix(columnCount).map { $0.rawValue.asciiValue ?? 0 }
         alignments += Array(repeating: 0, count: columnCount - alignments.count)
-        cmark_gfm_extensions_set_table_alignments(node, UInt16(clamping: columnCount), &alignments)
+        cmark_gfm_extensions_set_table_alignments(node, UInt16(columnCount), &alignments)
 
         guard let header = make(table.header, columnCount: columnCount, tableExtension: tableExtension) else {
             cmark_node_free(node)
@@ -339,8 +341,9 @@ private extension CMarkNode {
         guard let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.tableRow, tableExtension) else {
             return nil
         }
-        let missingCells = Array(repeating: MarkdownTableCell(content: []), count: columnCount - row.cells.count)
-        append((row.cells + missingCells).compactMap { make($0, tableExtension: tableExtension) }, to: node)
+        let cells = row.cells.prefix(columnCount)
+        let missingCells = Array(repeating: MarkdownTableCell(content: []), count: columnCount - cells.count)
+        append((cells + missingCells).compactMap { make($0, tableExtension: tableExtension) }, to: node)
         return node
     }
 

@@ -4,6 +4,9 @@ import SwiftUI
 ///
 /// To configure the current inline image provider for a view hierarchy,
 /// use the `markdownInlineImageProvider(_:)` modifier.
+///
+/// A paragraph, heading or table cell shows its first 1,000 images within text. The images after those aren't loaded
+/// and show their alternative text.
 public protocol InlineImageProvider: Sendable {
     /// Returns an image for the given URL.
     ///

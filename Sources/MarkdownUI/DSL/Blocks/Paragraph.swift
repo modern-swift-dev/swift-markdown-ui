@@ -25,7 +25,7 @@ import Foundation
 /// ![](Paragraph)
 public struct Paragraph: MarkdownContentProtocol {
     public var _markdownContent: MarkdownContent {
-        .init(configurationBlock: .paragraph(content: self.content.inlines))
+        .init(limitingNestingOf: .paragraph(content: self.content.inlines))
     }
 
     private let content: InlineContent

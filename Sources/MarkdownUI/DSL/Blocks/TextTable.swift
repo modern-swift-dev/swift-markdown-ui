@@ -63,7 +63,7 @@ public struct TextTable: MarkdownContentProtocol {
         guard !self.columnAlignments.isEmpty else {
             return .init()
         }
-        return .init(configurationBlock: .table(columnAlignments: self.columnAlignments, rows: self.rows))
+        return .init(limitingNestingOf: .table(columnAlignments: self.columnAlignments, rows: self.rows))
     }
 
     private let columnAlignments: [RawTableColumnAlignment]

@@ -284,10 +284,11 @@
             func chunk(_ string: String) -> Text {
                 Text(AttributedString(string, attributes: attributes).resolvingFonts())
             }
-            let expected = Text("") + chunk("See ") + Text(image).customAttribute(InlineImageLink(url: link, label: "badge"))
-                + chunk(" and ") + Text(image)
+            // The renderer joins its chunks as a balanced tree.
+            let linkedImage = Text(image).customAttribute(InlineImageLink(url: link, label: "badge"))
+            let expected = (Text("") + chunk("See ")) + (linkedImage + (chunk(" and ") + Text(image)))
             XCTAssertEqual(actual, expected, "Only the image inside the link carries the link")
-            let unlinked = Text("") + chunk("See ") + Text(image) + chunk(" and ") + Text(image)
+            let unlinked = (Text("") + chunk("See ")) + (Text(image) + (chunk(" and ") + Text(image)))
             XCTAssertNotEqual(actual, unlinked)
         }
 

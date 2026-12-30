@@ -67,28 +67,46 @@ package enum MarkdownCMark {
     /// lists, so a few hundred `>` characters could overflow a background thread's 512 KB stack.
     package static let maximumNestingDepth = 100
 
+    /// The number of levels that a quote counts as, while each other block or inline is one.
+    ///
+    /// SwiftUI needs several times the stack for a quote that it needs for the rest, and the main thread has 1 MB on iOS.
+    package static let quoteNestingLevels = 3
+
     /// Replaces containers nested deeper than ``maximumNestingDepth``, and nodes that the libraries have
     /// no model for, with their contents.
     private static func limitNodes(in document: UnsafeMutablePointer<cmark_node>) {
-        var depth = 1
+        // The levels that the ancestors of the next node take up.
+        var depth = 0
+        var flattenedLists: Set<UnsafeMutablePointer<cmark_node>> = []
         var next = cmark_node_first_child(document)
         while let node = next {
             var ancestor = cmark_node_parent(node)
             // Resolving the extension types parses a shallow sample, so only look them up once this deep.
-            if hasNoModel(node) || (depth > maximumNestingDepth && isNestingContainer(node)) {
+            if hasNoModel(node) || (depth + nestingLevels(of: node) > maximumNestingDepth && isNestingContainer(node)) {
+                if let item = ancestor, cmark_node_get_type(item) == CMARK_NODE_ITEM, let list = cmark_node_parent(item) {
+                    flattenedLists.insert(list)
+                }
                 next = replaceWithContents(node)
             } else if let child = cmark_node_first_child(node) {
-                depth += 1
+                depth += nestingLevels(of: node)
                 next = child
             } else {
                 next = cmark_node_next(node)
             }
             while next == nil, let parent = ancestor, parent != document {
-                depth -= 1
+                depth -= nestingLevels(of: parent)
                 next = cmark_node_next(parent)
                 ancestor = cmark_node_parent(parent)
             }
         }
+        // An item can have several paragraphs now, which the HTML of a tight list would join.
+        for list in flattenedLists where !MarkdownWriter.canBeTight(list.childNodes) {
+            cmark_node_set_list_tight(list, 0)
+        }
+    }
+
+    private static func nestingLevels(of node: UnsafeMutablePointer<cmark_node>) -> Int {
+        cmark_node_get_type(node) == CMARK_NODE_BLOCK_QUOTE ? quoteNestingLevels : 1
     }
 
     /// Returns the node that takes the container's place: its first child, or the node after it.

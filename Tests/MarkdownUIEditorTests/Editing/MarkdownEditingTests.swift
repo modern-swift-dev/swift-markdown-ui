@@ -1,3 +1,4 @@
+import MarkdownUICore
 @testable import MarkdownUIEditor
 import XCTest
 
@@ -33,6 +34,63 @@ final class MarkdownEditingTests: XCTestCase {
             .strong([.text("b")]),
             .strikethrough([.strong([.text("😀c")]), .softBreak, .link(destination: "https://example.com", title: nil, children: [.emphasis([.text("é")])])])
         ])])
+    }
+
+    func testListNumbersStayWithinWhatMarkdownSupports() {
+        let maximum = MarkdownWriter.maximumListNumber
+        let bullets = MarkdownDocument(markdown: "- a\n- b\n- c")
+        for (start, expected) in [(Int.max, maximum), (maximum, maximum), (Int.min, 0)] {
+            let numbered = MarkdownEditingEngine.apply(
+                .convertList(.ordered(start: start)), to: bullets, selection: MarkdownLogicalSelection(path: .block(0))
+            ).document
+            guard case let .list(list)? = numbered.blocks.first else {
+                return XCTFail("Expected a list")
+            }
+            XCTAssertEqual(list.kind, .ordered(start: expected))
+            XCTAssertEqual(MarkdownDocument(markdown: numbered.markdown), numbered)
+        }
+
+        // The items after the lifted one start a list of their own.
+        let items = ["a", "b", "c"].map { MarkdownListItem(blocks: [.paragraph([.text($0)])]) }
+        let list = MarkdownList(kind: .ordered(start: .max), isTight: true, items: items)
+        let lifted = MarkdownEditingEngine.apply(
+            .convertList(.ordered(start: 1)),
+            to: MarkdownDocument(blocks: [.list(list)]),
+            selection: MarkdownLogicalSelection(path: .listItemBlock(list: .block(0), item: 1, block: 0))
+        ).document
+        guard case let .list(following)? = lifted.blocks.last else {
+            return XCTFail("Expected a list")
+        }
+        XCTAssertEqual(following.kind, .ordered(start: maximum))
+    }
+
+    func testCommandsNestNoDeeperThanTheParser() {
+        let limit = MarkdownCMark.maximumNestingDepth / MarkdownCMark.quoteNestingLevels
+        let document = MarkdownDocument(markdown: String(repeating: ">", count: limit) + " text")
+        let path = (0 ..< limit).reduce(MarkdownLogicalPath.block(0)) { path, _ in .blockquote(parent: path, child: 0) }
+        let selection = MarkdownLogicalSelection(path: path, utf16Offset: 0, utf16Length: 4)
+        for command in [MarkdownEditorCommand.setLink(destination: "a", title: nil), .toggleInline(.strong)] {
+            XCTAssertEqual(MarkdownEditingEngine.apply(command, to: document, selection: selection).document, document)
+            XCTAssertFalse(MarkdownEditingEngine.changesDocument(command, in: document, selection: selection))
+        }
+        XCTAssertNil(MarkdownEditingEngine.apply(.blockquote, toParagraphAt: path, in: document))
+        XCTAssertNotEqual(MarkdownEditingEngine.apply(.convertBlock(.heading(.one)), to: document, selection: selection).document, document)
+    }
+
+    func testTablesAreInsertedOnlyInSizesThatMarkdownSupports() {
+        let limit = MarkdownWriter.maximumTableColumnCount
+        let document = MarkdownDocument(markdown: "text")
+        let selection = MarkdownLogicalSelection(path: .block(0))
+        for (columns, bodyRows) in [(limit + 1, 0), (.max, 0), (1, .max), (.max, .max), (0, 1), (1, -1)] {
+            let command = MarkdownEditorCommand.insertTable(columns: columns, bodyRows: bodyRows)
+            XCTAssertEqual(MarkdownEditingEngine.apply(command, to: document, selection: selection).document, document)
+        }
+        let widest = MarkdownEditingEngine.apply(.insertTable(columns: limit, bodyRows: 0), to: document, selection: selection)
+        XCTAssertEqual(widest.document.blocks.count, 2)
+        let wider = MarkdownEditingEngine.apply(
+            .insertTableColumn, to: widest.document, selection: MarkdownLogicalSelection(path: .tableCell(table: .block(1), row: 0, column: 0))
+        )
+        XCTAssertEqual(wider.document, widest.document)
     }
 
     func testNoOpEditsKeepSharingTheOriginalBlockStorage() {

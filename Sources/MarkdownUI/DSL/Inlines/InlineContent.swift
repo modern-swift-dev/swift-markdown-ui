@@ -43,6 +43,11 @@ public struct InlineContent: Equatable, InlineContentProtocol, Sendable {
         self.inlines = inlines
     }
 
+    /// Creates the content of an inline that can hold others, nested no deeper than parsed Markdown.
+    init(limitingNestingOf inline: InlineNode) {
+        self.init(inlines: [inline].limitingNesting())
+    }
+
     init(_ components: [InlineContentProtocol]) {
         var inlines: [InlineNode] = []
         for inline in components.flatMap(\._inlineContent.inlines) {

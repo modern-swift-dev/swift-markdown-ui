@@ -1,4 +1,5 @@
 import Foundation
+internal import MarkdownUICore
 
 /// Applies structural editor commands to the typed Markdown document model.
 ///
@@ -17,6 +18,9 @@ enum MarkdownEditingEngine {
         var result = applyWithoutLoosening(command, to: document, selection: selection)
         if result.document != document {
             result.document = loosened(result.document)
+            if result.document.nestsTooDeeply {
+                return unchanged(document, selection)
+            }
         }
         return result
     }
@@ -54,7 +58,9 @@ enum MarkdownEditingEngine {
             case .insertThematicBreak:
                 return insertThematicBreak(in: document, selection: selection)
             case let .insertTable(columns, bodyRows):
-                guard columns > 0, bodyRows >= 0 else {
+                // Markdown has no limit for rows, but a table with more would hardly fit in memory.
+                let limit = MarkdownWriter.maximumTableColumnCount
+                guard (1 ... limit).contains(columns), (0 ... limit).contains(bodyRows) else {
                     return unchanged(document, selection)
                 }
                 let emptyRow = MarkdownTableRow(cells: Array(repeating: MarkdownTableCell(content: []), count: columns))
@@ -480,7 +486,8 @@ extension MarkdownEditingEngine {
                 // The leaves are in the same list already.
                 break
         }
-        return loosened(result)
+        result = loosened(result)
+        return result.nestsTooDeeply ? document : result
     }
 
     private static func oneList(_ style: MarkdownListStyle, of blocks: ArraySlice<MarkdownBlock>) -> MarkdownBlock {
@@ -1190,7 +1197,7 @@ private extension MarkdownEditingEngine {
                     list.items[index].taskState = nil
                 }
             case let .ordered(start):
-                list.kind = .ordered(start: start)
+                list.kind = MarkdownListKind.ordered(start: start).starting(atItem: 0)
                 for index in list.items.indices {
                     list.items[index].taskState = nil
                 }
@@ -1351,9 +1358,7 @@ private extension MarkdownEditingEngine {
         if location.item + 1 < list.items.count {
             var following = list
             following.items = Array(list.items[(location.item + 1)...])
-            if case let .ordered(start) = list.kind {
-                following.kind = .ordered(start: start + location.item + 1)
-            }
+            following.kind = list.kind.starting(atItem: location.item + 1)
             replacement.append(.list(following))
         }
         var copy = document
@@ -1557,6 +1562,9 @@ private extension MarkdownEditingEngine {
                     table.rows.swapAt(source, destination)
                     restored.path = .tableCell(table: tablePath, row: destination + 1, column: column)
                 case .insertColumn:
+                    guard columnCount < MarkdownWriter.maximumTableColumnCount else {
+                        return
+                    }
                     table.alignments.insert(.none, at: column + 1)
                     table.header.cells.insert(MarkdownTableCell(content: []), at: column + 1)
                     for index in table.rows.indices {
@@ -1758,7 +1766,7 @@ extension MarkdownEditingEngine {
                  .orderedList:
                 return nil
         }
-        return result.document == document ? nil : result
+        return result.document == document || result.document.nestsTooDeeply ? nil : result
     }
 }
 

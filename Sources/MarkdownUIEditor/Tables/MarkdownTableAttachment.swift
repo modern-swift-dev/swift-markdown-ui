@@ -200,6 +200,9 @@ func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     /// Reports nested focus changes to the enclosing editor session.
     var onSelectionChange: ((MarkdownTableCellSelection?) -> Void)?
 
+    /// The levels of nesting that the table has left where it is in its document.
+    var remainingNestingLevels = MarkdownCMark.maximumNestingDepth
+
     // The grid owns presentation updates; the document owner retains onChange.
     var onPresentationChange: ((MarkdownTablePresentationChange) -> Void)?
     var activeTypingAttributes: [NSAttributedString.Key: Any] = [:]
@@ -349,8 +352,10 @@ func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
     }
 
     /// Parses and stores one cell's Markdown source, then notifies the owner.
+    ///
+    /// Columns that the table lacks up to the cell are added, up to the 65,534 that Markdown supports.
     public func updateCell(at position: MarkdownTableCellPosition, source: String) {
-        guard position.column >= 0 else {
+        guard (0 ..< MarkdownWriter.maximumTableColumnCount).contains(position.column) else {
             return
         }
         if case let .body(row) = position.section, !table.rows.indices.contains(row) {
@@ -364,7 +369,8 @@ func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
         guard table.content(at: position) != nil else {
             return
         }
-        table.setContent(content, at: position)
+        // The table, its row and the cell are a level each.
+        table.setContent(content.limitingNesting(to: remainingNestingLevels - 3), at: position)
         notifyChange(.cell(position))
     }
 
@@ -424,11 +430,11 @@ func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
                 }
                 return MarkdownTableCellPosition(section: .body(row: 0), column: position.column)
             case let .body(row):
+                guard table.rows.indices.contains(row) else {
+                    return nil
+                }
                 if row + 1 == table.rows.count {
                     appendRow()
-                }
-                guard row + 1 < table.rows.count else {
-                    return nil
                 }
                 return MarkdownTableCellPosition(section: .body(row: row + 1), column: position.column)
         }
@@ -473,9 +479,9 @@ func clamped(_ range: NSRange, toUTF16Length length: Int) -> NSRange {
         notifyChange()
     }
 
-    /// Inserts an empty column with the requested alignment.
+    /// Inserts an empty column with the requested alignment, unless the table has the 65,534 that Markdown supports.
     public func insertColumn(at index: Int, alignment: MarkdownTableAlignment = .none) {
-        guard index >= 0, index <= columnCount else {
+        guard index >= 0, index <= columnCount, columnCount < MarkdownWriter.maximumTableColumnCount else {
             return
         }
         ensureColumnCount(atLeast: columnCount)

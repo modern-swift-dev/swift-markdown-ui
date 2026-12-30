@@ -1,3 +1,4 @@
+internal import MarkdownUICore
 import SwiftUI
 
 struct ListItemSequence: View {
@@ -30,7 +31,7 @@ struct ListItemSequence: View {
         BlockSequence(self.items, renderingMode: self.blockRenderingMode.nestedRenderingMode) { index, item in
             ListItemView(
                 item: item,
-                number: self.start + index,
+                number: MarkdownWriter.listNumber(start: self.start, index: index),
                 markerStyle: self.markerStyle,
                 markerWidth: self.markerWidth,
                 markerKind: self.markerKind

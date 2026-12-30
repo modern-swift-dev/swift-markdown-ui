@@ -150,7 +150,7 @@ private extension [BlockNode] {
     ///
     /// The rows of a table become lines of text with tabs between the cells, and struck text loses its tildes.
     func removingMarkdownSyntax() -> [BlockNode] {
-        self.rewrite { (block: BlockNode) -> [BlockNode] in
+        self.repeatingMaximumListNumber().rewrite { (block: BlockNode) -> [BlockNode] in
             guard case let .table(_, rows) = block else {
                 return [block]
             }
@@ -167,6 +167,24 @@ private extension [BlockNode] {
                 return [inline]
             }
             return children
+        }
+    }
+}
+
+private extension [BlockNode] {
+    /// Gives list items past the highest number a list of their own, because cmark would keep counting.
+    func repeatingMaximumListNumber() -> [BlockNode] {
+        self.rewrite { (block: BlockNode) -> [BlockNode] in
+            guard case let .numberedList(isTight, start, items) = block else {
+                return [block]
+            }
+            let maximum = MarkdownWriter.maximumListNumber
+            let count = maximum - MarkdownWriter.listNumber(start: start, index: 0) + 1
+            guard items.count > count else {
+                return [block]
+            }
+            return [.numberedList(isTight: isTight, start: start, items: items.dropLast(items.count - count))]
+                + items.dropFirst(count).map { .numberedList(isTight: isTight, start: maximum, items: [$0]) }
         }
     }
 }
@@ -648,10 +666,16 @@ private extension UnsafeNode {
               let node = cmark_node_new_with_ext(CMarkExtensionNodeTypes.shared.table, table) else {
             return nil
         }
-        cmark_gfm_extensions_set_table_columns(node, UInt16(columnAlignments.count))
-        var alignments = columnAlignments.map { $0.rawValue.asciiValue ?? 0 }
-        cmark_gfm_extensions_set_table_alignments(node, UInt16(columnAlignments.count), &alignments)
-        rows.lazy.compactMap(UnsafeNode.make).forEach { cmark_node_append_child(node, $0) }
+        // The parser wouldn't take a wider table for one, so the cells beyond the limit are dropped.
+        var alignments = columnAlignments.prefix(MarkdownWriter.maximumTableColumnCount).map { $0.rawValue.asciiValue ?? 0 }
+        cmark_gfm_extensions_set_table_columns(node, UInt16(alignments.count))
+        cmark_gfm_extensions_set_table_alignments(node, UInt16(alignments.count), &alignments)
+        for row in rows {
+            let cells = row.cells.prefix(MarkdownWriter.maximumTableColumnCount)
+            if let row = UnsafeNode.make(RawTableRow(cells: Array(cells))) {
+                cmark_node_append_child(node, row)
+            }
+        }
         if let header = cmark_node_first_child(node) {
             cmark_gfm_extensions_set_table_row_is_header(header, 1)
         }

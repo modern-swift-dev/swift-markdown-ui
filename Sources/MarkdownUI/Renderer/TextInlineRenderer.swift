@@ -28,7 +28,12 @@ struct InlineImageLink: TextAttribute {
 }
 
 struct TextInlineRenderer {
-    private var result = Text("")
+    /// The number of images that a text shows. The images after that show their alternative text.
+    ///
+    /// The memory that Core Text needs to break lines grows with the number of images times the number of lines.
+    static let maximumImageCount = 1000
+
+    private var chunks = [Text("")]
     private var pendingText = AttributedString()
     /// Consecutive fragments with the same attributes, not yet in `pendingText`.
     private var pendingRun = ""
@@ -36,6 +41,7 @@ struct TextInlineRenderer {
     /// The font most recently resolved from font properties, reused by later runs.
     private var resolvedFont: (properties: FontProperties, font: Font)?
     private(set) var textChunkCount = 0
+    private var imageCount = 0
 
     private let baseURL: URL?
     private let textStyles: InlineTextStyles
@@ -69,7 +75,7 @@ struct TextInlineRenderer {
 
     mutating func finish() -> Text {
         self.flushText()
-        return self.result
+        return self.chunks.joined()
     }
 
     private mutating func render(_ inline: InlineNode) {
@@ -163,15 +169,16 @@ struct TextInlineRenderer {
     private mutating func renderImage(source: String, title: String, children: [InlineNode]) {
         let data = RawImageData(source: source, alt: children.renderPlainText(), title: title)
 
-        if let image = self.images[data] {
+        self.imageCount += 1
+        if self.imageCount <= Self.maximumImageCount, let image = self.images[data] {
             self.shouldSkipNextWhitespace = false
             self.appendHeldLineBreak()
             self.flushText()
             // Text drops link attributes from images, so the link is drawn over them instead.
             if let url = self.attributes.link {
-                self.result = self.result.appending(Text(image).customAttribute(InlineImageLink(url: url, label: data.alt)))
+                self.chunks.append(Text(image).customAttribute(InlineImageLink(url: url, label: data.alt)))
             } else {
-                self.result = self.result.appending(Text(image))
+                self.chunks.append(Text(image))
             }
         } else {
             self.renderText(data.alt)
@@ -232,15 +239,20 @@ struct TextInlineRenderer {
         guard !self.pendingText.characters.isEmpty else {
             return
         }
-        self.result = self.result.appending(Text(self.pendingText))
+        self.chunks.append(Text(self.pendingText))
         self.pendingText = AttributedString()
         self.textChunkCount += 1
     }
 }
 
-private extension Text {
-    func appending(_ text: Text) -> Text {
-        self + text
+private extension [Text] {
+    /// Joins the texts as a balanced tree, because SwiftUI recurses into each side of a `+`.
+    func joined() -> Text {
+        guard self.count > 1 else {
+            return self.first ?? Text("")
+        }
+        let middle = self.count / 2
+        return Array(self[..<middle]).joined() + Array(self[middle...]).joined()
     }
 }
 

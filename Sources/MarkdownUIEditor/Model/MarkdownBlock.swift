@@ -1,4 +1,5 @@
 import Foundation
+internal import MarkdownUICore
 
 /// A block-level construct in a Markdown document.
 public enum MarkdownBlock: Hashable, Sendable {
@@ -62,8 +63,24 @@ public struct MarkdownList: Hashable, Sendable {
 public enum MarkdownListKind: Hashable, Sendable {
     /// A list marked with bullets.
     case unordered
-    /// A list numbered from the supplied value.
+    /// A list numbered from the supplied value. Numbers are shown and saved between 0 and 999,999,999, the highest in Markdown.
     case ordered(start: Int)
+
+    /// The kind of a list with the items of this one from `index` on.
+    func starting(atItem index: Int) -> MarkdownListKind {
+        switch self {
+            case .unordered: self
+            case let .ordered(start): .ordered(start: MarkdownWriter.listNumber(start: start, index: index))
+        }
+    }
+
+    /// The Markdown marker of the item at `index`, with the space after it.
+    func marker(ofItem index: Int) -> String {
+        switch self {
+            case .unordered: "- "
+            case let .ordered(start): "\(MarkdownWriter.listNumber(start: start, index: index)). "
+        }
+    }
 }
 
 /// A single item in a Markdown list.

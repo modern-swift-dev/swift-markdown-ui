@@ -175,12 +175,26 @@ import Foundation
             return style.headIndent
         }
 
-        /// Whether native edits left lines of these leaves with a list marker, indent or writing direction that
-        /// they don't have in a fresh projection, such as a new line of code in a list item.
+        /// Whether native edits left lines of these leaves with a list marker, indent, writing direction or inline style
+        /// that they don't have in a fresh projection, such as a new line of code in a list item.
         func linesNeedRendering(at paths: [EditorNodePath]) -> Bool {
             paths.contains { path in
-                projection.index.unit(at: path).map(linesNeedRendering) ?? false
+                projection.index.unit(at: path).map { linesNeedRendering(in: $0) || showsLeftOutStyles(in: $0) } ?? false
             }
+        }
+
+        /// Whether the text of a leaf has inline styles that the document lacks, because they would nest too deeply.
+        private func showsLeftOutStyles(in unit: ProjectionUnit) -> Bool {
+            // Typed text can have five: bold, italic, struck text, code and a link.
+            guard unit.path.remainingNestingLevels <= 5, let storage = bridge?.markdownTextStorage,
+                  let block = leafBlock(at: unit.path) else {
+                return false
+            }
+            let range = NSRange(location: unit.projectionRange.location, length: unit.projectionRange.length - 1)
+            guard NSMaxRange(range) <= storage.length, let shown = replacingRichContent(in: block, with: storage.attributedSubstring(from: range)) else {
+                return false
+            }
+            return shown != block
         }
 
         private func linesNeedRendering(in unit: ProjectionUnit) -> Bool {

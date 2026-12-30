@@ -37,7 +37,7 @@ public enum MarkdownBlockStyle: Hashable, Sendable {
 public enum MarkdownListStyle: Hashable, Sendable {
     /// A bulleted list.
     case unordered
-    /// A numbered list beginning at the supplied value.
+    /// A numbered list beginning at the supplied value, which is limited to 0 through 999,999,999.
     case ordered(start: Int)
     /// A task list with unchecked items.
     case task
@@ -74,7 +74,8 @@ public enum MarkdownEditorCommand: Hashable, Sendable {
     case insertImage(source: String, title: String?, alt: String)
     /// Inserts a horizontal rule after the active block, or in place of an empty paragraph.
     case insertThematicBreak
-    /// Inserts a table with the requested columns and body rows.
+    /// Inserts a table with the requested columns and body rows. Does nothing without columns, or with more
+    /// than 65,534 columns or body rows.
     case insertTable(columns: Int, bodyRows: Int)
     /// Inserts a row near the active table cell.
     case insertTableRow

@@ -30,13 +30,51 @@ final class MarkdownDocumentParsingTests: XCTestCase {
             }
             return 1 + depth(of: children)
         }
-        let limit = MarkdownCMark.maximumNestingDepth
+        let limit = MarkdownCMark.maximumNestingDepth / MarkdownCMark.quoteNestingLevels
         for (count, expected) in [(limit - 1, limit - 1), (limit, limit), (limit + 1, limit), (limit * 3, limit)] {
             let source = String(repeating: ">", count: count) + " text\n\nafter"
             let document = MarkdownDocument(markdown: source)
             XCTAssertEqual(depth(of: document.blocks), expected)
             XCTAssertEqual(document.blocks.last, .paragraph([.text("after")]))
         }
+    }
+
+    /// Runs on a background thread, whose small stack deep recursion would overflow.
+    func testBuiltDocumentsAreSavedWithTheNestingOfParsedOnes() async {
+        let (saved, expected) = await Task.detached {
+            var quotes = MarkdownBlock.paragraph([.text("text")])
+            var items = quotes
+            var strong = MarkdownInline.text("text")
+            for _ in 0 ..< 300 {
+                quotes = .blockquote([quotes])
+                items = .list(MarkdownList(kind: .unordered, isTight: true, items: [MarkdownListItem(blocks: [items])]))
+                strong = .strong([strong])
+            }
+            let markers = String(repeating: "**", count: 300)
+            let sources = [
+                String(repeating: ">", count: 300) + " text",
+                // A list and its item are two levels. cmark has a limit of its own, and takes more bullets for text.
+                String(repeating: "- ", count: MarkdownCMark.maximumNestingDepth / 2) + "text",
+                markers + "text" + markers
+            ]
+            return (
+                [quotes, items, .paragraph([strong])].map { MarkdownDocument(blocks: [$0]).markdown },
+                sources.map { MarkdownDocument(markdown: $0).markdown }
+            )
+        }.value
+        XCTAssertEqual(saved, expected)
+    }
+
+    func testTableWithMoreColumnsThanTheParserSupportsIsSaved() {
+        let limit = MarkdownWriter.maximumTableColumnCount
+        let row = MarkdownTableRow(cells: Array(repeating: MarkdownTableCell(content: [.text("x")]), count: limit + 2))
+        let short = MarkdownTableRow(cells: [MarkdownTableCell(content: [.text("y")])])
+        let saved = MarkdownDocument(blocks: [.table(MarkdownTable(alignments: [.left], header: row, rows: [row, short]))]).markdown
+        guard case let .table(table)? = MarkdownDocument(markdown: saved).blocks.first else {
+            return XCTFail("Expected a table")
+        }
+        XCTAssertEqual(table.alignments.count, limit)
+        XCTAssertEqual([table.header.cells.count, table.rows[0].cells.count, table.rows[1].cells.count], [limit, limit, limit])
     }
 
     func testHeadingsWithLineBreaksAreSavedAsOneHeading() {

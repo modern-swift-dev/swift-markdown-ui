@@ -177,7 +177,7 @@ internal import MarkdownUICore
         }
 
         static func editableDocument(_ document: MarkdownDocument) -> MarkdownDocument {
-            document.blocks.isEmpty ? MarkdownDocument(blocks: [.paragraph([])]) : document
+            document.blocks.isEmpty ? MarkdownDocument(blocks: [.paragraph([])]) : document.limitingNesting()
         }
 
         /// Creates a session with document state and projection configuration.

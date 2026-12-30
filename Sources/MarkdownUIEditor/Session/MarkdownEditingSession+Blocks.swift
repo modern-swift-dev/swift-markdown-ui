@@ -24,7 +24,9 @@ import Foundation
             applyObjectReplacement(replacement)
         }
 
+        /// Returns the document with another block at a path, without the inline styles that nest too deeply there.
         func replacingBlock(at path: EditorNodePath, with replacement: MarkdownBlock) -> MarkdownDocument? {
+            let replacement = [replacement].limitingNesting(to: path.remainingNestingLevels).first ?? replacement
             guard case let .block(rootIndex)? = path.components.first,
                   document.blocks.indices.contains(rootIndex) else {
                 return nil

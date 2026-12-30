@@ -31,6 +31,10 @@ public protocol MarkdownContentProtocol: Sendable {
 /// }
 /// ```
 ///
+/// Content can be nested up to 100 levels deep. A blockquote counts as three levels. A list, a list item, a paragraph, a
+/// heading, an inline style, a link and an image count as one each, and so do a table, its row and its cell. Blockquotes,
+/// lists, inline styles, links and images beyond that are replaced with what they contain.
+///
 /// Once you have created a Markdown content value, you can display it using a ``MarkdownView``.
 ///
 /// ```swift
@@ -116,6 +120,11 @@ public struct MarkdownContent: Equatable, MarkdownContentProtocol {
 
     init(configurationBlock: BlockNode) {
         self.init(configurationBlocks: [configurationBlock])
+    }
+
+    /// Creates the content of a block that can hold others, nested no deeper than parsed Markdown.
+    init(limitingNestingOf block: BlockNode) {
+        self.init(configurationBlocks: [block].limitingNesting())
     }
 
     /// Returns whether two content values have the same structure of blocks and inlines.

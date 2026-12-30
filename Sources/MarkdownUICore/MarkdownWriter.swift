@@ -28,6 +28,17 @@ package struct MarkdownWriter {
     /// The largest list number that CommonMark allows.
     package static let maximumListNumber = 999_999_999
 
+    /// The most columns that cmark accepts in a table.
+    package static let maximumTableColumnCount = 65534
+
+    /// The number of the item at `index` in a list that starts with `start`.
+    ///
+    /// Only a list's first number counts in Markdown, so numbers repeat once they reach the maximum.
+    package static func listNumber(start: Int, index: Int) -> Int {
+        let start = min(max(start, 0), maximumListNumber)
+        return min(start + index, maximumListNumber)
+    }
+
     package static func markdown(from document: CMarkNode, style: Style) -> String {
         var writer = MarkdownWriter(style: style)
         writer.writeBlocks(document.contentBlocks, tight: false)
@@ -203,7 +214,7 @@ private extension MarkdownWriter {
     ) {
         let items = Array(list.childNodes)
         let isTight = cmark_node_get_list_tight(list) != 0 && Self.canBeTight(items)
-        let start = max(0, Int(cmark_node_get_list_start(list)))
+        let start = Int(cmark_node_get_list_start(list))
         for (index, item) in items.enumerated() {
             if index > 0 {
                 output.endLine()
@@ -215,8 +226,7 @@ private extension MarkdownWriter {
                 bulletIndent = min(bulletIndent, taskBulletIndent)
             }
             let indent = String(repeating: " ", count: bulletIndent)
-            // Only the first number counts, so numbers can repeat once they reach the maximum.
-            let number = min(start + index, Self.maximumListNumber)
+            let number = Self.listNumber(start: start, index: index)
             let padding = number < 10 ? "  " : " "
             switch marker {
                 case .dash: output.write("\(indent)- ")

@@ -1,4 +1,5 @@
 #if os(macOS) || os(iOS) || os(visionOS)
+    import MarkdownUICore
     @testable import MarkdownUIEditor
     import XCTest
 
@@ -23,6 +24,97 @@
                 XCTAssertEqual(editor.document.markdown, expected, source)
                 editor.assertProjectsDocument(source)
             }
+        }
+
+        func testListNumbersStayWithinWhatMarkdownSupports() {
+            let editor = MarkdownTextView.editing("a\n\nb", in: self)
+            editor.selectedRange = NSRange(location: 0, length: 3)
+            editor.perform(.convertList(.ordered(start: .max)))
+            XCTAssertEqual(editor.document.markdown, "999999999. a\n999999999. b\n")
+            editor.assertProjectsDocument("converted")
+
+            editor.selectedRange = NSRange(location: 3, length: 0)
+            editor.pressReturn()
+            editor.type("c")
+            XCTAssertEqual(editor.document.markdown, "999999999. a\n999999999. b\n999999999. c\n")
+            XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown), editor.document)
+
+            // Return in an empty item ends the list, and the items after it start another one.
+            let texts: [[MarkdownInline]] = [[.text("a")], [], [.text("c")]]
+            let list = MarkdownList(kind: .ordered(start: .max), isTight: true, items: texts.map { MarkdownListItem(blocks: [.paragraph($0)]) })
+            editor.document = MarkdownDocument(blocks: [.list(list)])
+            editor.selectedRange = NSRange(location: 3, length: 1)
+            XCTAssertEqual(editor.editingSession.clipboardPayload()?.markdown, "999999999. c")
+            editor.selectedRange = NSRange(location: 2, length: 0)
+            editor.pressReturn()
+            guard case let .list(following)? = editor.document.blocks.last else {
+                return XCTFail("Expected a list")
+            }
+            XCTAssertEqual(following.kind, .ordered(start: 999_999_999))
+        }
+
+        func testNestingIsLimitedLikeInParsedMarkdown() {
+            let limit = MarkdownCMark.maximumNestingDepth / MarkdownCMark.quoteNestingLevels
+            func quotes(_ count: Int, _ text: String) -> String {
+                String(repeating: ">", count: count) + " \(text)"
+            }
+            let deepest = MarkdownDocument(markdown: quotes(limit, "text"))
+            var block = MarkdownBlock.paragraph([.text("text")])
+            for _ in 0 ..< limit * 3 {
+                block = .blockquote([block])
+            }
+            let editor = MarkdownTextView.editing("", in: self)
+            editor.document = MarkdownDocument(blocks: [block])
+            XCTAssertEqual(editor.document, deepest)
+
+            editor.selectedRange = NSRange(location: 0, length: 4)
+            for command in [MarkdownEditorCommand.setLink(destination: "a", title: nil), .toggleInline(.strong)] {
+                XCTAssertFalse(editor.canPerform(command))
+                editor.perform(command)
+            }
+            editor.selectedRange = NSRange(location: 0, length: 0)
+            editor.type(">")
+            editor.type(" ")
+            XCTAssertEqual(editor.projectedText, "> text\n")
+            XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown), editor.document)
+
+            // Two paragraphs, so that they are pasted as blocks.
+            editor.document = deepest
+            editor.selectedRange = NSRange(location: 4, length: 0)
+            let payload = MarkdownClipboardPayload(markdown: quotes(limit, "one\n\ntwo"), plainText: "one two")
+            XCTAssertTrue(editor.editingSession.paste(payload))
+            XCTAssertEqual(editor.projectedText, "textone\ntwo\n")
+            XCTAssertEqual(editor.selectedRange, NSRange(location: 11, length: 0))
+            XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown).markdown, editor.document.markdown)
+            editor.assertProjectsDocument("pasted")
+        }
+
+        func testTypingInAnOutlineWithinTheLimitKeepsItsText() {
+            let depth = MarkdownCMark.maximumNestingDepth / 2 - 1
+            let outline = (0 ..< depth).map { String(repeating: "  ", count: $0) + "- [item \($0)](https://example.invalid/\($0))" }
+            let editor = MarkdownTextView.editing(outline.joined(separator: "\n"), in: self)
+            editor.selectedRange = NSRange(location: 1, length: 0)
+            editor.type("x")
+            XCTAssertEqual(editor.document.markdown.components(separatedBy: "](https://example.invalid/").count - 1, depth)
+            XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown), editor.document)
+        }
+
+        func testStylesTypedAtTheDeepestLevelAreLeftOut() {
+            let limit = MarkdownCMark.maximumNestingDepth / MarkdownCMark.quoteNestingLevels
+            let editor = MarkdownTextView.editing(String(repeating: ">", count: limit) + " text\n\nafter", in: self)
+            let expected = MarkdownDocument(markdown: String(repeating: ">", count: limit) + " textab\n\nafter")
+            editor.selectedRange = NSRange(location: 4, length: 0)
+            editor.perform(.toggleInline(.strong))
+            editor.perform(.setLink(destination: "https://example.invalid/a", title: nil))
+            editor.type("a")
+            editor.type("b")
+            XCTAssertEqual(editor.document, expected)
+            editor.assertProjectsDocument("typed")
+
+            editor.selectedRange = NSRange(location: 7, length: 5)
+            XCTAssertTrue(editor.canPerform(.toggleInline(.strong)))
+            editor.perform(.toggleInline(.strong))
+            XCTAssertEqual(editor.document.blocks.last, .paragraph([.strong([.text("after")])]))
         }
 
         func testDeletingALineKeepsTheNextLinesStyle() {

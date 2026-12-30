@@ -404,9 +404,13 @@ import Foundation
         /// cover stay beside them. With `splitsItem`, a list adds its items to the list around it instead of being nested.
         func pasteBlocks(_ pasted: [MarkdownBlock], replacing range: NSRange, staysApart: Bool = false, splitsItem: Bool = false) -> Bool {
             let units = replacementUnits(in: range)
-            guard let bridge, !pasted.isEmpty, let first = units.first, let last = units.last,
+            guard let bridge, let first = units.first, let last = units.last,
                   let firstBlock = leafBlock(at: first.path), let lastBlock = leafBlock(at: last.path),
                   let logical = logicalPath(for: first.path) else {
+                return false
+            }
+            let pasted = pasted.limitingNesting(to: first.path.remainingNestingLevels)
+            guard !pasted.isEmpty else {
                 return false
             }
             let isOneLeaf = first.path == last.path
@@ -530,9 +534,7 @@ import Foundation
                             }
                             return MarkdownListItem(taskState: item.taskState, blocks: selected)
                         }
-                        if case let .ordered(start) = list.kind {
-                            list.kind = .ordered(start: start + (firstItem ?? 0))
-                        }
+                        list.kind = list.kind.starting(atItem: firstItem ?? 0)
                         // Items whose text isn't selected give their place to their nested items.
                         if list.items.count == 1, list.items[0].blocks.count == 1, case .list = list.items[0].blocks[0] {
                             return list.items[0].blocks[0]

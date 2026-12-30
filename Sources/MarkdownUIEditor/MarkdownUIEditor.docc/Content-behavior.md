@@ -51,4 +51,12 @@ web address, is escaped and stays text. In an e-mail address the at sign is esca
 `me\@example.com` is text, while `me@example.com` is a link. Spaces at the end of a
 paragraph, heading, or table cell aren't written.
 
+Content can be nested up to 100 levels deep. A quote counts as three levels. A list, a
+list item, a paragraph, a heading, an inline style, a link, and an image count as one
+each, and so do a table, its row, and its cell. Quotes, lists, inline styles, links, and
+images beyond that are replaced with what they contain, also in text that is typed or
+pasted, and commands do nothing where they would nest deeper. List numbers go up to
+999,999,999, the highest that Markdown allows, and items after that one repeat it.
+Tables have up to 65,534 columns.
+
 Plain-text paste inserts literal text, and so does dropped text without Markdown. A service that returns as many lines as were selected, such as Make Upper Case, keeps their blocks, and other plain text from Services is pasted. Images, tables, and rules always stay: one whose text the service changed or left out is kept as it was. Of rich text from other apps, only the characters are used. Asterisks and brackets in that payload remain visible characters. Carriage returns, CRLF pairs, and line and paragraph separators in plain text become newlines. A single newline becomes a soft line break, and a blank line starts a new paragraph, except inside code and HTML blocks, which keep the text as is. Markdown paste parses through ``MarkdownDocument/init(markdown:)`` and inserts the resulting semantic content. Serialization always goes through ``MarkdownDocument/markdown``.

@@ -58,7 +58,7 @@ internal import MarkdownUICore
 /// ![](ListItem)
 public struct NumberedList: MarkdownContentProtocol {
     public var _markdownContent: MarkdownContent {
-        .init(configurationBlock: .numberedList(isTight: self.tight, start: self.start, items: self.items))
+        .init(limitingNestingOf: .numberedList(isTight: self.tight, start: self.start, items: self.items))
     }
 
     private let tight: Bool

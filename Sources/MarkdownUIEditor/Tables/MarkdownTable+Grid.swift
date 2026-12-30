@@ -23,10 +23,19 @@ extension MarkdownTable {
 
     /// A cell's content, which is empty for a cell that a shorter row lacks, or nil outside the grid.
     func content(at position: MarkdownTableCellPosition) -> [MarkdownInline]? {
-        guard (0 ..< columnCount).contains(position.column), (0 ... rows.count).contains(position.row) else {
+        guard (0 ..< columnCount).contains(position.column) else {
             return nil
         }
-        let cells = position.row == 0 ? header.cells : rows[position.row - 1].cells
+        let cells: [MarkdownTableCell]
+        switch position.section {
+            case .header:
+                cells = header.cells
+            case let .body(row):
+                guard rows.indices.contains(row) else {
+                    return nil
+                }
+                cells = rows[row].cells
+        }
         return cells.indices.contains(position.column) ? cells[position.column].content : []
     }
 

@@ -90,9 +90,7 @@ import Foundation
                 if !followingItems.isEmpty {
                     var followingList = list
                     followingList.items = followingItems
-                    if case let .ordered(start) = list.kind {
-                        followingList.kind = .ordered(start: start + itemIndex + 1)
-                    }
+                    followingList.kind = list.kind.starting(atItem: itemIndex + 1)
                     blocks.append(.list(followingList))
                 }
                 let replacement = rewritingDocument([listPath: blocks])
@@ -437,6 +435,7 @@ import Foundation
         /// Inserts blocks before a table or rule, with the caret at the end of the last block's text,
         /// or at the start of the table or rule when the last block has no inline text.
         func insertBlocks(_ blocks: [MarkdownBlock], before unit: ProjectionUnit) -> Bool {
+            let blocks = blocks.limitingNesting(to: unit.path.remainingNestingLevels)
             guard let last = blocks.last, let block = leafBlock(at: unit.path), let logical = logicalPath(for: unit.path) else {
                 return false
             }
