@@ -1286,6 +1286,7 @@ private extension MarkdownEditingEngine {
         guard var movedItem else {
             return unchanged(document, selection)
         }
+        var newIndex = parentItem + 1
         var inserted = false
         _ = updateBlock(at: outerListPath, in: &copy.blocks) { block in
             guard case var .list(list) = block, list.items.indices.contains(parentItem) else {
@@ -1294,10 +1295,17 @@ private extension MarkdownEditingEngine {
             // So do the parent's blocks after the nested list.
             movedItem.blocks += list.items[parentItem].blocks[(nestedBlock + 1)...]
             list.items[parentItem].blocks.removeSubrange((nestedBlock + 1)...)
-            list.items.insert(movedItem, at: parentItem + 1)
             if list.items[parentItem].blocks.indices.contains(nestedBlock),
                case let .list(nested) = list.items[parentItem].blocks[nestedBlock], nested.items.isEmpty {
                 list.items[parentItem].blocks.remove(at: nestedBlock)
+            }
+            if list.items[parentItem].blocks.isEmpty {
+                // The parent held only the moved item, which takes its place.
+                movedItem.taskState = movedItem.taskState ?? list.items[parentItem].taskState
+                list.items[parentItem] = movedItem
+                newIndex = parentItem
+            } else {
+                list.items.insert(movedItem, at: newIndex)
             }
             block = .list(list)
             inserted = true
@@ -1309,7 +1317,7 @@ private extension MarkdownEditingEngine {
         restored.path = relocating(
             selection.path,
             from: .listItemBlock(list: inner.list, item: inner.item, block: inner.block),
-            to: .listItemBlock(list: outerListPath, item: parentItem + 1, block: inner.block)
+            to: .listItemBlock(list: outerListPath, item: newIndex, block: inner.block)
         )
         return MarkdownEditingResult(document: copy, selection: restored)
     }

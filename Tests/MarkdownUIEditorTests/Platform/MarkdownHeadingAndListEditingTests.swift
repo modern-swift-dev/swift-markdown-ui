@@ -375,6 +375,58 @@
             }
         }
 
+        /// An item without any block isn't shown, and doesn't read back from the saved text.
+        func testOutdentReplacesAnItemThatHoldsOnlyTheMovedItem() {
+            let cases: [(source: String, caret: Int, expected: String)] = [
+                ("- - ab", 1, "- ab"),
+                ("- - - - ab", 1, "- - - ab"),
+                ("1. - ab", 1, "1. ab"),
+                ("- x\n- - ab\n- y", 3, "- x\n- ab\n- y"),
+                ("> - - ab", 1, "> - ab"),
+                ("- - ab\n  - c", 1, "- ab\n  - c"),
+                ("- - ab\n\n  tail", 1, "- ab\n\n  tail"),
+                ("- - [x] ab", 1, "- [x] ab"),
+                // An item that keeps something stays.
+                ("- - ab\n  - c", 4, "- - ab\n- c")
+            ]
+            for (source, caret, expected) in cases {
+                let editor = MarkdownTextView.editing(source, in: self)
+                let text = editor.projectedText
+                editor.selectedRange = NSRange(location: caret, length: 0)
+
+                editor.perform(.outdent)
+
+                XCTAssertEqual(editor.document, MarkdownDocument(markdown: expected), source)
+                XCTAssertEqual(MarkdownDocument(markdown: editor.document.markdown), editor.document, source)
+                XCTAssertEqual(editor.projectedText, text, source)
+                XCTAssertEqual(editor.selectedRange, NSRange(location: caret, length: 0), source)
+                editor.assertProjectsDocument(source)
+            }
+        }
+
+        func testOutdentKeepsTheCheckboxOfAnItemThatHoldsOnlyTheMovedItem() {
+            let list = { (state: MarkdownTaskState?, blocks: [MarkdownBlock]) in
+                MarkdownBlock.list(MarkdownList(kind: .unordered, isTight: true, items: [MarkdownListItem(taskState: state, blocks: blocks)]))
+            }
+            for (moved, expected) in [(nil, .checked), (.unchecked, .unchecked)] as [(MarkdownTaskState?, MarkdownTaskState)] {
+                let editor = MarkdownTextView.editing("", in: self)
+                editor.document = MarkdownDocument(blocks: [list(.checked, [list(moved, [.paragraph([.text("ab")])])])])
+
+                editor.perform(.outdent)
+
+                XCTAssertEqual(editor.document.blocks, [list(expected, [.paragraph([.text("ab")])])])
+            }
+        }
+
+        func testReturnInAnItemThatHoldsOnlyAnEmptyItemLeavesOneItem() {
+            let editor = MarkdownTextView.editing("- - ", in: self)
+
+            editor.pressReturn()
+
+            XCTAssertEqual(editor.document, MarkdownDocument(markdown: "- "))
+            editor.assertProjectsDocument("Return")
+        }
+
         func testEditingLinesInAnItemKeepsOneMarker() {
             let cases: [(name: String, source: String, selection: NSRange, edit: (MarkdownTextView) -> Void, expected: String)] = [
                 ("Return in code", "1. ```\n   l1\n   ```\n2. b", NSRange(location: 2, length: 0), { $0.pressReturn(); $0.type("x") }, "1. ```\n   l1\n   x\n   ```\n2. b"),

@@ -53,6 +53,28 @@
             }
         }
 
+        func testTypingAfterOutdentStaysInPlaceThroughSourceBinding() async throws {
+            let state = SourceState()
+            state.markdown = "- - ab"
+            let host = makeHost(state)
+            defer { closeHost(host) }
+            try await Task.sleep(for: .milliseconds(100))
+            let textView = try XCTUnwrap(findEditor(in: hostView(host)))
+            focus(textView, in: host)
+            textView.markdownSelectedRanges = [NSRange(location: 2, length: 0)]
+
+            textView.perform(.outdent)
+            for letter in ["X", "Y", "Z"] {
+                try await Task.sleep(for: .milliseconds(50))
+                typeText(letter, into: textView)
+            }
+            try await Task.sleep(for: .milliseconds(100))
+
+            XCTAssertEqual(textView.document, MarkdownDocument(markdown: "- abXYZ"))
+            XCTAssertEqual(MarkdownDocument(markdown: state.markdown), textView.document)
+            XCTAssertEqual(textView.markdownSelectedRanges, [NSRange(location: 5, length: 0)])
+        }
+
         func testSourceBindingCanRestoreAnEarlierPublishedDocument() async throws {
             let state = SourceState()
             state.markdown = "original"
