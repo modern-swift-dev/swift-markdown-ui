@@ -12,6 +12,9 @@ The simplest way of creating a `MarkdownView` is to pass a Markdown string to th
 ``MarkdownView/init(_:baseURL:imageBaseURL:)-(String,_,_)`` initializer.
 
 ```swift
+import MarkdownUI
+import SwiftUI
+
 let markdownString = """
   ## Try MarkdownUI
 
@@ -20,8 +23,10 @@ let markdownString = """
   [GitHub Flavored Markdown Spec](https://github.github.com/gfm/).
   """
 
-var body: some View {
-  MarkdownView(markdownString)
+struct ContentView: View {
+  var body: some View {
+    MarkdownView(markdownString)
+  }
 }
 ```
 
@@ -33,26 +38,24 @@ builder in which you can compose the view content, either by providing Markdown 
 using an expressive domain-specific language.
 
 ```swift
-var body: some View {
-  MarkdownView {
-    """
-    ## Using a Markdown Content Builder
-    Use Markdown strings or an expressive domain-specific language
-    to build the content.
-    """
-    Heading(.level2) {
-      "Try MarkdownUI"
-    }
-    Paragraph {
-      Strong("MarkdownUI")
-      " is a native Markdown renderer for SwiftUI"
-      " compatible with the "
-      InlineLink(
-        "GitHub Flavored Markdown Spec",
-        destination: URL(string: "https://github.github.com/gfm/")!
-      )
-      "."
-    }
+MarkdownView {
+  """
+  ## Using a Markdown Content Builder
+  Use Markdown strings or an expressive domain-specific language
+  to build the content.
+  """
+  Heading(.level2) {
+    "Try MarkdownUI"
+  }
+  Paragraph {
+    Strong("MarkdownUI")
+    " is a native Markdown renderer for SwiftUI"
+    " compatible with the "
+    InlineLink(
+      "GitHub Flavored Markdown Spec",
+      destination: URL(string: "https://github.github.com/gfm/")!
+    )
+    "."
   }
 }
 ```
@@ -69,9 +72,7 @@ doing this step.
 let content = MarkdownContent("You can try **CommonMark** [here](https://spec.commonmark.org/dingus/).")
 
 // Later in the view layer
-var body: some View {
-  MarkdownView(self.model.content)
-}
+MarkdownView(content)
 ```
 
 A `MarkdownView` parses its string while it renders, which can block the user interface for a
@@ -80,16 +81,14 @@ large document. To parse in a background task instead, pass ``MarkdownView/Parsi
 previous content until the new string is parsed.
 
 ```swift
-var body: some View {
-  MarkdownView(self.model.largeMarkdownString, parsing: .background)
-}
+MarkdownView(markdownString, parsing: .background)
 ```
 
 To parse in your model layer without blocking the main actor, use
 ``MarkdownContent/init(parsing:)``.
 
 ```swift
-let content = await MarkdownContent(parsing: largeMarkdownString)
+let parsedContent = await MarkdownContent(parsing: markdownString)
 ```
 
 ## Styling Markdown
@@ -277,7 +276,7 @@ visible region are laid out:
 
 ```swift
 ScrollView {
-  MarkdownView(response)
+  MarkdownView(markdownString)
     .markdownBlockRenderingMode(.lazy)
 }
 ```

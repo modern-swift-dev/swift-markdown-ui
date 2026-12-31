@@ -12,6 +12,7 @@ Add the `swift-markdown-ui` package to your project and link its
 `MarkdownUIEditor` product to the target that uses the editor. In a Swift package,
 add this entry to your target's dependencies:
 
+<!-- not compiled: part of a manifest -->
 ```swift
 .product(name: "MarkdownUIEditor", package: "swift-markdown-ui")
 ```

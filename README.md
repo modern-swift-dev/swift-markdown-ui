@@ -1,348 +1,73 @@
 # MarkdownUI
-[![Swift versions](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fmodern-swift-dev%2Fswift-markdown-ui%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/modern-swift-dev/swift-markdown-ui)
-[![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fmodern-swift-dev%2Fswift-markdown-ui%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/modern-swift-dev/swift-markdown-ui)
 
-Display and customize Markdown text in SwiftUI.
+MarkdownUI shows [GitHub Flavored Markdown](https://github.github.com/gfm/) with SwiftUI views that you can style. A second library, `MarkdownUIEditor`, lets people edit Markdown as formatted text.
 
-* [Overview](#overview)
-* [Minimum requirements](#minimum-requirements)
-* [Getting started](#getting-started)
-  * [Creating a Markdown view](#creating-a-markdown-view)
-  * [Styling Markdown](#styling-markdown)
-* [Documentation](#documentation)
-  * [Related content](#related-content)
-* [Demo](#demo)
-* [Installation](#installation)
+**[Read the documentation](https://modern-swift-dev.github.io/docs/swift-markdown-ui/)** for the guides, the built-in themes, and the API reference.
 
-## Overview
+## Install
 
-MarkdownUI is a powerful library for displaying and customizing Markdown text in SwiftUI. It is
-compatible with the [GitHub Flavored Markdown Spec](https://github.github.com/gfm/) and can
-display images, headings, lists (including task lists), blockquotes, code blocks, tables,
-and thematic breaks, besides styled text and links.
+Add the package:
 
-MarkdownUI offers comprehensible theming features to customize how it displays Markdown text.
-You can use the built-in themes, create your own or override specific text and block styles.
-
-![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownUI@2x.png#gh-light-mode-only)
-![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownUI~dark@2x.png#gh-dark-mode-only)
-
-## Minimum requirements
-
-You can use MarkdownUI on the following platforms:
-
-- macOS 15.0+
-- iOS 17.0+
-- tvOS 17.0+
-- Mac Catalyst 17.0+
-- watchOS 10.0+
-- visionOS 2.0+
-
-`MarkdownUIEditor` has no editor views on tvOS and watchOS.
-
-## Getting started
-
-### Creating a Markdown view
-
-A `MarkdownView` displays rich structured text using the Markdown syntax. It can display images,
-headings, lists (including task lists), blockquotes, code blocks, tables, and thematic breaks,
-besides styled text and links.
-
-The simplest way of creating a `MarkdownView` is to pass a Markdown string to the
-`init(_:baseURL:imageBaseURL:)` initializer.
-
-```swift
-let markdownString = """
-  ## Try MarkdownUI
-
-  **MarkdownUI** is a native Markdown renderer for SwiftUI
-  compatible with the
-  [GitHub Flavored Markdown Spec](https://github.github.com/gfm/).
-  """
-
-var body: some View {
-  MarkdownView(markdownString)
-}
+```swift title="Package.swift"
+dependencies: [
+    .package(
+        url: "https://github.com/modern-swift-dev/swift-markdown-ui",
+        from: "3.6.0"
+    )
+]
 ```
 
-![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownString@2x.png#gh-light-mode-only)
-![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownString~dark@2x.png#gh-dark-mode-only)
+Add the libraries that you need to your target:
 
-A more convenient way to create a `MarkdownView` is by using the
-`init(baseURL:imageBaseURL:content:)` initializer, which takes a Markdown content
-builder in which you can compose the view content, either by providing Markdown strings or by
-using an expressive domain-specific language.
-
-```swift
-var body: some View {
-  MarkdownView {
-    """
-    ## Using a Markdown Content Builder
-    Use Markdown strings or an expressive domain-specific language
-    to build the content.
-    """
-    Heading(.level2) {
-      "Try MarkdownUI"
-    }
-    Paragraph {
-      Strong("MarkdownUI")
-      " is a native Markdown renderer for SwiftUI"
-      " compatible with the "
-      InlineLink(
-        "GitHub Flavored Markdown Spec",
-        destination: URL(string: "https://github.github.com/gfm/")!
-      )
-      "."
-    }
-  }
-}
+```swift title="Package.swift"
+.target(
+    name: "App",
+    dependencies: [
+        .product(name: "MarkdownUI", package: "swift-markdown-ui"),
+        .product(name: "MarkdownUIEditor", package: "swift-markdown-ui")
+    ]
+)
 ```
 
-![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownContentBuilder@2x.png#gh-light-mode-only)
-![](Sources/MarkdownUI/Documentation.docc/Resources/MarkdownContentBuilder~dark@2x.png#gh-dark-mode-only)
+MarkdownUI needs Swift 6.4, and supports iOS 17, macOS 15, Mac Catalyst 17, tvOS 17, watchOS 10, and visionOS 2 or newer. The editor is not available on tvOS and watchOS. For an app in an Xcode project, see [Getting started](https://modern-swift-dev.github.io/docs/swift-markdown-ui/documentation/getting-started/#installation).
 
-You can also create a `MarkdownContent` value in your model layer and later create a `MarkdownView`
-by passing the content value to the `init(_:baseURL:imageBaseURL:)` initializer. The
-`MarkdownContent` value pre-parses the Markdown string preventing the view from doing this step.
+## Use
 
 ```swift
-// Somewhere in the model layer
-let content = MarkdownContent("You can try **CommonMark** [here](https://spec.commonmark.org/dingus/).")
-
-// Later in the view layer
-var body: some View {
-  MarkdownView(self.model.content)
-}
-```
-
-### Styling Markdown
-
-Markdown views use a basic default theme to display the contents. For more information, read about
-the `basic` theme.
-
-```swift
-MarkdownView {
-  """
-  You can quote text with a `>`.
-
-  > Outside of a dog, a book is man's best friend. Inside of a
-  > dog it's too dark to read.
-
-  – Groucho Marx
-  """
-}
-```
-
-![](Sources/MarkdownUI/Documentation.docc/Resources/BlockquoteContent@2x.png#gh-light-mode-only)
-![](Sources/MarkdownUI/Documentation.docc/Resources/BlockquoteContent~dark@2x.png#gh-dark-mode-only)
-
-You can customize the appearance of Markdown content by applying different themes using the
-`markdownTheme(_:)` modifier. For example, you can apply one of the built-in themes, like
-`gitHub`, to either a Markdown view or a view hierarchy that contains Markdown views.
-
-```swift
-MarkdownView {
-  """
-  You can quote text with a `>`.
-
-  > Outside of a dog, a book is man's best friend. Inside of a
-  > dog it's too dark to read.
-
-  – Groucho Marx
-  """
-}
-.markdownTheme(.gitHub)
-```
-
-![](Sources/MarkdownUI/Documentation.docc/Resources/GitHubBlockquote@2x.png#gh-light-mode-only)
-![](Sources/MarkdownUI/Documentation.docc/Resources/GitHubBlockquote~dark@2x.png#gh-dark-mode-only)
-
-To override a specific text style from the current theme, use the `markdownTextStyle(_:textStyle:)`
-modifier. The following example shows how to override the `code` text style.
-
-```swift
-MarkdownView {
-  """
-  Use `git status` to list all new or modified files
-  that haven't yet been committed.
-  """
-}
-.markdownTextStyle(\.code) {
-  FontFamilyVariant(.monospaced)
-  FontSize(.em(0.85))
-  ForegroundColor(.purple)
-  BackgroundColor(.purple.opacity(0.25))
-}
-```
-
-![](Sources/MarkdownUI/Documentation.docc/Resources/CustomInlineCode@2x.png#gh-light-mode-only)
-![](Sources/MarkdownUI/Documentation.docc/Resources/CustomInlineCode~dark@2x.png#gh-dark-mode-only)
-
-You can also use the `markdownBlockStyle(_:body:)` modifier to override a specific block style. For
-example, you can override only the `blockquote` block style, leaving other block styles untouched.
-
-```swift
-MarkdownView {
-  """
-  You can quote text with a `>`.
-
-  > Outside of a dog, a book is man's best friend. Inside of a
-  > dog it's too dark to read.
-
-  – Groucho Marx
-  """
-}
-.markdownBlockStyle(\.blockquote) { configuration in
-  configuration.label
-    .padding()
-    .markdownTextStyle {
-      FontCapsVariant(.lowercaseSmallCaps)
-      FontWeight(.semibold)
-      BackgroundColor(nil)
-    }
-    .overlay(alignment: .leading) {
-      Rectangle()
-        .fill(Color.teal)
-        .frame(width: 4)
-    }
-    .background(Color.teal.opacity(0.5))
-}
-```
-
-![](Sources/MarkdownUI/Documentation.docc/Resources/CustomBlockquote@2x.png#gh-light-mode-only)
-![](Sources/MarkdownUI/Documentation.docc/Resources/CustomBlockquote~dark@2x.png#gh-dark-mode-only)
-
-Another way to customize the appearance of Markdown content is to create your own theme. To create
-a theme, start by instantiating an empty `Theme` and chain together the different text and block
-styles in a single expression.
-
-```swift
-extension Theme {
-  static let fancy = Theme()
-    .code {
-      FontFamilyVariant(.monospaced)
-      FontSize(.em(0.85))
-    }
-    .link {
-      ForegroundColor(.purple)
-    }
-    // More text styles...
-    .paragraph { configuration in
-      configuration.label
-        .relativeLineSpacing(.em(0.25))
-        .markdownMargin(top: 0, bottom: 16)
-    }
-    .listItem { configuration in
-      configuration.label
-        .markdownMargin(top: .em(0.25))
-    }
-    // More block styles...
-}
-```
-
-## Documentation
-
-Documentation sources stay in this repository: authored site pages live in [Documentation/Site](Documentation/Site), and API guides live in the targets’ DocC catalogs. The [central documentation repository](https://github.com/modern-swift-dev/docs) owns the shared Astro theme, builds, and daily publishing. See its [README](https://github.com/modern-swift-dev/docs/blob/main/README.md) for build and preview instructions.
-
-Read the [MarkdownUI guides](https://modern-swift-dev.github.io/docs/swift-markdown-ui/documentation/)
-or browse the [API documentation](https://modern-swift-dev.github.io/docs/swift-markdown-ui/documentation/markdownui/).
-
-### Editing Markdown
-
-For native editing on iOS 17+, macOS 15+, Mac Catalyst 17+, and visionOS 2+, link the
-`MarkdownUIEditor` product from this package to your app target:
-
-```swift
-.product(name: "MarkdownUIEditor", package: "swift-markdown-ui")
-```
-
-```swift
-import MarkdownUIEditor
+import MarkdownUI
 import SwiftUI
 
-struct NotesEditor: View {
-  @State private var markdown = "# Notes\n\nStart writing."
+struct ReleaseNotesView: View {
+    let notes = """
+    ## Ship notes
 
-  var body: some View {
-    MarkdownEditor(markdown: $markdown)
-      .markdownEditorTheme(.gitHub)
-  }
+    MarkdownUI renders **GitHub Flavored Markdown** in SwiftUI.
+
+    - [x] Parse the text
+    - [ ] Choose a theme
+
+    | Block | Rendered as |
+    | --- | --- |
+    | Table | A grid |
+    | Code | `monospaced` text |
+    """
+
+    var body: some View {
+        MarkdownView(notes)
+            .markdownTheme(.gitHub)
+    }
 }
 ```
 
-The binding receives normalized Markdown after edits. Use
-`MarkdownEditor(document:)` with a `Binding<MarkdownDocument>` to work with typed
-content. The editor includes formatting controls; image loading is opt-in through
-`markdownEditorImageProvider(_:)`.
+<img src="Documentation/Site/ship-notes.png" width="420" alt="The view from the example: a large heading with a line below it, a paragraph with bold text, a task list with one checked box, and a table with borders">
 
-Read the [editor guide and API reference](https://modern-swift-dev.github.io/docs/swift-markdown-ui/documentation/markdownuieditor/)
-for document bindings, themes, images, and native text-view integration.
+To edit Markdown, see [Get started with the editor](https://modern-swift-dev.github.io/docs/swift-markdown-ui/documentation/editor-getting-started/).
 
-### Related content
+The [demo app](Examples/Demo) shows what `MarkdownUI` can do, and the [editor example](Examples/Editor/README.md) has the editor for iOS and macOS.
 
-You can learn more about MarkdownUI by referring to the following articles and third-party resources:
+![The demo app: a list of topics, and the page about syntax highlighting](Examples/Demo/Screenshot.png#gh-light-mode-only)
+![The demo app: a list of topics, and the page about syntax highlighting](Examples/Demo/Screenshot~dark.png#gh-dark-mode-only)
 
-- [Better Markdown Rendering in SwiftUI](https://gonzalezreal.github.io/2023/02/18/better-markdown-rendering-in-swiftui.html)
-- [Unlock the Power of Markdown in SwiftUI with THIS Hack!](https://youtu.be/gVy06iJQFWQ) by [@Rebeloper](https://twitter.com/Rebeloper)
+## Contribute
 
-## Demo
-
-MarkdownUI comes with a few more tricks on the sleeve. You can explore the
-[companion demo project](Examples/Demo/) and discover its complete set of capabilities.
-
-![](Examples/Demo/Screenshot.png#gh-light-mode-only)
-![](Examples/Demo/Screenshot~dark.png#gh-dark-mode-only)
-
-To try `MarkdownUIEditor`, generate the iOS and macOS example project by following
-the [editor example instructions](Examples/Editor/README.md).
-
-## Installation
-### Adding MarkdownUI to a Swift package
-
-To use MarkdownUI in a Swift Package Manager project, add the following line to the dependencies in your `Package.swift` file:
-
-```swift
-.package(url: "https://github.com/modern-swift-dev/swift-markdown-ui", from: "3.0.0")
-```
-
-Include `"MarkdownUI"` as a dependency for your executable target:
-
-```swift
-.target(name: "<target>", dependencies: [
-  .product(name: "MarkdownUI", package: "swift-markdown-ui")
-]),
-```
-
-Finally, add `import MarkdownUI` to your source code.
-
-### Adding MarkdownUI to an Xcode project
-
-1. From the **File** menu, select **Add Packages…**
-1. Enter `https://github.com/modern-swift-dev/swift-markdown-ui` into the
-   *Search or Enter Package URL* search field
-1. Link **MarkdownUI** to your application target
-
-## Development
-
-Use Xcode 27.3 with its bundled SDKs. After cloning, install the development
-tools and Git hooks:
-
-```sh
-brew bundle install
-mint bootstrap
-lefthook install
-```
-
-The pre-commit hook formats staged Swift files, applies SwiftLint fixes, and
-stages those fixes. Remaining lint violations block the commit.
-
-Run `make format-check` and `make lint` for read-only style checks,
-or `make format` to apply fixes. Run `make build-all` to build MarkdownUI for all
-supported platforms, and `make build-all SCHEME=MarkdownUIEditor` to build the editor.
-
-`make test-ios` uses the iPhone 17 simulator with iOS 27.3. Set
-`IOS_SIMULATOR` to use another one. The snapshot references match iOS and macOS 27.3;
-other versions can render text a pixel off.
-
-There is no CI build: GitHub's macOS runners are too limited for this project. Before merging, run the
-builds and tests above locally with Xcode 27.3.
+See [CONTRIBUTING.md](CONTRIBUTING.md). MarkdownUI is a fork of [gonzalezreal/swift-markdown-ui](https://github.com/gonzalezreal/swift-markdown-ui) by Guillermo Gonzalez. It is available under the [MIT license](LICENSE).

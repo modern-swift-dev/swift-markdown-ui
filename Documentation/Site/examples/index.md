@@ -1,53 +1,15 @@
 ---
-title: "Examples | MarkdownUI"
-description: "Examples of MarkdownUI in SwiftUI."
+title: "Examples"
+description: "This page has moved. Each example is now part of a guide."
+moved: true
 ---
 
-Examples
+<a id="strings-when-they-fit-a-builder-when-they-do-not"></a>
 
-# Strings when they fit. A builder when they do not.
+# Examples
 
-MarkdownUI accepts ordinary Markdown strings and a Swift result builder. Both forms produce native SwiftUI views.
+Each example is now part of the guide for its task:
 
-## Compose with the content builder
-
-Use `Heading`, `Paragraph`, and list types where the content belongs in code.
-
-```swift
-import SwiftUI
-import MarkdownUI
-
-struct ReleaseNotesView: View {
-  var body: some View {
-    MarkdownView {
-      Heading(.level2) { "Release notes" }
-      Paragraph {
-        Strong("MarkdownUI")
-        " renders Markdown in SwiftUI."
-      }
-      TaskList {
-        TaskListItem(isCompleted: true) { "Parse Markdown" }
-        TaskListItem { "Apply a theme" }
-      }
-    }
-  }
-}
-```
-
-## Override one block style
-
-Keep the active theme and replace just the blockquote presentation.
-
-```swift
-import SwiftUI
-import MarkdownUI
-
-MarkdownView("> A quote with custom presentation.")
-  .markdownBlockStyle(\.blockquote) { configuration in
-    configuration.label
-      .padding()
-      .overlay(alignment: .leading) {
-        Rectangle().fill(.teal).frame(width: 4)
-      }
-  }
-```
+- <a id="compose-with-the-content-builder"></a>Compose with the content builder: [Build Markdown in Swift](/docs/swift-markdown-ui/documentation/composing-content/)
+- <a id="override-one-block-style"></a>Override one block style: [Change the look of a block](/docs/swift-markdown-ui/documentation/styling/#change-the-look-of-a-block)
+- Complete apps: [the examples on GitHub](https://github.com/modern-swift-dev/swift-markdown-ui/tree/main/Examples)

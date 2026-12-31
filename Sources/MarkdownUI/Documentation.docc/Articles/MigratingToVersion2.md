@@ -55,6 +55,9 @@ The following example shows how to configure the asset image provider to load im
 main bundle.
 
 ```swift
+import MarkdownUI
+import SwiftUI
+
 MarkdownView {
   "![A dog](dog)"
   "― Photo by André Spieker"

@@ -78,10 +78,14 @@ build-example-ios: examples
 build-example-macos: examples
 	set -o pipefail && xcodebuild build -project Examples/Editor/Editor.xcodeproj -scheme Editor-macOS -sdk macosx -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO 2>&1 | mint run --no-install cpisciotta/xcbeautify -q
 
+# Compiles the Swift samples of the README, the guides and the DocC articles.
+test-documentation-samples:
+	Scripts/check-documentation-samples.sh
+
 test: test-all
 
 test-all: test-macos test-ios test-maccatalyst
 
 build-all: build-macos build-ios build-tvos build-watchos build-visionos build-maccatalyst
 
-.PHONY: setup lint format format-check examples test test-macos test-ios test-maccatalyst build-example-ios build-example-macos build-macos build-ios build-tvos build-watchos build-visionos build-maccatalyst test-all build-all
+.PHONY: setup lint format format-check examples test test-macos test-ios test-maccatalyst test-documentation-samples build-example-ios build-example-macos build-macos build-ios build-tvos build-watchos build-visionos build-maccatalyst test-all build-all

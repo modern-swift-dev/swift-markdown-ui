@@ -15,6 +15,7 @@ let normalizedMarkdown = document.markdown
 
 For example, applications that also use the separate renderer can exchange a string at their boundary:
 
+<!-- separate example -->
 ```swift
 import MarkdownUI
 import MarkdownUIEditor
