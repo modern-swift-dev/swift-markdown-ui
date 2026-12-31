@@ -25,7 +25,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-docc-plugin", exact: "1.5.0"),
-        .package(url: "https://github.com/modern-swift-dev/swift-snapshot-testing", from: "3.1.0"),
+        .package(url: "https://github.com/modern-swift-dev/swift-snapshot-testing", "3.1.0" ..< "5.0.0"),
         .package(url: "https://github.com/swiftlang/swift-cmark", from: "0.8.0")
     ],
     targets: [

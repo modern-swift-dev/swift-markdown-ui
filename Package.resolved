@@ -1,5 +1,5 @@
 {
-  "originHash" : "9dd60f4408dc3c442f6b178cf902586361c45476906341c23c6633d6a020f0ae",
+  "originHash" : "2138486a7242508b94f574a311a4355879419485a5f9b9a7c918a7e74248cb65",
   "pins" : [
     {
       "identity" : "swift-cmark",
@@ -42,8 +42,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/modern-swift-dev/swift-snapshot-testing",
       "state" : {
-        "revision" : "cb29ac0b44a79cae43a04ac2e306e0e8cf6590df",
-        "version" : "3.1.0"
+        "revision" : "231c287bf9e85871ba81c5165828e7b24b2996f3",
+        "version" : "4.0.0"
       }
     },
     {

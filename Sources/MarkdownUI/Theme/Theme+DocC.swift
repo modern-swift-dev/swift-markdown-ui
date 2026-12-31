@@ -120,11 +120,7 @@ public extension Theme {
             configuration.label
                 .markdownMargin(top: .em(0.8))
         }
-        .taskListMarker { _ in
-            // DocC renders task lists as bullet lists
-            ListBullet.disc
-                .relativeFrame(minWidth: .em(1.5), alignment: .trailing)
-        }
+        .taskListMarker(.checkmarkSquare)
         .table { configuration in
             configuration.label
                 .fixedSize(horizontal: false, vertical: true)

@@ -70,8 +70,6 @@ Quotes are rounded boxes, images are centered, and tables have horizontal lines 
 | --- | --- |
 | ![The DocC theme in light mode: rounded boxes for the quote and the code block, a centered image, and a table with horizontal lines](docc-light.png) | ![The DocC theme in dark mode, with dark gray boxes](docc-dark.png) |
 
-DocC has no checkboxes, so this theme shows task items with bullets. Readers can't see which tasks are done. If your content has task lists, add `.markdownTaskListMarker(.checkmarkSquare)`, or [a marker of your own](/docs/swift-markdown-ui/documentation/styling/#change-list-markers).
-
 ## See also
 
 - [Change text and block styles](/docs/swift-markdown-ui/documentation/styling/): replace one style of a theme, or make your own.
