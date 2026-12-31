@@ -12,7 +12,7 @@ Add the package:
 dependencies: [
     .package(
         url: "https://github.com/modern-swift-dev/swift-markdown-ui",
-        from: "3.6.0"
+        from: "3.7.0"
     )
 ]
 ```
